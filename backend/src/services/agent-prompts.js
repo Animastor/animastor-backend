@@ -15,6 +15,7 @@ const PROGRESS_STAGES = {
     video_action_polish: '⟳ Полирую непрерывность движений...',
     fantasy_snake_repair: '⟳ Восстанавливаю естественные обозначения персонажей...',
     voice_generation: '⟳ Подбираю голоса для персонажей...',
+    imagined_passports: '⟳ Ищу внешность героев в тексте...',
     splitting_long_units: sc => `⟳ Проверяю длительность юнитов сцены ${sc + 1}...`,
 };
 
@@ -80,6 +81,8 @@ const RULES = [
     'voice_generation', 'passport_reconciliation',
     'video_action_reconciliation', 'video_action_polish',
     'unit_splitter', 'fantasy_snake_repair',
+    // imagined passports (VBOOK_FORMAT_V4 §4b): appearance lookup + imagining
+    'appearance_search', 'imagined_passport',
 ];
 
 for (const name of RULES) {

@@ -55,6 +55,8 @@ module.exports = function(app, redis, deps) {
                 // after a process restart.
                 analysis_mode: cfg.analysis_mode,
                 analysis_parallelism: cfg.analysis_parallelism,
+                // VBOOK_FORMAT_V4 §4b — read by the analysis, default true
+                imagined_passports: cfg.imagined_passports,
             });
         } catch (err) {
             console.error('[LAYER-CONFIG] GET error:', err.message);
@@ -65,11 +67,11 @@ module.exports = function(app, redis, deps) {
     app.put('/api/v1/book/:bookId/layer-config', async (req, res) => {
         try {
             const { bookId } = req.params;
-            const { audio_enabled, image_enabled, video_enabled, chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes, analysis_mode, analysis_parallelism } = req.body || {};
+            const { audio_enabled, image_enabled, video_enabled, chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes, analysis_mode, analysis_parallelism, imagined_passports } = req.body || {};
             const cfg = await layerConfig.set(bookId, {
                 audio_enabled, image_enabled, video_enabled,
                 chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes,
-                analysis_mode, analysis_parallelism,
+                analysis_mode, analysis_parallelism, imagined_passports,
             });
             log(`[LAYER-CONFIG] book=${bookId} → a=${cfg.audio_enabled} i=${cfg.image_enabled} v=${cfg.video_enabled} cs=${cfg.chunk_size} ato=${cfg.audio_timeout_minutes} ito=${cfg.image_timeout_minutes} vto=${cfg.video_timeout_minutes} am=${cfg.analysis_mode} ap=${cfg.analysis_parallelism}`);
 
@@ -91,6 +93,7 @@ module.exports = function(app, redis, deps) {
                 video_timeout_minutes: cfg.video_timeout_minutes,
                 analysis_mode: cfg.analysis_mode,
                 analysis_parallelism: cfg.analysis_parallelism,
+                imagined_passports: cfg.imagined_passports,
                 cancelled_stages: cancelledStages,
             });
         } catch (err) {

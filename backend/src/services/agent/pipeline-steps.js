@@ -221,12 +221,15 @@ async function stepAnalyzeStructure(sessionId, sourceText, stepIndex, progress, 
 
 // knownHeroes — the registry of the book ({ id, name, aliases }): the model
 // returns a known hero under its id (VBOOK_FORMAT_V4 §12б).
-async function stepExtractCharacters(sessionId, text, stepIndex, progress, language, knownHeroes = []) {
+// options.imaginedPassports — the book flag (layer-config, VBOOK_FORMAT_V4 §4b):
+// the model also lists significant people without a described appearance.
+async function stepExtractCharacters(sessionId, text, stepIndex, progress, language, knownHeroes = [], options = {}) {
     const aiAgent = require('../ai-agent');
     return aiAgent.extractCharacters(
         {
             windowText: text,
             knownHeroes,
+            imaginedPassports: options.imaginedPassports === true,
             language,
             sessionId,
             stepIndex,
@@ -319,6 +322,21 @@ async function stepCreateUnits(sessionId, scene, sceneIndex, characters, stepInd
 // ai-agent contour seam (C21). It is AI ANALYSIS/AUTHORING — voice
 // DESCRIPTIONS for TTS, not audio generation. It still mutates
 // characters[i].voice in place — the write-back contract is unchanged.
+
+// ======================================================
+// Agent Pipeline Step — Imagined passports (host adapter, VBOOK_FORMAT_V4 §4b)
+// ======================================================
+// Lookup (whole short text / scout excerpts) and imagining live in
+// @animastor/ai-analysis (character-analyzer/imagined-passports); the
+// deterministic threshold, ranges, excerpts and cache helpers in
+// @animastor/vbook-runtime/imagined-passports. The host only injects ports.
+async function stepImaginedPassports(sessionId, input, stepIndex, progress, language) {
+    const { resolveImaginedPassports } = require('@animastor/ai-analysis/tasks/character-analyzer');
+    return resolveImaginedPassports(
+        { ...input, language, sessionId, stepIndex, progress },
+        analysisHostPorts({ imaginedPassportsMessage: PROGRESS_STAGES.imagined_passports })
+    );
+}
 
 async function stepGenerateVoices(sessionId, text, characters, stepIndex, progress, language, promptProfiles) {
     const aiAgent = require('../ai-agent');
@@ -1362,6 +1380,7 @@ module.exports = {
     stepPolishVideoActions,
     stepRepairFantasyIds,
     stepGenerateVoices,
+    stepImaginedPassports,
     // Video-token helpers (stage 2) — exported for tests
     effectiveSceneTokens,
     buildSceneTokensContext,

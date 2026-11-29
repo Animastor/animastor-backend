@@ -43,6 +43,8 @@ const ANALYZER_MODULE_FILES = [
     'packages/animastor-ai-analysis/src/tasks/structure-analyzer/ai-merge.js',
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/index.js',
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/voices.js',
+    // VBOOK_FORMAT_V4 §4b (2026-11-29): appearance lookup + imagining
+    'packages/animastor-ai-analysis/src/tasks/character-analyzer/imagined-passports.js',
 ].map(f => path.join(REPO_ROOT, f));
 
 // C21.1/C21.3: the two-level package files
@@ -63,6 +65,8 @@ const ANALYSIS_PACKAGE_FILES = [
     'packages/animastor-ai-analysis/src/tasks/structure-detector-deterministic.js',
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/index.js',
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/voices.js',
+    // VBOOK_FORMAT_V4 §4b (2026-11-29): appearance lookup + imagining
+    'packages/animastor-ai-analysis/src/tasks/character-analyzer/imagined-passports.js',
 ].map(f => path.join(REPO_ROOT, f));
 
 const SEAM = path.join(REPO_ROOT, 'backend/src/services/ai-agent/index.js');
@@ -363,7 +367,10 @@ describe('C21 AI Agent contour: generation boundary', () => {
 
     for (const f of TASK_ONLY_FILES) {
         it(`${rel(f)} never writes generation fields (image/video/passport/audio-generation)`, () => {
-            const s = src(f);
+            // Imagined passports (VBOOK_FORMAT_V4 §4b) are an analysis result
+            // (character-analyzer/imagined-passports.js, not in this list):
+            // index.js only names that mode — the names are not generation fields.
+            const s = src(f).replace(/imagined[ _-]?passports?/gi, '');
             for (const genWrite of ['.image', 'video:', 'image:', 'passport']) {
                 expect(s, `${rel(f)} must not produce ${genWrite} (generation output)`).to.not.include(genWrite);
             }
