@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.7.1 (2026-11-29, unpublished)
+
+Fix of the imagined passports (animastor-docs `architecture/VBOOK_FORMAT_V4.md`
+§4b: `description` is not an appearance). Live run 2026-11-29 on nemotron:
+the extraction model gives `appearance: null` plus the usual `description`
+(a profession), and the barrier took the description for an appearance.
+
+- `character-identity`: `hasTextAppearance(character)` — the look of the
+  imagined_passports mode: `passport.appearance` / `appearance` / `clothes`
+  only, placeholders empty, never `description`. `isNoInformationText`,
+  `cleanPassportField` — a placeholder field («Not described in the text.»,
+  «не описана», «unknown»): `NO_INFORMATION_TOKENS` plus the stub words.
+  `hasRealAppearance` (the character barrier) is unchanged.
+- `lazy-book` `createFromAnalysis` / `appendToBook`: `analysis.imaginedPassports
+  === true` → the passport takes no `description` fallback and the
+  described-hero barrier uses `hasTextAppearance`. Every book: a placeholder
+  appearance / clothes is an empty field.
+- `lazy-book/appearance`: `sanitizeVideoTokens` drops placeholder tokens;
+  `fragmentAppearanceForVideo` cuts placeholder parts first (text without a
+  placeholder reaches it unchanged) and collapses the double space of the
+  age/build replacement; new `stripPlaceholderParts`.
+
 ## 0.7.0 (2026-11-29, unpublished)
 
 Imagined passports, stage 1 (animastor-docs `architecture/VBOOK_FORMAT_V4.md`
