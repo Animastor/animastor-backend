@@ -66,13 +66,14 @@ services:
       # is deliberately NOT passed to the backend.
       - PG_USER=animastor_app
       - PG_PASSWORD=${PG_PASSWORD:?set PG_PASSWORD in .env}
-      - AI_API_BASE_URL=https://api.aicredits.in/v1
       # Global AI key is now OPTIONAL (Experimental Beta): each workspace may
       # carry its own provider stored in PG; global env config stays the
-      # backward-compatible fallback. Leave empty to rely on workspace keys.
+      # backward-compatible fallback. Leave empty to rely on workspace keys
+      # and the system provider row (system_ai_providers).
+      - AI_API_BASE_URL=${AI_API_BASE_URL:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      - OPENROUTER_MODEL=qwen/qwen3-32b
-      - AI_MODEL=qwen/qwen3-32b
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - AI_MODEL=${AI_MODEL:-}
       # Workspace AI provider secret store: encrypts apiKey at rest (AES-256-GCM).
       # REQUIRED — no weak dev fallback in deployment.
       - WORKSPACE_SECRET_KEY=${WORKSPACE_SECRET_KEY:?set WORKSPACE_SECRET_KEY in .env}
