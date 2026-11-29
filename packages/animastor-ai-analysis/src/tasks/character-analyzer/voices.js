@@ -18,7 +18,11 @@
 //
 // Skip rules:
 //   - only characters with a real described appearance (hasRealAppearance —
-//     the shared @animastor/vbook-runtime/character-identity predicate);
+//     the shared @animastor/vbook-runtime/character-identity predicate) or an
+//     imagined passport (VBOOK_FORMAT_V4 §4b — a significant hero the text
+//     does not describe); for the latter the model is told that the
+//     appearance is imagined and gets the hero's attributes from the text
+//     (sex, age, character) to build the timbre on;
 //   - a voice is asked for characters without one; an existing voice is NEVER
 //     overwritten (the hero file keeps a person's edits and a locked reference
 //     — the write barrier in lazy-book/create.js enforces the same);
@@ -35,6 +39,7 @@
 // host's prompt-profile loader). No PG/Redis/fs access inside.
 
 const { hasRealAppearance } = require('@animastor/vbook-runtime/character-identity');
+const { isImaginedPassport } = require('@animastor/vbook-runtime/imagined-passports');
 const { voiceFromAnalysis, cleanVoiceDescription, isVoiceProtected } = require('@animastor/vbook-runtime/voice');
 
 /** Does this working character already have a voice (timbre)? */
@@ -57,6 +62,13 @@ function mannerFrom(entry) {
     const raw = entry && typeof entry === 'object' && !Array.isArray(entry) ? entry.manner : null;
     if (typeof raw !== 'string' || !raw.trim()) return '';
     return cleanVoiceDescription(raw).timbre.slice(0, 2000).trim();
+}
+
+function describeAttributes(character) {
+    const a = character && character.attributes && typeof character.attributes === 'object' ? character.attributes : {};
+    const parts = ['sex', 'age', 'character', 'social'].filter((k) => typeof a[k] === 'string' && a[k].trim())
+        .map((k) => `${k}=${a[k].trim().slice(0, 100)}`);
+    return parts.length > 0 ? parts.join(', ') : 'unknown';
 }
 
 function describeVoice(character) {
@@ -97,7 +109,7 @@ async function generateVoices(input, ports) {
     // default voice automatically. Shared predicate (character-identity) —
     // looks at the WHOLE aggregate (passport/appearance/clothes/description),
     // not at the name alone.
-    const viableChars = (characters || []).filter(c => c.id && c.name && hasRealAppearance(c));
+    const viableChars = (characters || []).filter(c => c.id && c.name && (hasRealAppearance(c) || isImaginedPassport(c)));
     if (viableChars.length === 0) {
         console.log('[AGENT] Step voice_generation: skipped — no characters with described appearance to generate voices for');
         return { voices: {} };
@@ -121,8 +133,13 @@ async function generateVoices(input, ports) {
         `  description: ${(c.description || '').substring(0, 300)}\n` +
         `  appearance: ${(c.appearance || c.passport?.appearance || '').substring(0, 400)}\n` +
         `  traits: ${(c.traits || []).slice(0, 5).join(', ') || 'none'}\n` +
+        (isImaginedPassport(c) ? `  attributes (from the text): ${describeAttributes(c)}\n  passport: imagined\n` : '') +
         `  current_voice: ${describeVoice(c)}`
     ).join('\n');
+    // Imagined passports (§4b): the appearance of such a hero is not in the text.
+    const imaginedNote = viableChars.some(isImaginedPassport)
+        ? '\n\nCharacters marked "passport: imagined" have an appearance that was IMAGINED, not described in the text. For them build the timbre on the attributes from the text (sex, age, character) and on their dialogue first; use the imagined appearance only for build, never as a fact of the text.'
+        : '';
 
     // Use full text (up to 8000 chars) for dialogue analysis
     const truncatedText = (input.windowText || '').length > 8000
@@ -150,7 +167,7 @@ async function generateVoices(input, ports) {
         : '';
     const messages = [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: `Analyze the source text and generate voice descriptions for characters who have DIALOGUE LINES (speech). Skip characters who only appear in narration and never speak. Do NOT generate narrator voice.${mannerOnly}\n\nCharacters:\n${charsContext}\n\nSource text for analysis:\n${truncatedText}` },
+        { role: 'user', content: `Analyze the source text and generate voice descriptions for characters who have DIALOGUE LINES (speech). Skip characters who only appear in narration and never speak. Do NOT generate narrator voice.${mannerOnly}${imaginedNote}\n\nCharacters:\n${charsContext}\n\nSource text for analysis:\n${truncatedText}` },
     ];
 
     try {

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0 (2026-11-29, unpublished)
+
+Imagined passports, stage 1 (animastor-docs `architecture/VBOOK_FORMAT_V4.md` §4b).
+
+- `extractCharacters`: `input.imaginedPassports` (the book flag). `true` keeps
+  the `imagined_passports` block of `characters.md` — the model also lists
+  significant people without a described appearance (`appearance: null`,
+  `attributes`, `evidence`) and quotes the described ones (`appearance_quote`);
+  `false` / absent cuts the block: the system prompt is byte-identical to the
+  pre-0.3.0 one. Exported `characterPrompt(raw, enabled)`.
+- New `resolveImaginedPassports(input, ports)`
+  (`tasks/character-analyzer/imagined-passports.js`): threshold → appearance
+  lookup (short text ≤ 40 000: one whole-text pass per book, cached; big book:
+  one scout call per window over ±300 excerpts, cached per hero) → one
+  imagining call for the rest. A «found» appearance must quote the text. Never
+  throws for an AI failure. Prompts: host rules `appearance_search`,
+  `imagined_passport`. Logged under the `analyze_characters` step type.
+- `generateVoices`: a character with an imagined passport is voiced too; the
+  request carries its attributes and says the appearance is imagined (only
+  when such a character is in the list — otherwise the request is unchanged).
+- `formatKnownHeroes`: heroes with an imagined passport go after the described
+  ones of their group (no imagined hero → the old order).
+- `@animastor/vbook-runtime` ^0.7.0.
+
 ## 0.2.0 (2026-11-16, unpublished)
 
 VBook 4, step 2 (animastor-docs `architecture/VBOOK_FORMAT_V4.md` §5.1, §12).
