@@ -675,8 +675,11 @@ function setChatRequestExtras(fn) { buildChatRequestExtras = typeof fn === 'func
 const TEST_TOOL = { type: 'function', function: { name: 'noop', parameters: { type: 'object' } } };
 
 async function testConnection({ endpoint, apiKey, model, reasoning = null }) {
-    const base = normalizeEndpoint(endpoint) || process.env.AI_API_BASE_URL || 'https://api.aicredits.in/v1';
+    // No hardcoded vendor default: an empty endpoint means "not configured"
+    // and fails closed with a clear error instead of probing some URL.
+    const base = normalizeEndpoint(endpoint) || process.env.AI_API_BASE_URL || null;
     const key = apiKey || process.env.OPENROUTER_API_KEY;
+    if (!base) return { ok: false, error: 'No endpoint configured for this provider' };
     if (!key) return { ok: false, error: 'No API key configured for this provider' };
 
     const usedModel = model || process.env.AI_MODEL || process.env.OPENROUTER_MODEL || 'qwen/qwen3-32b';

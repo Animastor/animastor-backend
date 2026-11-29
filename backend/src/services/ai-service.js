@@ -8,7 +8,10 @@
 const config = require('../config/runtime-config');
 const { safeFetch } = require('@animastor/url-safety');
 
-const AI_API_BASE_URL = process.env.AI_API_BASE_URL || 'https://api.aicredits.in/v1';
+// Endpoint for the env-based provider. No default: an empty env value means
+// "no endpoint configured" and callers must fail closed (see callAI /
+// checkAIHealth) instead of silently probing a hardcoded vendor URL.
+const AI_API_BASE_URL = process.env.AI_API_BASE_URL || null;
 const aiReasoning = require('./ai-reasoning');
 
 // ======================================================
@@ -50,6 +53,9 @@ async function callAI(messages, options = {}, provider = null) {
         || config.OPENROUTER_MODEL
         || 'qwen/qwen3.5-122b-a10b';
     const baseUrl = (provider && provider.endpoint) || AI_API_BASE_URL;
+    if (!baseUrl) {
+        throw new Error('No AI endpoint configured (provider endpoint or AI_API_BASE_URL required)');
+    }
     const maxTokens = options.maxTokens || 8192;
     const temperature = options.temperature ?? 0.3;
 
@@ -603,7 +609,7 @@ function _healthCacheKey(provider) {
  * Makes a minimal chat completion with max_tokens=1 to verify both
  * key validity AND available quota (token balance).
  * Caches the result for 60s to avoid hammering the API on every poll.
- * @param {object} [cfg] - optional config object (for OPENROUTER_API_KEY)
+ * @param {object} [cfg] - legacy config argument (kept for call-site compatibility)
  * @param {object} [provider] - resolved workspace provider (transport separation)
  * @returns {Promise<number>} 1 if alive, 0 if not
  */
@@ -619,18 +625,25 @@ async function checkAIHealth(cfg, provider = null) {
         return !!provider.connectorId && registry.isLive(provider.connectorId) ? 1 : 0;
     }
 
-    // Workspace/personal provider keys are always usable; the env fallback is
-    // gated behind the admin kill switch (system AI control).
-    let apiKey = provider && provider.apiKey;
-    if (!apiKey) {
+    // Health must reflect the provider the platform actually uses. When the
+    // caller has no provider (anonymous /api/v1/worker/counts), resolve the
+    // SYSTEM provider (PG system_ai_providers → env) instead of reading the
+    // env key directly: the env fallback is the dead legacy AI Credits key and
+    // must not decide whether vbook is alive.
+    let resolved = provider;
+    if (!resolved) {
         const systemAi = require('./system-ai');
-        if (await systemAi.isSystemAiEnabled()) {
-            apiKey = cfg?.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
-        }
+        resolved = await systemAi.resolveSystemProvider();
     }
-    if (!apiKey) return 0;
+    if (!resolved || !resolved.apiKey) return 0;
 
-    const cacheKey = _healthCacheKey(provider);
+    // Endpoint/model come from the provider; env AI_API_BASE_URL may supply
+    // only the endpoint. Without either — or without a model — the provider is
+    // unconfigured: report not-alive without a network request.
+    const baseUrl = resolved.endpoint || AI_API_BASE_URL;
+    if (!baseUrl || !resolved.model) return 0;
+
+    const cacheKey = _healthCacheKey(resolved);
     const cached = _healthCacheMap.get(cacheKey);
     const now = Date.now();
     if (cached && now - cached.at < HEALTH_CACHE_TTL_MS) {
@@ -639,21 +652,20 @@ async function checkAIHealth(cfg, provider = null) {
 
     try {
         // Minimal chat completion — verifies key is valid AND quota is available
-        const baseUrl = (provider && provider.endpoint) || AI_API_BASE_URL;
         const response = await safeFetch(`${baseUrl}/chat/completions`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'Authorization': `Bearer ${apiKey}`,
+                'Authorization': `Bearer ${resolved.apiKey}`,
             },
             body: JSON.stringify({
-                model: (provider && provider.model) || 'qwen/qwen3-8b',  // cheapest model for health check
+                model: resolved.model,
                 messages: [{ role: 'user', content: 'ok' }],
                 max_tokens: 1,
                 temperature: 0,
             }),
             signal: AbortSignal.timeout(15_000),
-            validatePublic: provider?.source === 'workspace' && !!provider.endpoint,
+            validatePublic: resolved.source === 'workspace' && !!resolved.endpoint,
         });
         _healthCacheMap.set(cacheKey, { alive: response.ok, at: now });
         if (!response.ok) {
