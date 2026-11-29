@@ -462,26 +462,6 @@ async function replacePlaceholderWithRealAudio(bookId, chapterId, sceneId, build
 }
 
 // ======================================================
-// RECOVERY — check + create missing placeholders
-// ======================================================
-
-/**
- * Former read-repair of missing placeholder MP3 files (GET /book of the
- * editor, POST recover-placeholders). It was a LEGACY leg: it wrote placeholder
- * mp3 + scene_assets(audio) outside the v2 acceptance (ADR ORCHESTRATION_V2 I2 —
- * on a v2 book scene_assets is written only by the acceptance), so it was
- * skipped for every v2 book. Since 2026-11-28 (этап 4) every book is v2: the
- * function is a no-op that answers the former v2 result. It stays only while
- * the published @animastor/editor (<= 0.5.x) still calls it from GET /book;
- * the editor of this repo no longer does (read-repair removed).
- *
- * @returns {Promise<{checked: 0, created: 0, skipped: 0, errors: [], skipped_v2: true}>}
- */
-async function recoverMissingPlaceholders(_buildId, _bookId) {
-    return { checked: 0, created: 0, skipped: 0, errors: [], skipped_v2: true };
-}
-
-// ======================================================
 // EXPORTS
 // ======================================================
 
@@ -495,5 +475,4 @@ module.exports = {
     ensureAllPlaceholderAudio,
     getScenesNeedingPlaceholder,
     replacePlaceholderWithRealAudio,
-    recoverMissingPlaceholders,
 };

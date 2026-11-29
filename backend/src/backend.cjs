@@ -417,23 +417,9 @@ const assistantPorts = createAssistantPorts({
 // ======================================================
 // ROUTES (each registers endpoints on app)
 // ======================================================
-// Compatibility with the PUBLISHED @animastor/player 0.1.5 only (the package of
-// this repo, 0.1.6, no longer reads them): its GET /chunk/:id still calls
-// state.getAssetStates and activeScenes.addActiveScene. The legacy runtime is
-// gone — both answer "nothing". Remove together with the backend lock bump to
-// @animastor/player 0.1.6.
-const publishedPlayerCompat = Object.freeze({
-    state: Object.freeze({
-        AssetState: Object.freeze({ READY: 'ready', PLACEHOLDER: 'placeholder' }),
-        getAssetStates: async () => ({}),
-    }),
-    activeScenes: Object.freeze({ addActiveScene: async () => 0 }),
-});
-
 const routeDeps = {
     config, audio, image, video, book, storage,
     layerConfig, genScope, placeholderAudio,
-    ...publishedPlayerCompat,
     txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
     // Book Model manifest read (cache teardown: the v2 build dir = manifest.build_id)
     getBookManifest: (id) => require('./book/book-model.cjs').getBookManifest(id),
@@ -524,7 +510,6 @@ const routeDeps = {
     //   purge             — entity-cleanup purgeScene/purgeUnit (structure deletes)
     //   resolveOwnership  — workspace-ownership attach (POST /book/blank)
     //   rollbackOwnership — registry-row rollback on failed blank commit
-    //   recoveryCtx       — read-recovery dependencies (redis chunk repair)
     //   The four host legs that were previously required inside
     //   editor-ports.cjs (entity-cleanup, source-coverage-audit,
     //   agent-prompts, workspace-ownership) are now constructed in the
@@ -549,13 +534,6 @@ const routeDeps = {
             // VBook 4 (§8.2): artifact root — state of a hero's reference files
             // in the API (voice.reference_state, image_refs[].state), read only.
             outputRoot: config.OUTPUT_DIR,
-            recoveryCtx: {
-                // published @animastor/editor <= 0.5.1 only (its GET /book read-repair);
-                // the editor of this repo (0.6.0) no longer reads recoveryCtx.
-                redis, book, config, getAllChunks, saveChunk,
-                isBookRegistered,
-                log: (utils && utils.log) || ((...a) => console.log(new Date().toISOString(), ...a)),
-            },
         },
     }),
 };
