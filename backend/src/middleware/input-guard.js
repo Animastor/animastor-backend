@@ -84,6 +84,26 @@ function bookIdPathGuard(req, res, next) {
     return isValidBookId(value) ? next() : reject(res, 'book id');
 }
 
+// ── Multipart file name encoding ───────────────────────────────────────
+// Browsers and curl put the file name into Content-Disposition as raw UTF-8
+// bytes, but multipart part headers have no charset, so busboy (multer's
+// parser) decodes them as latin1: "За пределами алгоритмов.txt" arrives as
+// "Ð—Ð° Ð¿Ñ€ÐµÐ´ÐµÐ»Ð°Ð¼Ð¸ Ð°Ð»Ð³Ð¾Ñ€Ð¸Ñ‚Ð¼Ð¾Ð².txt". The mangled name has no Latin/Cyrillic
+// character left for generateBookId, which then produced `_<ms>` — refused
+// as INVALID_BOOK_ID and the whole import failed with 400.
+//
+// Undo it: when the latin1 string is really UTF-8 bytes, decode it as UTF-8.
+// A genuine latin1 name (e.g. "café" in Latin-1) is not valid UTF-8, yields
+// U+FFFD on re-decode and is left untouched — both client worlds keep their
+// names.
+function decodeUploadFilename(name) {
+    if (typeof name !== 'string' || name === '') return name;
+    if (!/[\u0080-\u00FF]/.test(name)) return name; // pure ASCII: nothing to undo
+    const utf8 = Buffer.from(name, 'latin1').toString('utf8');
+    if (utf8.includes('\uFFFD')) return name; // not UTF-8 bytes
+    return utf8.normalize('NFC');
+}
+
 // Upload limits for book archives / text files (the archive itself is
 // additionally limited in entry count and unpacked size by vbook-runtime).
 const UPLOAD_LIMITS = Object.freeze({ fileSize: 64 * 1024 * 1024, files: 1, fields: 20, parts: 24 });
@@ -99,7 +119,10 @@ function singleUpload(field = 'file', options = {}) {
         ? Math.min(options.fileSize, UPLOAD_LIMITS.fileSize) : UPLOAD_LIMITS.fileSize;
     const mw = multer({ limits: { ...UPLOAD_LIMITS, fileSize } }).single(field);
     return (req, res, next) => mw(req, res, (err) => {
-        if (!err) return next();
+        if (!err) {
+            if (req.file) req.file.originalname = decodeUploadFilename(req.file.originalname);
+            return next();
+        }
         if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'file too large', code: 'file_too_large' });
         return res.status(400).json({ error: 'invalid upload', code: 'invalid_upload' });
     });
@@ -119,6 +142,7 @@ module.exports = {
     requireUser,
     isSafeSegment,
     isLookId,
+    decodeUploadFilename,
     singleUpload,
     UPLOAD_LIMITS,
 };
