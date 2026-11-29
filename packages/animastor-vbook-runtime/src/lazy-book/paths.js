@@ -24,11 +24,23 @@ const chapterId = () => generateId('ch');
 const sceneId = () => generateId('sc');
 const unitId = () => generateId('iu');
 
+function slugifyTitle(title) {
+    return String(title || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\u0400-\u04FF]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .substring(0, 48)
+        .replace(/_+$/g, '');
+}
+
+// `<slug>_<ms>`. The id must satisfy safe-paths BOOK_ID_RE and may not start
+// with `_`: a title whose slug came out empty (all separators/symbols, or a
+// name that lost every letter to a bad encoding) used to yield `_<ms>`, which
+// the import route refused as INVALID_BOOK_ID. Fallback `book`.
 function generateBookId(title) {
-    const base = title
-        ? title.toLowerCase().replace(/[^a-z0-9\u0400-\u04FF]+/g, '_').replace(/^_|_$/g, '').substring(0, 48)
-        : 'imported';
-    return base + '_' + Date.now();
+    const text = typeof title === 'string' ? title.trim() : '';
+    const base = text ? slugifyTitle(text) : 'imported';
+    return (base || 'book') + '_' + Date.now();
 }
 
 module.exports = {
