@@ -173,6 +173,69 @@
             "minLength": 1
           },
           "description": "1–4 коротких визуальных признака."
+        },
+        "provenance": {
+          "type": "object",
+          "description": "Откуда каждое поле паспорта (§4, §4b). Нет блока или поля — поле из текста.",
+          "properties": {
+            "appearance": {
+              "$ref": "#/$defs/provenanceEntry"
+            },
+            "clothes": {
+              "$ref": "#/$defs/provenanceEntry"
+            },
+            "video_tokens": {
+              "$ref": "#/$defs/provenanceEntry"
+            }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "provenanceEntry": {
+      "type": "object",
+      "description": "Происхождение одного поля паспорта: text — из текста книги, imagined — придумано, web — веб-источник, user — правка человека.",
+      "required": [
+        "origin"
+      ],
+      "properties": {
+        "origin": {
+          "enum": [
+            "text",
+            "imagined",
+            "web",
+            "user"
+          ]
+        },
+        "basis": {
+          "enum": [
+            "explicit",
+            "inferred"
+          ]
+        },
+        "quote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "chapter_id": {
+          "type": "string"
+        },
+        "scene_id": {
+          "type": "string"
+        },
+        "unit_id": {
+          "type": "string"
+        },
+        "source_offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Смещение цитаты в source.txt (символы)."
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         }
       },
       "additionalProperties": true

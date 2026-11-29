@@ -23,7 +23,8 @@ const DOCS_SCHEMAS = path.join(DOCS_ROOT, 'architecture', 'schemas');
 // sha256 of architecture/schemas in animastor-docs, branch design/vbook-v4
 // (schema: after the owner's decisions В1/В3/В4 of 14.11 and source_timbre_sha256 of 18.11; examples: ba19f69)
 const PINNED = {
-    'animastor.character-1.schema.json': '847414856aaaa8e257e8e0530cfcbd773c5b8d687c9194f4131da6760f39fb7c',
+    // + passport.provenance (imagined passports, VBOOK_FORMAT_V4 §4/§4b, 29.11)
+    'animastor.character-1.schema.json': '55f07e63ca7f160c9851c3f7561c976098eab84f84f58dc7184427c6af0fec20',
     'examples/narrator.json': '23e83d39207fe5a07fecfbfa85dfb03eaf7a93fcf9e4fcd0a2d85fa658529215',
     'examples/shop_women.json': '639b44d4b817745305de157b3998393ddd2605a3bc751a6a5b8743e20afcc5de',
     'examples/yura.json': 'fd21db3499040caf17b83374e7878938f812dfdd8312fb9d74709e92995f697f',
@@ -57,6 +58,14 @@ const VALID = [
     ['narrator', { schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: { timbre: 'deep', manner: 'slow' } }],
     ['passport with nulls', base({ passport: { appearance: null, clothes: null, video_tokens: [] } })],
     ['passport only', base({ passport })],
+    // passport.provenance (VBOOK_FORMAT_V4 §4, §4b)
+    ['passport provenance: text with a quote, imagined', base({ passport: { ...passport, provenance: {
+        appearance: { origin: 'text', basis: 'explicit', quote: 'высокий, в пальто', chapter_id: 'ch-1', scene_id: 'sc-1', unit_id: 'iu-1', source_offset: 120, confidence: 0.9 },
+        clothes: { origin: 'imagined', basis: 'inferred' },
+        video_tokens: { origin: 'imagined' },
+    } } })],
+    ['passport provenance: web and user, confidence 0 and 1', base({ passport: { ...passport, provenance: { appearance: { origin: 'web', confidence: 0 }, clothes: { origin: 'user', confidence: 1 } } } })],
+    ['passport provenance empty object', base({ passport: { ...passport, provenance: {} } })],
     ['empty looks without a passport', base({ looks: [] })],
     ['looks with a passport', base({ passport, looks: [look(), look({ id: 'beard', fields: { appearance: 'beard', video_tokens: ['beard'] }, image_ref: null, notes: '', evidence: { quote: 'q', basis: 'explicit', status: 'accepted' } })] })],
     ['look with an image_ref', base({ passport, looks: [look({ image_ref: imageRef() })] })],
@@ -114,6 +123,16 @@ const INVALID = [
     ['passport.video_tokens a string', base({ passport: { video_tokens: 'man' } })],
     ['passport.video_tokens five items', base({ passport: { video_tokens: ['a', 'b', 'c', 'd', 'e'] } })],
     ['passport.video_tokens empty item', base({ passport: { video_tokens: [''] } })],
+    ['passport.provenance not an object', base({ passport: { ...passport, provenance: 'imagined' } })],
+    ['passport.provenance entry not an object', base({ passport: { ...passport, provenance: { appearance: 'text' } } })],
+    ['passport.provenance entry without origin', base({ passport: { ...passport, provenance: { appearance: { basis: 'explicit' } } } })],
+    ['passport.provenance origin unknown', base({ passport: { ...passport, provenance: { appearance: { origin: 'guess' } } } })],
+    ['passport.provenance basis unknown', base({ passport: { ...passport, provenance: { clothes: { origin: 'text', basis: 'maybe' } } } })],
+    ['passport.provenance quote too long', base({ passport: { ...passport, provenance: { appearance: { origin: 'text', quote: 'x'.repeat(1001) } } } })],
+    ['passport.provenance confidence above 1', base({ passport: { ...passport, provenance: { appearance: { origin: 'imagined', confidence: 2 } } } })],
+    ['passport.provenance source_offset negative', base({ passport: { ...passport, provenance: { appearance: { origin: 'text', source_offset: -1 } } } })],
+    ['passport.provenance source_offset not an integer', base({ passport: { ...passport, provenance: { appearance: { origin: 'text', source_offset: 1.5 } } } })],
+    ['passport.provenance chapter_id a number', base({ passport: { ...passport, provenance: { appearance: { origin: 'text', chapter_id: 3 } } } })],
     ['looks not an array', base({ passport, looks: {} })],
     ['looks without a passport', base({ looks: [look()] })],
     ['look without id', base({ passport, looks: [{ label: 'x', fields: { clothes: 'c' } }] })],

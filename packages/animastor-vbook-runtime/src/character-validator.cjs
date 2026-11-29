@@ -40,7 +40,9 @@ const BASE_LOOK_ID = 'base';
 // is preserved and reported as `unknown_key`.
 const KNOWN_KEYS = Object.freeze({
     root: ['schema', 'id', 'name', 'role', 'aliases', 'passport', 'looks', 'voice', 'behaviour', 'image_refs', 'notes'],
-    passport: ['appearance', 'clothes', 'video_tokens'],
+    passport: ['appearance', 'clothes', 'video_tokens', 'provenance'],
+    provenance: ['appearance', 'clothes', 'video_tokens'],
+    provenanceEntry: ['origin', 'basis', 'quote', 'chapter_id', 'scene_id', 'unit_id', 'source_offset', 'confidence'],
     voice: ['timbre', 'manner', 'timbre_source', 'reference'],
     reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256'],
     profile: ['baseline', 'quirks', 'reactions'],
@@ -164,12 +166,41 @@ function checkVideoTokens(report, value, path, { min } = {}) {
     value.forEach((token, i) => checkString(report, token, `${path}[${i}]`, { min: 1 }));
 }
 
+// passport.provenance (VBOOK_FORMAT_V4 §4, §4b): where each field came from —
+// { origin: text | imagined | web | user, basis?, quote?, chapter_id?,
+//   scene_id?, unit_id?, source_offset?, confidence? }. Optional; absent = the
+// field came from the text (books analysed before imagined passports).
+const PROVENANCE_ORIGINS = Object.freeze(['text', 'imagined', 'web', 'user']);
+
+function checkProvenanceEntry(report, entry, path) {
+    if (!checkObject(report, entry, path)) return;
+    if (!hasOwn(entry, 'origin')) report.schema(`${path}.origin`, 'is required');
+    else checkEnum(report, entry.origin, `${path}.origin`, PROVENANCE_ORIGINS);
+    if (hasOwn(entry, 'basis')) checkEnum(report, entry.basis, `${path}.basis`, ['explicit', 'inferred']);
+    if (hasOwn(entry, 'quote')) checkString(report, entry.quote, `${path}.quote`, { max: 1000 });
+    for (const key of ['chapter_id', 'scene_id', 'unit_id']) {
+        if (hasOwn(entry, key)) checkString(report, entry[key], `${path}.${key}`);
+    }
+    if (hasOwn(entry, 'source_offset')) checkInteger(report, entry.source_offset, `${path}.source_offset`, { min: 0 });
+    if (hasOwn(entry, 'confidence') && checkNumber(report, entry.confidence, `${path}.confidence`)
+        && (entry.confidence < 0 || entry.confidence > 1)) {
+        report.schema(`${path}.confidence`, 'must be between 0 and 1');
+    }
+    warnUnknownKeys(report, entry, KNOWN_KEYS.provenanceEntry, path);
+}
+
 function checkPassport(report, passport) {
     if (!checkObject(report, passport, 'passport')) return;
     for (const key of ['appearance', 'clothes']) {
         if (hasOwn(passport, key)) checkString(report, passport[key], `passport.${key}`, { nullable: true });
     }
     if (hasOwn(passport, 'video_tokens')) checkVideoTokens(report, passport.video_tokens, 'passport.video_tokens');
+    if (hasOwn(passport, 'provenance') && checkObject(report, passport.provenance, 'passport.provenance')) {
+        for (const field of KNOWN_KEYS.provenance) {
+            if (hasOwn(passport.provenance, field)) checkProvenanceEntry(report, passport.provenance[field], `passport.provenance.${field}`);
+        }
+        warnUnknownKeys(report, passport.provenance, KNOWN_KEYS.provenance, 'passport.provenance');
+    }
     warnUnknownKeys(report, passport, KNOWN_KEYS.passport, 'passport');
 }
 
