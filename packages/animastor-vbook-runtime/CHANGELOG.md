@@ -21,6 +21,12 @@ the extraction model gives `appearance: null` plus the usual `description`
   `fragmentAppearanceForVideo` cuts placeholder parts first (text without a
   placeholder reaches it unchanged) and collapses the double space of the
   age/build replacement; new `stripPlaceholderParts`.
+- `lazy-book/paths` `generateBookId`: an empty slug no longer produces an id
+  starting with `_` (`_<ms>` was refused as `INVALID_BOOK_ID` on TXT import,
+  live check 2026-11-29 §4.2); the fallback is `book`, and the trailing `_`
+  left by the 48-character cut is trimmed. Cyrillic titles keep their slug
+  (`BOOK_ID_RE` allows it); the multipart UTF-8 file name decoding is fixed in
+  the backend (`middleware/input-guard.js`).
 
 ## 0.7.0 (2026-11-29, unpublished)
 
