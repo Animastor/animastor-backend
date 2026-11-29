@@ -20,6 +20,7 @@ const characterStore = require('../character-store.cjs');
 const { CHARACTER_SCHEMA } = require('../character-validator.cjs');
 const { passportHeroes, NARRATOR_ID, addPossibleDuplicates } = require('../heroes.cjs');
 const { LOOK_FIELDS, resolveHeroLook } = require('../looks.cjs');
+const { passportProvenance, isImaginedPassport, normalizeCache } = require('../imagined-passports.cjs');
 
 // scene.look_patch[hero_id] (VBOOK_FORMAT_V4 §4a.4): only the three look
 // fields, only non-empty values, only for heroes of the book. Anything else
@@ -222,15 +223,25 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             );
             videoTokens = frag ? [frag] : [];
         }
+        // passport.provenance (§4, §4b): the analysis says where each field
+        // came from (text with a quote, or imagined). Only the fields this
+        // passport actually has; nothing when the analysis gave none (books
+        // with imagined_passports off keep the pre-feature passport).
+        const provenance = passportProvenance(ch.passport_provenance);
+        if (provenance && !clothes) delete provenance.clothes;
         return {
             appearance: appearanceDesc,
             clothes,
             video_tokens: videoTokens.length > 0
                 ? videoTokens
                 : [`${String(ch.name || '').toLowerCase()} character, period clothing, distinctive appearance`],
+            ...(provenance && Object.keys(provenance).length > 0 ? { provenance } : {}),
         };
     };
+    // An imagined passport (§4b) is a real passport for this barrier: the
+    // analysis imagined it for a significant hero the text does not describe.
     const hasDescribedAppearance = (ch) => {
+        if (isImaginedPassport(ch) && typeof ch.appearance === 'string' && ch.appearance.trim()) return true;
         const raw = ch.appearance || ch.description || null;
         return !!raw && !/не опис|no descr|unknown|unclear/i.test(raw);
     };
@@ -433,7 +444,7 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     // the name alone). A dialogue-only participant without a described
     // appearance is NOT a character: it gets no file and no voice; the audio
     // pipeline voices such speakers with the narrator.
-    const describedIds = new Set(mergedCharacters.filter(c => hasRealAppearance(c)).map(c => c.id));
+    const describedIds = new Set(mergedCharacters.filter(c => hasRealAppearance(c) || isImaginedPassport(c)).map(c => c.id));
     for (const hero of newHeroes) {
         if (!describedIds.has(hero.id)) continue;
         try {
@@ -835,6 +846,12 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             evidence: d.evidence,
         }));
     const duplicatesAdded = addPossibleDuplicates(bookMeta, possibleDuplicates);
+    // Imagined passports cache (§4b): the whole-text pass of a short book and
+    // the scout answers per hero — the next windows do not ask again.
+    if (analysis.imaginedPassportsCache && typeof analysis.imaginedPassportsCache === 'object') {
+        if (!bookMeta.analysis || typeof bookMeta.analysis !== 'object' || Array.isArray(bookMeta.analysis)) bookMeta.analysis = {};
+        bookMeta.analysis.imagined_passports = normalizeCache(analysis.imaginedPassportsCache);
+    }
     fs.writeFileSync(getBookMetaPath(bookDir), JSON.stringify(bookMeta, null, 2));
 
     const bookState = isFirstWindow ? BookState.BOOTSTRAPPED : BookState.BOOTSTRAPPED;

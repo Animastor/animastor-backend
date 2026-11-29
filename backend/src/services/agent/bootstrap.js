@@ -49,11 +49,13 @@ async function _readAnalysisConfig(redis, bookId) {
         return {
             analysis_mode: cfg?.analysis_mode || layerConfig.ANALYSIS_MODES.SEQUENTIAL,
             analysis_parallelism: cfg?.analysis_parallelism || layerConfig.DEFAULTS.analysis_parallelism,
+            imagined_passports: cfg?.imagined_passports !== false,
         };
     } catch (_) {
         return {
             analysis_mode: layerConfig.ANALYSIS_MODES.SEQUENTIAL,
             analysis_parallelism: layerConfig.DEFAULTS.analysis_parallelism,
+            imagined_passports: layerConfig.DEFAULTS.imagined_passports,
         };
     }
 }
@@ -183,6 +185,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             promptProfiles: profileOverride.resolvePromptProfiles(),
             analysisMode: analysisConfig.analysis_mode,
             analysisParallelism: analysisConfig.analysis_parallelism,
+            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure.segments, chapterIndex: windowInfo.chapterIndex, country: structure.country, epoch: structure.epoch, title: structure.title, author: structure.author }),
         });
 
         if (result.scenes.length === 0) {
@@ -238,6 +241,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             mentions: result.mentions,
             scenes: result.scenes,
             possibleDuplicates: result.possibleDuplicates,
+            imaginedPassportsCache: result.imaginedPassportsCache,
             chapterTitle: chapterTitle,
             maxScenes: chunkSize,
             structure: structure,
@@ -693,6 +697,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             promptProfiles: profileOverride.resolvePromptProfiles(),
             analysisMode: analysisConfig.analysis_mode,
             analysisParallelism: analysisConfig.analysis_parallelism,
+            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure?.segments, chapterIndex: windowInfo.chapterIndex, country: structure?.country, epoch: structure?.epoch }),
         });
 
         const extraScenes = result.extraScenes || [];
@@ -723,6 +728,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             mentions: result.mentions,
             scenes: result.scenes,
             possibleDuplicates: result.possibleDuplicates,
+            imaginedPassportsCache: result.imaginedPassportsCache,
             maxScenes: chunkSize,
             chapterTitle: windowInfo.chapterTitle || null,
             chapterIndex: nextChapterIndex,

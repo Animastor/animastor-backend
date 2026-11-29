@@ -58,6 +58,7 @@ describe('Layer Config Service', () => {
         chunk_size: 3,
         analysis_mode: 'sequential',
         analysis_parallelism: 3,
+        imagined_passports: true,
         audio_timeout_minutes: 30,
         image_timeout_minutes: 30,
         video_timeout_minutes: 60,
@@ -222,6 +223,7 @@ describe('Layer Config Service', () => {
                 { audio_enabled: false }, { image_enabled: false }, { video_enabled: false },
                 { chunk_size: 1 }, { analysis_mode: 'parallel' }, { analysis_parallelism: 7 },
                 { audio_timeout_minutes: 11 }, { image_timeout_minutes: 12 }, { video_timeout_minutes: 13 },
+                { imagined_passports: false },
             ];
             for (let round = 0; round < 3; round += 1) {
                 await query('DELETE FROM book_layer_config WHERE book_id = $1', [bookId]);
@@ -296,6 +298,32 @@ describe('Layer Config Service', () => {
         it('normalize() coerces a missing analysis_mode to sequential', () => {
             const cfg = layerConfig.normalize({ chunk_size: 2 });
             expect(cfg.analysis_mode).to.equal('sequential');
+        });
+    });
+
+    // ── Imagined passports (VBOOK_FORMAT_V4 §4b) — book flag, default true ──
+    describe('imagined_passports contract', () => {
+        it('defaults to true (DEFAULTS, a book without a row, a legacy row without the key)', async () => {
+            expect(layerConfig.DEFAULTS.imagined_passports).to.equal(true);
+            expect((await layerConfig.get(id('ip-unknown'))).imagined_passports).to.equal(true);
+            expect(layerConfig.normalize({ chunk_size: 2 }).imagined_passports).to.equal(true);
+        });
+
+        it('set false round-trips; a later partial set keeps it; set true turns it back on', async () => {
+            const bookId = await register('ip-flag');
+            expect((await layerConfig.set(bookId, { imagined_passports: false })).imagined_passports).to.equal(false);
+            expect((await layerConfig.get(bookId)).imagined_passports).to.equal(false);
+            expect((await layerConfig.set(bookId, { image_enabled: false })).imagined_passports).to.equal(false);
+            expect((await layerConfig.set(bookId, { imagined_passports: true })).imagined_passports).to.equal(true);
+        });
+
+        it('only a boolean changes the flag (clamp): a stray value keeps the current one', async () => {
+            const bookId = await register('ip-clamp');
+            await layerConfig.set(bookId, { imagined_passports: false });
+            expect((await layerConfig.set(bookId, { imagined_passports: 'yes' })).imagined_passports).to.equal(false);
+            expect((await layerConfig.set(bookId, { imagined_passports: null })).imagined_passports).to.equal(false);
+            expect(layerConfig.normalize({ imagined_passports: 'off' }).imagined_passports).to.equal(true);
+            expect(layerConfig.normalize({ imagined_passports: false }).imagined_passports).to.equal(false);
         });
     });
 });

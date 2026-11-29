@@ -32,6 +32,7 @@ const { hasRealAppearance, normalizeForMatch } = require('./character-identity')
 const { buildAliasIndex, passportHeroes, isValidHeroId, NARRATOR_ID } = require('./heroes.cjs');
 const { assignHeroIds, mergeAliases } = require('./hero-id.cjs');
 const { isVoiceProtected } = require('./voice');
+const { isImaginedPassport } = require('./imagined-passports.cjs');
 
 function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -45,6 +46,9 @@ function workingCharacterFromHero(hero, working) {
     const passport = isPlainObject(hero.passport) ? hero.passport : {};
     const out = {
         ...(isPlainObject(working) ? { description: working.description, traits: working.traits } : {}),
+        // imagined passports (§4b): the attributes the text gives (sex, age,
+        // character …) ride along for the voice step of later windows
+        ...(isPlainObject(working) && isPlainObject(working.attributes) ? { attributes: { ...working.attributes } } : {}),
         id: hero.id,
         name: text(hero.name) || hero.id,
         role: text(hero.role) || undefined,
@@ -58,6 +62,12 @@ function workingCharacterFromHero(hero, working) {
             video_tokens: Array.isArray(passport.video_tokens) ? [...passport.video_tokens] : [],
         },
     };
+    // a passport the analysis imagined (§4b): the voice step is told so, the
+    // known-heroes list puts such heroes after the described ones
+    if (isImaginedPassport(hero)) {
+        out.passport.provenance = JSON.parse(JSON.stringify(passport.provenance));
+        out.passport_origin = 'imagined';
+    }
     if (isPlainObject(hero.voice)) {
         out.voice = { timbre: text(hero.voice.timbre), manner: text(hero.voice.manner) };
         // a person's voice / a locked reference: the voice step must not ask

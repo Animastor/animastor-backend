@@ -26,7 +26,7 @@
 //   - GET  /api/v1/book/:bookId/layer-config (read)
 //   - PUT  /api/v1/book/:bookId/layer-config (write)
 //   - orchestration-v2 isLayerEnabled / POST /book/:id/generate
-//   - VBook agent (chunk_size, analysis_*), player playback queue
+//   - VBook agent (chunk_size, analysis_*, imagined_passports), player playback queue
 //   - legacy runtime through the O-10 LayerConfigPort (storage/layer-config-adapter)
 
 const fs = require('fs');
@@ -73,6 +73,13 @@ const DEFAULTS = Object.freeze({
     // Sequential mode ignores this value (each step is awaited in turn).
     analysis_parallelism: 3,
 
+    // Imagined passports (VBOOK_FORMAT_V4 §4b, owner's decision 27.11): a
+    // significant hero whose appearance the text never describes gets a
+    // passport looked up further in the book or, failing that, imagined from
+    // the epoch / country / role. false = the pre-feature analysis (no such
+    // hero, the narrator voices their lines). Read once per analysis window.
+    imagined_passports: true,
+
     // Per-worker generation timeouts (minutes). Controls GPU_TIMEOUT_MS.
     // Used by dispatch-engine to set per-type timeout for gpu-hub tasks.
     audio_timeout_minutes: 30,
@@ -95,6 +102,7 @@ function normalize(raw) {
 
         analysis_mode: _clampAnalysisMode(obj.analysis_mode),
         analysis_parallelism: _clampInt(obj.analysis_parallelism, 1, 8, DEFAULTS.analysis_parallelism),
+        imagined_passports: obj.imagined_passports !== false,
 
         audio_timeout_minutes: _clampInt(obj.audio_timeout_minutes, 5, 120, DEFAULTS.audio_timeout_minutes),
         image_timeout_minutes: _clampInt(obj.image_timeout_minutes, 5, 120, DEFAULTS.image_timeout_minutes),
@@ -214,6 +222,10 @@ function _merge(current, partial) {
         analysis_parallelism: partial.analysis_parallelism !== undefined
             ? _clampInt(partial.analysis_parallelism, 1, 8, current.analysis_parallelism)
             : current.analysis_parallelism,
+        // only a boolean changes the flag (a stray value keeps the current one)
+        imagined_passports: typeof partial.imagined_passports === 'boolean'
+            ? partial.imagined_passports
+            : current.imagined_passports !== false,
 
         audio_timeout_minutes: partial.audio_timeout_minutes !== undefined
             ? _clampInt(partial.audio_timeout_minutes, 5, 120, current.audio_timeout_minutes)

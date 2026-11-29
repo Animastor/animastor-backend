@@ -14,13 +14,30 @@
 
 const { execute } = require('@animastor/ai-agent');
 const { generateVoices, needsManner } = require('./voices');
+const { resolveImaginedPassports, imaginedHeroRank } = require('./imagined-passports');
+
+// ── Imagined-passport mode (VBOOK_FORMAT_V4 §4b) ─────────────────────────
+// characters.md carries one block between these markers: with the book flag
+// imagined_passports = true the model ALSO lists significant people without a
+// described appearance (appearance: null, attributes, evidence); with false
+// the block is cut and the prompt is byte-identical to the pre-feature one.
+const IMAGINED_BLOCK_RE = /<!-- imagined_passports:begin -->[\s\S]*?<!-- imagined_passports:end -->\n?/g;
+const IMAGINED_MARKER_RE = /^<!-- imagined_passports:(?:begin|end) -->\n?/gm;
+
+function characterPrompt(raw, imaginedPassports) {
+    const text = String(raw || '');
+    return imaginedPassports ? text.replace(IMAGINED_MARKER_RE, '') : text.replace(IMAGINED_BLOCK_RE, '');
+}
 
 // ── Known heroes of the book (VBOOK_FORMAT_V4 §12б) ──────────────────────
 // The registry the model sees so that it returns a known hero under its id
 // instead of inventing a new one. Only id / name / aliases — never looks or
 // visual descriptions. Large books: heroes named in the window text first, then the
-// rest in registry order, until the character budget is spent; the omitted
-// count is stated so the model knows the list is partial.
+// rest, registry order inside each group; heroes with an imagined passport
+// (§4b) go after the described ones of their group (protagonist → antagonist →
+// supporting → the rest), so imagined minor heroes never push described heroes
+// out of the budget. The omitted count is stated so
+// the model knows the list is partial.
 const KNOWN_HEROES_MAX_CHARS = 6000;
 const KNOWN_HEROES_MAX_ALIASES = 8;
 
@@ -50,7 +67,10 @@ function formatKnownHeroes(registry, windowText, maxChars = KNOWN_HEROES_MAX_CHA
     const haystack = words(windowText);
     const named = new Set(heroes.filter((h) => [h.name, ...(Array.isArray(h.aliases) ? h.aliases : [])]
         .some((v) => typeof v === 'string' && v.trim().length >= 3 && words(v).length > 2 && haystack.includes(words(v)))));
-    const ordered = [...heroes.filter((h) => named.has(h)), ...heroes.filter((h) => !named.has(h))];
+    const ordered = heroes.map((h, i) => ({ h, i }))
+        .sort((a, b) => (named.has(a.h) ? 0 : 1) - (named.has(b.h) ? 0 : 1)
+            || imaginedHeroRank(a.h) - imaginedHeroRank(b.h) || a.i - b.i)
+        .map((x) => x.h);
     const lines = [];
     let used = 0;
     for (const hero of ordered) {
@@ -81,7 +101,7 @@ const charactersTask = {
     buildMessages(input, ports) {
         return {
             messages: [
-                { role: 'system', content: ports.fillLang(ports.prompt('characters'), input.language) },
+                { role: 'system', content: ports.fillLang(characterPrompt(ports.prompt('characters'), input.imaginedPassports === true), input.language) },
                 { role: 'user', content: userMessage(input) },
             ],
             options: { maxTokens: 4096 },
@@ -109,6 +129,8 @@ async function extractCharacters(input, ports) {
 module.exports = {
     extractCharacters,
     generateVoices,
+    resolveImaginedPassports,
+    characterPrompt,
     needsManner,
     charactersTask,
     formatKnownHeroes,

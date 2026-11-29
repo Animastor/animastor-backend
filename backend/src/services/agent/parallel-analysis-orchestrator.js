@@ -80,6 +80,7 @@ const ANALYZERS = Object.freeze({
                 ctx.publishVBook,
                 ctx.language,
                 ctx.characters || [], // the registry of the book (§12б)
+                { imaginedPassports: ctx.imaginedPassports === true }, // VBOOK_FORMAT_V4 §4b
             );
         },
     },
@@ -213,6 +214,7 @@ async function run(input) {
         checkCancelled = async () => {},
         parallelism = 3,
         onTaskEvent = null,
+        imaginedPassports = false,
     } = input || {};
 
     if (!analyzers) {
@@ -271,6 +273,7 @@ async function run(input) {
         publishVBook,
         checkCancelled,
         analyzers,
+        imaginedPassports,
         stepResults: results,
         charactersResult: null,
         locationsResult: null,

@@ -10,7 +10,7 @@ const lazyBook = require('../../book/lazy-book');
 const config = require('../../config/runtime-config');
 const { updateSession, createSession, isSessionCancelled, isBookCancelled } = require('../agent-session');
 const { PROGRESS_STAGES, MAX_WINDOW_CHARS, MAX_SCENES_PER_CHUNK, computeWindowChars } = require('../agent-prompts');
-const { mergeCharacterLists, isPlaceholderCharacter } = require('../../utils/character-identity');
+const { mergeCharacterLists, isPlaceholderCharacter, hasRealAppearance } = require('../../utils/character-identity');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const heroLooks = require('./hero-looks');
 const { sanitizeEnvironment } = require('../../utils/snake-guard');
@@ -104,6 +104,37 @@ function applyWindowBehaviours(enrichedScenes, bookId, characters) {
         console.warn(`[BEHAVIOUR] skipped for ${bookId}: ${err.message}`);
         return { rules: 0, applied: 0 };
     }
+}
+
+/**
+ * The imagined-passports context of one analysis window (VBOOK_FORMAT_V4 §4b),
+ * built by bootstrap from what it already holds: the book flag (layer-config),
+ * the draft (source.txt, book.json cache, bible style) and the window's chapter
+ * map. runPipeline receives it as options.imaginedPassports; null / enabled
+ * false = the pre-feature analysis.
+ */
+function imaginedPassportsContext(draft, enabled, { chapterMap, chapterIndex, country, epoch, title, author } = {}) {
+    if (enabled === false || !draft || typeof draft.sourceText !== 'string' || !draft.sourceText) {
+        return { enabled: false };
+    }
+    const book = draft.book && typeof draft.book === 'object' ? draft.book : {};
+    const bible = draft.bible && typeof draft.bible === 'object' ? draft.bible : {};
+    const map = Array.isArray(chapterMap) && chapterMap.length > 0 ? chapterMap : lazyBook.splitIntoChapters(draft.sourceText);
+    return {
+        enabled: true,
+        sourceText: draft.sourceText,
+        chapterMap: map,
+        chapterIndex: Number.isInteger(chapterIndex) ? chapterIndex : undefined,
+        cache: book.analysis && book.analysis.imagined_passports,
+        book: {
+            title: title || book.title || null,
+            author: author || book.author || null,
+            epoch: epoch || bible.epoch || null,
+            country: country || bible.country || null,
+            style: (bible.render_rules && bible.render_rules.style) || 'cinematic_realism',
+            language: book.language || null,
+        },
+    };
 }
 
 function getWindowText(sourceText, existingChars, existingLocs, windowIndex, startOffset, chunkSize, options = {}) {
@@ -287,6 +318,55 @@ function resolveSceneProgress(sceneText, scenes, sourceOffsetBase) {
     };
 }
 
+/**
+ * Imagined passports of one window (VBOOK_FORMAT_V4 §4b). Never fails the
+ * window: an error drops the undescribed candidates (the pre-feature result).
+ * @returns {object[]} the window's characters to merge
+ */
+async function applyImaginedPassports(windowCharacters, registry, ctx) {
+    const registryIds = new Set((registry || []).map((c) => c && c.id));
+    const isNew = (c) => !c.existing && !registryIds.has(c.id);
+    const undescribed = windowCharacters.filter((c) => isNew(c) && !hasRealAppearance(c));
+    const undescribedIds = new Set(undescribed.map((c) => c.id));
+    const described = windowCharacters.filter((c) => !undescribedIds.has(c.id) && hasRealAppearance(c));
+    try {
+        const res = await pipelineSteps.stepImaginedPassports(ctx.sessionId, {
+            candidates: undescribed,
+            described,
+            windowText: ctx.windowText,
+            windowStart: ctx.windowStart,
+            windowEnd: ctx.windowStart + String(ctx.windowText || '').length,
+            sourceText: ctx.imagined.sourceText,
+            chapterMap: ctx.imagined.chapterMap,
+            chapterIndex: ctx.imagined.chapterIndex,
+            cache: ctx.imagined.cache,
+            book: ctx.imagined.book,
+        }, ctx.stepIndex, ctx.progress, ctx.language);
+        if (res.cacheChanged) {
+            ctx.imagined.cache = res.cache; // the next call of this run sees it too
+            ctx.onCache(res.cache);
+        }
+        const byId = new Map([...res.described, ...res.heroes].map((c) => [c.id, c]));
+        for (const h of res.heroes) {
+            const origins = Object.entries(h.passport_provenance || {}).map(([f, p]) => `${f}:${p.origin}`).join(',');
+            console.log(`[AGENT] Imagined passports: ${h.id} (${h.imagined_stats.reason}, mentions=${h.imagined_stats.mentions}, lines=${h.imagined_stats.lines}) → ${origins}`);
+        }
+        for (const d of [...res.dropped, ...res.deferred]) {
+            console.log(`[AGENT] Imagined passports: ${JSON.stringify(d.id || d.name || '')} not a hero this window (${d.reason})`);
+        }
+        console.log(JSON.stringify({
+            event: 'imagined_passports', mode: res.mode, candidates: undescribed.length,
+            heroes: res.heroes.length, dropped: res.dropped.length, deferred: res.deferred.length, calls: res.calls,
+        }));
+        return windowCharacters
+            .filter((c) => !undescribedIds.has(c.id) || byId.has(c.id))
+            .map((c) => byId.get(c.id) || c);
+    } catch (err) {
+        console.warn(`[AGENT] Imagined passports skipped: ${err.message}`);
+        return windowCharacters.filter((c) => !undescribedIds.has(c.id));
+    }
+}
+
 async function runPipeline(sessionId, text, existingChars, existingLocs, stepIndex, progress, baseSceneCount, options = {}) {
     const _progress = progress || (() => {});
     const { publishProgress, bookId, redis: redisClient } = options;
@@ -410,6 +490,9 @@ async function runPipeline(sessionId, text, existingChars, existingLocs, stepInd
     // so deterministic merge is guaranteed regardless of execution order.
     let mentions = options.existingMentions || {};
     let charResult = null;
+    // Imagined passports (VBOOK_FORMAT_V4 §4b): book flag + context from bootstrap.
+    const imagined = options.imaginedPassports && options.imaginedPassports.enabled === true ? options.imaginedPassports : null;
+    let imaginedPassportsCache;
     // One mention clue is not a merge (§12г): such new heroes go to book.json
     // and GET /book as non-blocking `possible_duplicate` (owner, 18.11).
     let possibleDuplicates = [];
@@ -451,6 +534,7 @@ async function runPipeline(sessionId, text, existingChars, existingLocs, stepInd
                 publishAnalysis,
                 checkCancelled,
                 parallelism: analysisParallelism,
+                imaginedPassports: !!imagined,
             });
             const charsTask = analysisOrchestratorResult.tasks.find((t) => t.id === 'characters');
             const locsTask  = analysisOrchestratorResult.tasks.find((t) => t.id === 'locations');
@@ -463,7 +547,7 @@ async function runPipeline(sessionId, text, existingChars, existingLocs, stepInd
             throw err;
         }
     } else {
-        const charResultSeq = await pipelineSteps.stepExtractCharacters(sessionId, text, stepIndex, _progress, language, characters);
+        const charResultSeq = await pipelineSteps.stepExtractCharacters(sessionId, text, stepIndex, _progress, language, characters, { imaginedPassports: !!imagined });
         charResult = charResultSeq;
     }
     if (!charResult || !charResult.characters || charResult.characters.length === 0) {
@@ -494,6 +578,19 @@ async function runPipeline(sessionId, text, existingChars, existingLocs, stepInd
         }
         for (const s of normalized.skipped) {
             console.warn(`[AGENT] Character without a usable id or name skipped: ${JSON.stringify(s.id || s.name || '')}`);
+        }
+        // ── Imagined passports (§4b) — BEFORE the merge and the scene split,
+        // so a new hero is in the registry and in scene.participants of this
+        // window. New candidates without a described appearance pass the
+        // «not an extra» threshold, get their appearance from further in the
+        // book or an imagined one; the rest are dropped exactly as before
+        // (natural designation, narrator voice). Known heroes are untouched.
+        if (imagined) {
+            normalized.characters = await applyImaginedPassports(normalized.characters, characters, {
+                imagined, sessionId, stepIndex, progress: _progress, language,
+                windowText: rawWindowText, windowStart: sourceOffsetBase,
+                onCache: (cache) => { imaginedPassportsCache = cache; },
+            });
         }
         const renamed = [...normalized.idMap].filter(([from, to]) => from !== to);
         if (renamed.length > 0) {
@@ -1033,6 +1130,8 @@ if (characters.length > 0) {
     applyWindowBehaviours(enrichedScenes, bookId, characters);
 
     return {
+        // book.json analysis.imagined_passports (§4b) — undefined when unchanged
+        imaginedPassportsCache,
         characters,
         locations,
         mentions,
@@ -1404,6 +1503,8 @@ async function processCachedScenes(sessionId, scenes, characters, locations, men
 }
 
 module.exports = {
+    imaginedPassportsContext,
+    applyImaginedPassports,
     getWindowText,
     resolveSceneProgress,
     runPipeline,

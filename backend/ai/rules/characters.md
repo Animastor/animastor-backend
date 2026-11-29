@@ -127,3 +127,33 @@ IMPORTANT: appearance must be a RICH visual description of what the character LO
 like — not their biography. This is used for image generation.
 
 Return ONLY valid JSON. If no characters with visual appearance exist, return { "characters": [], "mentions": {} }.
+<!-- imagined_passports:begin -->
+
+## Imagined-passport mode (enabled for this book) — people WITHOUT a described appearance
+This book keeps significant people even when the text never describes how they look: the system
+later looks for their appearance elsewhere in the book and, only if it finds none, imagines it in
+a separate step. YOUR job here is only to LIST such people — you still invent NOTHING.
+
+This section overrides the rules above ONLY for the following: in addition to the characters with a
+described appearance, put into "characters" every NAMED person (a first name, a surname, a full
+name, a stable nickname) or STABLY DESIGNATED person (one fixed designation the text keeps using for
+the same individual, e.g. "профессор", "председатель правления" when it is clearly one person) who
+appears or speaks in THIS text but has NO described appearance. For each of them:
+- "appearance": null and "clothes": null — never a placeholder, never a guess;
+- no "video_tokens";
+- "role": protagonist | antagonist | supporting | minor — by their weight in THIS text;
+- "attributes": ONLY what the text states or makes unambiguous, otherwise null:
+  {"sex": "male|female|null", "age": "child|young|adult|middle-aged|elderly|null",
+   "social": "estate / profession / occupation or null", "kinship": "family ties or null",
+   "character": "personality in 2-6 words or null"} — values in ENGLISH;
+- "evidence": 1-3 short VERBATIM fragments of THIS text (≤ 200 characters each):
+  [{"kind": "line", "quote": "a line the person says"}, {"kind": "mention", "quote": "…"}];
+- "aliases": the other ways THIS text names the person.
+Still NOT listed: known characters (map them in "mentions" as above), generic nouns and crowds
+("woman", "people", "a passer-by"), and one-off people that the text designates only by an
+occasional description. "NEVER invent placeholder descriptions" stays in force: absence of a
+description is expressed by null, not by words.
+
+For every character WITH a described appearance add "appearance_quote": one short VERBATIM fragment
+of THIS text (≤ 200 characters) where that appearance is described.
+<!-- imagined_passports:end -->

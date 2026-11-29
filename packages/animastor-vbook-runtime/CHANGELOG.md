@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.7.0 (2026-11-29, unpublished)
+
+Imagined passports, stage 1 (animastor-docs `architecture/VBOOK_FORMAT_V4.md`
+§4, §4b; owner's decision 27.11: an imagined hero is better than a missing one).
+
+- `passport.provenance` — optional, per field (`appearance`, `clothes`,
+  `video_tokens`): `{ origin: text | imagined | web | user, basis?: explicit |
+  inferred, quote? (≤ 1000), chapter_id?, scene_id?, unit_id?, source_offset?
+  (≥ 0), confidence? (0..1) }`. `character-validator.cjs` (`KNOWN_KEYS`,
+  `checkPassport`) and `schemas/character-1.schema.json` (`$defs.provenanceEntry`)
+  agree; the schema is byte-equal to animastor-docs.
+- New `./imagined-passports` (deterministic half, no I/O): mention counting
+  (name + aliases, Snowball stems, whole words), dialogue lines, the «not an
+  extra» threshold (`role` protagonist/antagonist/supporting, or ≥ 3 mentions,
+  or ≥ 2 lines; never generic / placeholder), the per-window limit
+  (`MAX_NEW_IMAGINED_PER_WINDOW` = 4), the scout range (window → end of chapter
+  + next chapter, `SCOUT_MAX_CHARS` = 25 000), ±300 excerpts (merged ≤ 900,
+  ≤ 6 per hero, outside the already-read window first; `SCOUT_CALL_MAX_CHARS`
+  = 16 000 per scout call), quote
+  verification, provenance entries, the cache kept in
+  `book.json` `analysis.imagined_passports`.
+- New `./stemmer`: the Snowball Russian stemmer (from the published algorithm,
+  no dependency) and a light Latin stem.
+- `lazy-book/create.js`: `buildPassport` writes `passport.provenance` when the
+  analysis gives it (`passport_provenance`); the barriers
+  (`hasDescribedAppearance`, `describedIds`) accept an imagined passport;
+  `analysis.imaginedPassportsCache` → `book.json` `analysis.imagined_passports`.
+  Without provenance from the analysis the passport is the pre-0.7.0 one.
+- `hero-analysis.cjs` `workingCharacterFromHero`: a hero with an imagined
+  passport carries `passport.provenance` and `passport_origin: 'imagined'`; the
+  working `attributes` (sex, age, character …) ride along between windows.
+  `mergeWindowIntoHero` is unchanged (field-by-field text > imagined: stage 2).
+
 ## 0.6.0 (2026-11-26, unpublished)
 
 Bootstrap idempotency (animastor-docs `architecture/BOOTSTRAP_IDEMPOTENCY.md`;

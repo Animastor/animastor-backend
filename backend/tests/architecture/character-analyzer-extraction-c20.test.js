@@ -35,6 +35,7 @@ const { REPO_ROOT, readSource, rel, requireSpecifiers } = require('./helpers');
 const ANALYZER_FILES = [
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/index.js',
     'packages/animastor-ai-analysis/src/tasks/character-analyzer/voices.js',
+    'packages/animastor-ai-analysis/src/tasks/character-analyzer/imagined-passports.js',
 ].map(f => path.join(REPO_ROOT, f));
 
 const STEPS = path.join(REPO_ROOT, 'backend/src/services/agent/pipeline-steps.js');
@@ -171,11 +172,20 @@ describe('C20 Character Analyzer boundary: shared merge contract', () => {
 
 // ── Guard 8: module dependency surface (no hidden deps, no cycles) ───────────
 describe('C20 Character Analyzer boundary: dependency surface', () => {
-    it('index.js has no hidden dependencies beyond ./voices + the agent core', () => {
+    it('index.js has no hidden dependencies beyond ./voices, ./imagined-passports + the agent core', () => {
         const specs = requireSpecifiers(src(path.join(REPO_ROOT, 'packages/animastor-ai-analysis/src/tasks/character-analyzer/index.js')));
-        // C21.3: @animastor/ai-agent (execute lifecycle) is the allowed core
-        const external = specs.filter((s) => s !== './voices' && s !== '@animastor/ai-agent');
-        expect(external, 'index.js must require nothing but ./voices + @animastor/ai-agent').to.deep.equal([]);
+        // C21.3: @animastor/ai-agent (execute lifecycle) is the allowed core;
+        // VBOOK_FORMAT_V4 §4b: ./imagined-passports is the sibling submodule
+        const external = specs.filter((s) => s !== './voices' && s !== './imagined-passports' && s !== '@animastor/ai-agent');
+        expect(external, 'index.js must require nothing but ./voices, ./imagined-passports + @animastor/ai-agent').to.deep.equal([]);
+    });
+
+    it('imagined-passports.js depends only on the agent core and vbook-runtime package exports (§4b)', () => {
+        const specs = requireSpecifiers(src(path.join(REPO_ROOT, 'packages/animastor-ai-analysis/src/tasks/character-analyzer/imagined-passports.js')));
+        expect(specs).to.deep.equal([
+            '@animastor/ai-agent',
+            '@animastor/vbook-runtime/imagined-passports',
+        ]);
     });
 
     it('voices.js depends only on vbook-runtime package exports: the identity predicate and the voice port', () => {
@@ -184,6 +194,8 @@ describe('C20 Character Analyzer boundary: dependency surface', () => {
         // voice port (voiceFromAnalysis) — the same rules as the hero file.
         expect(specs, 'voices.js must consume the runtime through package exports only').to.deep.equal([
             '@animastor/vbook-runtime/character-identity',
+            // VBOOK_FORMAT_V4 §4b: a hero with an imagined passport gets a voice too
+            '@animastor/vbook-runtime/imagined-passports',
             '@animastor/vbook-runtime/voice',
         ]);
     });
