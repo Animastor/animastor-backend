@@ -7,7 +7,34 @@
 // (EN + RU).
 const CLOTHING_RE = /((?:wearing|dressed in|in a|in an|clad in|adorned in|wore|wears|wearing a|dressed|clothed|attired|outfitted|одет(?:ый|ая|ые)?\s+в|надет(?:а|о|ы)?|облачен(?:а|о|ы)?|носит(?:а|о)?)\s+[^.,;!?]{3,60})|([^.,;!?]{3,60}(?:suit|shirt|coat|dress|hat|jacket|tie|shoes|boots|uniform|robe|cloak|outfit|sweater|vest|hoodie|pants|jeans|skirt|scarf|gloves|belt|cape|gown|tunic|armor|crown|necklace|ring)[^.,;!?]{0,40})|((?:костюм|пиджак|брюк|шляп|кепк|фуражк|рубашк|сорочк|галстук|пальто|плать|ботинк|сапог|халат|куртк|сюртук|жилет|френч|шинел|мундир|плащ|шарф|перчатк|ремень|пояс|кепка|фуражка)[^.,;!?]{0,40})/gi;
 
+const { isNoInformationText } = require('../character-identity');
+
+/**
+ * The appearance text without its placeholder sentences / comma parts
+ * («…, Not described in the text.» → «…»): a stub never becomes a video token.
+ */
+function stripPlaceholderParts(text) {
+    if (typeof text !== 'string') return '';
+    // no stub part → the text exactly as given (the fragmenter's input is unchanged)
+    const parts = text.split(/[.!?,;]+/).filter(p => p.trim());
+    if (!parts.some(p => isNoInformationText(p))) return text;
+    const sentences = text.match(/[^.!?]+[.!?]*/g) || [];
+    return sentences
+        .map(s => s.split(/([,;])/).reduce((acc, part, i, all) => {
+            if (i % 2 === 1) return acc; // separators are re-added with their part
+            if (isNoInformationText(part)) return acc;
+            const sep = i > 0 ? all[i - 1] : '';
+            return acc ? `${acc}${sep}${part}` : part.trim();
+        }, ''))
+        .map(s => s.trim())
+        .filter(s => s && !isNoInformationText(s))
+        .join(' ')
+        .replace(/[,;]\s*([.!?])/g, '$1')
+        .trim();
+}
+
 function fragmentAppearanceForVideo(appearance, charName) {
+    appearance = stripPlaceholderParts(appearance);
     if (!appearance || appearance.length < 5) {
         return `${charName.toLowerCase()} character, distinctive appearance`;
     }
@@ -24,7 +51,7 @@ function fragmentAppearanceForVideo(appearance, charName) {
     for (const s of sentences) {
         const match = s.match(ageBuildRe);
         if (match) {
-            const frag = s.replace(ageBuildRe, '$1 $2').split(/[.,;]/)[0].trim();
+            const frag = s.replace(ageBuildRe, '$1 $2').replace(/\s+/g, ' ').split(/[.,;]/)[0].trim();
             const clean = frag.replace(/^(his|her|a |the |an )/i, '').trim();
             if (clean.length > 5 && clean.length < 60) {
                 fragments.push(clean.toLowerCase());
@@ -150,6 +177,8 @@ function sanitizeVideoTokens(tokens) {
         // Features are 1-4 words per the agent instructions — cap length AND
         // word count so a multi-sentence "feature" never slips through.
         .filter(t => t.length >= 2 && t.length <= 60 && t.split(/\s+/).length <= 6)
+        // «not described», «unknown» — a stub is not a visible feature
+        .filter(t => !isNoInformationText(t))
         .slice(0, 4);
     return clean.length > 0 ? clean : null;
 }
@@ -173,6 +202,7 @@ function tokensToString(tokens) {
 
 module.exports = {
     fragmentAppearanceForVideo,
+    stripPlaceholderParts,
     extractClothing,
     sanitizeVideoTokens,
     tokensToString,

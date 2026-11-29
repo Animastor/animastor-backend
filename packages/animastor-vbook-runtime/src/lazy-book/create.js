@@ -7,7 +7,7 @@ const path = require('path');
 const { BookState, SceneStatus } = require('./constants');
 const { getBookDir, getChapterDir, getBookMetaPath, getBiblePath, getLocationsPath, chapterId, sceneId, unitId } = require('./paths');
 const { detectLanguage } = require('@animastor/parser');
-const { findCanonicalCharacter, isGenericCharacter, isPlaceholderCharacter, hasRealAppearance } = require('../character-identity');
+const { findCanonicalCharacter, isGenericCharacter, isPlaceholderCharacter, hasRealAppearance, cleanPassportField } = require('../character-identity');
 const { sanitizeParticipants, findCanonicalId, canonicalizeMixedScriptId, isFantasySnakeToken, sanitizeEnvironment } = require('../snake-guard');
 const draft = require('./draft');
 const metadata = require('./metadata');
@@ -202,12 +202,12 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
         // physical appearance from the clothes. The program ONLY validates the
         // agent's output and fills safe defaults — it never re-splits text with
         // heuristics, so appearance and clothes never overlap or get mangled.
-        const appearanceDesc = ch.appearance || ch.description;
+        // A placeholder field («Not described in the text.», «не описана») is an
+        // EMPTY field for every book — it never reaches the passport or a token.
+        const appearanceDesc = cleanPassportField(ch.appearance) || ch.description;
         // clothes comes from the agent as its own field. An empty string is fine —
         // the prompt builder appends clothing only when it is non-empty.
-        const clothes = (typeof ch.clothes === 'string' && ch.clothes.trim())
-            ? ch.clothes.trim()
-            : '';
+        const clothes = cleanPassportField(ch.clothes);
         // video_tokens — stage 1 of the two-stage scheme: the AGENT
         // (ai/rules/characters.md) picks 1-4 short, highly visible visual
         // features per character (e.g. "tie", "round glasses", "bald head").

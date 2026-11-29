@@ -141,6 +141,48 @@ const NO_INFORMATION_TOKENS = new Set([
     'vozrast',
 ]);
 
+// Placeholder field text («Not described in the text.», «Одежда не описана»,
+// «N/A», «unknown») — NO_INFORMATION_TOKENS plus the negations and «in the
+// text» words such stubs are made of. Used only for passport FIELDS
+// (appearance / clothes / video_tokens): a stub is an empty field, for every
+// book. hasRealAppearance keeps NO_INFORMATION_TOKENS alone (the character
+// barrier is unchanged).
+const PLACEHOLDER_FIELD_TOKENS = new Set([
+    ...NO_INFORMATION_TOKENS,
+    'not', 'none', 'nothing', 'text', 'given', 'provided', 'mentioned', 'specified',
+    'stated', 'details', 'detail', 'available', 'see', 'above', 'clothing', 'clothes',
+    'attire', 'unknown',
+    // Russian (transliterated): одежда / не описана / в тексте / не упоминается /
+    // не указано / нет данных / сведений / отсутствует
+    'odezhda', 'odezhdy', 'opisano', 'opisany', 'opisanie', 'opisanii', 'tekst',
+    'teksta', 'tekste', 'upominaetsya', 'upomyanuta', 'upomyanut', 'upomyanuto',
+    'ukazano', 'ukazany', 'dannykh', 'informatsii', 'svedeniy', 'otsutstvuet',
+    'neizvestna', 'neizvestny',
+]);
+
+/**
+ * Is this passport field text a placeholder — no information about the look?
+ * Empty / non-string / only stub words («Not described in the text.»,
+ * «не описан», «—») → true. One meaningful word («tall», «седой») → false.
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isNoInformationText(value) {
+    if (typeof value !== 'string' || !value.trim()) return true;
+    // Not meaningfulTokensFromText: its generic-word filter («man», «woman»)
+    // would call a real feature a stub. Connector words and 1–2-letter
+    // particles («не», «в», «of») carry no information either way.
+    return normalizeForMatch(value)
+        .split(/\s+/)
+        .filter(t => t.length >= 3 && !CONNECTOR_WORDS.has(t))
+        .filter(t => !PLACEHOLDER_FIELD_TOKENS.has(t)).length === 0;
+}
+
+/** The field text, or '' when it is a placeholder (see isNoInformationText). */
+function cleanPassportField(value) {
+    return isNoInformationText(value) ? '' : value.trim();
+}
+
 /**
  * Does the character carry a REAL appearance/description? Looks at the WHOLE
  * aggregate (passport.appearance / appearance / clothes / description), not at
@@ -321,6 +363,8 @@ module.exports = {
     isPlaceholderCharacterId,
     isPlaceholderCharacter,
     hasRealAppearance,
+    isNoInformationText,
+    cleanPassportField,
     PLACEHOLDER_CHARACTER_IDS,
     findCanonicalCharacter,
     mergeCharacterData,
