@@ -178,6 +178,22 @@ function isNoInformationText(value) {
         .filter(t => !PLACEHOLDER_FIELD_TOKENS.has(t)).length === 0;
 }
 
+/**
+ * Does the TEXT give this character a look — imagined_passports = true
+ * (VBOOK_FORMAT_V4 §4b)? Only the look fields count: passport.appearance /
+ * appearance / clothes, each non-empty and not a placeholder. `description`
+ * says WHO the person is (role, profession) and is never an appearance here —
+ * unlike hasRealAppearance, which keeps the pre-feature aggregate for the
+ * character barrier of books with the flag off.
+ * @param {object} character
+ * @returns {boolean}
+ */
+function hasTextAppearance(character) {
+    if (!character) return false;
+    return [character.passport && character.passport.appearance, character.appearance, character.clothes]
+        .some(v => !isNoInformationText(v));
+}
+
 /** The field text, or '' when it is a placeholder (see isNoInformationText). */
 function cleanPassportField(value) {
     return isNoInformationText(value) ? '' : value.trim();
@@ -365,6 +381,7 @@ module.exports = {
     hasRealAppearance,
     isNoInformationText,
     cleanPassportField,
+    hasTextAppearance,
     PLACEHOLDER_CHARACTER_IDS,
     findCanonicalCharacter,
     mergeCharacterData,

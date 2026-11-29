@@ -10,7 +10,7 @@ const lazyBook = require('../../book/lazy-book');
 const config = require('../../config/runtime-config');
 const { updateSession, createSession, isSessionCancelled, isBookCancelled } = require('../agent-session');
 const { PROGRESS_STAGES, MAX_WINDOW_CHARS, MAX_SCENES_PER_CHUNK, computeWindowChars } = require('../agent-prompts');
-const { mergeCharacterLists, isPlaceholderCharacter, hasRealAppearance } = require('../../utils/character-identity');
+const { mergeCharacterLists, isPlaceholderCharacter, hasTextAppearance } = require('../../utils/character-identity');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const heroLooks = require('./hero-looks');
 const { sanitizeEnvironment } = require('../../utils/snake-guard');
@@ -326,13 +326,18 @@ function resolveSceneProgress(sceneText, scenes, sourceOffsetBase) {
 async function applyImaginedPassports(windowCharacters, registry, ctx) {
     const registryIds = new Set((registry || []).map((c) => c && c.id));
     const isNew = (c) => !c.existing && !registryIds.has(c.id);
-    const undescribed = windowCharacters.filter((c) => isNew(c) && !hasRealAppearance(c));
+    // «Described by the text» = a look field (appearance / clothes) that is not
+    // a placeholder; `description` (role, profession) is not a look (§4b).
+    const undescribed = windowCharacters.filter((c) => isNew(c) && !hasTextAppearance(c));
     const undescribedIds = new Set(undescribed.map((c) => c.id));
-    const described = windowCharacters.filter((c) => !undescribedIds.has(c.id) && hasRealAppearance(c));
+    const described = windowCharacters.filter((c) => !undescribedIds.has(c.id) && hasTextAppearance(c));
     try {
         const res = await pipelineSteps.stepImaginedPassports(ctx.sessionId, {
             candidates: undescribed,
             described,
+            // new heroes of this window: a look without a verifiable quote
+            // goes to the appearance search (known heroes are never touched)
+            newIds: described.filter(isNew).map((c) => c.id),
             windowText: ctx.windowText,
             windowStart: ctx.windowStart,
             windowEnd: ctx.windowStart + String(ctx.windowText || '').length,
@@ -356,6 +361,8 @@ async function applyImaginedPassports(windowCharacters, registry, ctx) {
         }
         console.log(JSON.stringify({
             event: 'imagined_passports', mode: res.mode, candidates: undescribed.length,
+            // new heroes whose look came without a verifiable quote (→ the search)
+            unquoted: res.unquoted || 0,
             heroes: res.heroes.length, dropped: res.dropped.length, deferred: res.deferred.length, calls: res.calls,
         }));
         return windowCharacters
@@ -1132,6 +1139,8 @@ if (characters.length > 0) {
     return {
         // book.json analysis.imagined_passports (§4b) — undefined when unchanged
         imaginedPassportsCache,
+        // the flag of this run: lazy-book takes the look from the look fields only
+        imaginedPassports: !!imagined,
         characters,
         locations,
         mentions,

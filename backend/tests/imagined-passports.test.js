@@ -154,12 +154,13 @@ describe('imagined passports — stage 1 (VBOOK_FORMAT_V4 §4b)', function () {
             expect(res.heroes).to.deep.equal([]);
         });
 
-        it('described characters of the window get provenance origin "text" with a verified quote', async () => {
+        it('described characters of the window get provenance origin "text" ONLY with a verified quote', async () => {
             const ai = mockAI(answers());
             const res = await resolveImaginedPassports(input({
                 candidates: [],
                 described: [
                     { id: 'petr', name: 'Пётр', appearance: 'Old man', clothes: 'Felt boots', appearance_quote: 'седой старик в валенках' },
+                    // a KNOWN hero (not in newIds) with an unverifiable quote: as it is, no provenance
                     { id: 'olga', name: 'Ольга', appearance: 'Young woman', appearance_quote: 'выдуманная цитата' },
                 ],
             }), ai.ports);
@@ -169,7 +170,34 @@ describe('imagined passports — stage 1 (VBOOK_FORMAT_V4 §4b)', function () {
                 clothes: { origin: 'text', basis: 'explicit', quote: 'седой старик в валенках', source_offset: SOURCE.indexOf('седой') },
                 video_tokens: { origin: 'text', basis: 'inferred' },
             });
-            expect(res.described[1].passport_provenance).to.deep.equal({ appearance: { origin: 'text' }, video_tokens: { origin: 'text', basis: 'inferred' } });
+            expect(res.described[1]).to.not.have.property('passport_provenance');
+            expect(res.unquoted).to.equal(0);
+        });
+
+        it('a NEW hero whose look has no verifiable quote goes to the search; not found → imagined', async () => {
+            const ai = mockAI(answers());
+            const res = await resolveImaginedPassports(input({
+                candidates: [],
+                described: [{ id: 'olga', name: 'Ольга', role: 'protagonist', appearance: 'Young woman', appearance_quote: 'выдуманная цитата' }],
+                newIds: ['olga'],
+            }), ai.ports);
+            expect(res.unquoted).to.equal(1);
+            expect(ai.count('whole_text')).to.equal(1);
+            expect(ai.count('imagine')).to.equal(1);
+            expect(res.described).to.deep.equal([]);
+            const olga = res.heroes.find((h) => h.id === 'olga');
+            expect(olga.appearance).to.equal('A slender young woman with dark braided hair.');
+            expect(olga.passport_provenance.appearance).to.deep.equal({ origin: 'imagined', basis: 'inferred' });
+        });
+
+        it('a NEW hero with an unverified look that the threshold drops keeps the model\'s look, without provenance', async () => {
+            const ai = mockAI(answers());
+            const storozh = { id: 'storozh', name: 'Сторож', role: 'minor', appearance: 'An old watchman.', appearance_quote: 'нет такой цитаты' };
+            const res = await resolveImaginedPassports(input({ candidates: [], described: [storozh], newIds: ['storozh'] }), ai.ports);
+            expect(res.dropped).to.deep.equal([]);
+            expect(res.heroes).to.deep.equal([]);
+            expect(res.described).to.deep.equal([storozh]);
+            expect(ai.calls).to.deep.equal([]);
         });
     });
 

@@ -242,6 +242,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             scenes: result.scenes,
             possibleDuplicates: result.possibleDuplicates,
             imaginedPassportsCache: result.imaginedPassportsCache,
+            imaginedPassports: result.imaginedPassports === true,
             chapterTitle: chapterTitle,
             maxScenes: chunkSize,
             structure: structure,
@@ -498,6 +499,8 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
         const nextWindowIndex = (windowData?.window_index || 0) + 1;
         const sceneOffset = windowData?.created_scenes || 0;
 
+        // the book flag (§4b): the cached window's heroes are written by the same look rule
+        const cachedAnalysisConfig = await _readAnalysisConfig(redis, bookId);
         const result = await pipelineRunner.processCachedScenes(
             sessionId, batch, existingChars, existingLocs, existingMentions,
             nextWindowIndex, _progress, sceneOffset, {
@@ -527,6 +530,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             locations: result.locations,
             mentions: result.mentions,
             scenes: result.scenes,
+            imaginedPassports: cachedAnalysisConfig.imagined_passports === true && !!(draft && draft.sourceText),
             maxScenes: chunkSize,
             chapterTitle: windowData?.chapter_title || null,
             chapterIndex: windowData?.chapter_index || 0,
@@ -729,6 +733,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             scenes: result.scenes,
             possibleDuplicates: result.possibleDuplicates,
             imaginedPassportsCache: result.imaginedPassportsCache,
+            imaginedPassports: result.imaginedPassports === true,
             maxScenes: chunkSize,
             chapterTitle: windowInfo.chapterTitle || null,
             chapterIndex: nextChapterIndex,
