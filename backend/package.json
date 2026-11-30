@@ -16,7 +16,7 @@
     },
     "dependencies": {
         "@animastor/ai-agent": "^0.1.0",
-        "@animastor/ai-analysis": "^0.3.0",
+        "@animastor/ai-analysis": "^0.3.1",
         "@animastor/assistant": "^0.3.2",
         "@animastor/auth": "^0.1.1",
         "@animastor/contracts": "^0.1.1",
@@ -27,7 +27,7 @@
         "@animastor/parser": "^0.1.1",
         "@animastor/player": "^0.1.6",
         "@animastor/url-safety": "^0.1.0",
-        "@animastor/vbook-runtime": "^0.7.0",
+        "@animastor/vbook-runtime": "^0.7.1",
         "adm-zip": "^0.5.10",
         "animastor-comfyui-workflow-connector": "^0.2.0",
         "cors": "^2.8.5",
