@@ -1,6 +1,6 @@
 {
     "name": "@animastor/ai-analysis",
-    "version": "0.3.0",
+    "version": "0.3.1",
     "description": "AI Analysis \u2014 semantic analysis layer: structure, character, location, scene, unit analysis and voice authoring. Uses @animastor/ai-agent for the execution mechanism; owns prompts, contracts, and domain-specific analysis logic.",
     "main": "src/index.js",
     "exports": {

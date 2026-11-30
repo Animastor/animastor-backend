@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.1 (2026-11-29, unpublished)
+
+Fix of the imagined passports (animastor-docs `architecture/VBOOK_FORMAT_V4.md`
+§4b). Pairs with `@animastor/vbook-runtime` 0.7.1 (the host passes the
+candidates by `hasTextAppearance`); the dependency range stays `^0.7.0` —
+no new vbook-runtime API is used here.
+
+- `resolveImaginedPassports`: provenance `origin: "text"` ONLY with an
+  `appearance_quote` found in the source (before: `{ origin: "text" }` without a
+  quote). New input `newIds`: a NEW hero of the window whose look has no
+  verifiable quote goes to the appearance search (whole_text / scout) together
+  with the candidates; not found → imagined. Left out by the threshold / limit,
+  or imagining gave nothing → kept as the model gave it, without provenance
+  (never dropped). A known hero is untouched. Result field `unquoted` (count).
+- The model's `video_tokens` of a candidate never survive next to a searched /
+  imagined look. `description` is still sent to `imagined_passport` as context.
+
 ## 0.3.0 (2026-11-29, unpublished)
 
 Imagined passports, stage 1 (animastor-docs `architecture/VBOOK_FORMAT_V4.md` §4b).

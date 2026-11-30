@@ -139,6 +139,10 @@ async function run(task, payload, input, ports) {
 
 // ── provenance of the described characters (origin "text") ──────────────
 
+/**
+ * origin "text" ONLY with a quote found in the source; null otherwise — a look
+ * the model gave without a verifiable quote is not «from the text».
+ */
 function textProvenance(ch, sourceText, windowRange) {
     const quote = str(ch.appearance_quote);
     let offset = -1;
@@ -146,8 +150,8 @@ function textProvenance(ch, sourceText, windowRange) {
         offset = windowRange ? ip.locateQuote(sourceText, quote, windowRange) : -1;
         if (offset < 0) offset = ip.locateQuote(sourceText, quote);
     }
-    const verified = offset >= 0;
-    const base = verified ? { origin: 'text', basis: 'explicit', quote, source_offset: offset } : { origin: 'text' };
+    if (offset < 0) return null;
+    const base = { origin: 'text', basis: 'explicit', quote, source_offset: offset };
     return ip.passportProvenance({
         appearance: base,
         ...(str(ch.clothes) ? { clothes: base } : {}),
@@ -161,6 +165,11 @@ function textProvenance(ch, sourceText, windowRange) {
  * @param {object} input
  *   candidates   new working characters WITHOUT a described appearance (canonical ids)
  *   described    the window's working characters WITH a described appearance
+ *                (a look field; `description` is not a look)
+ *   newIds       ids of `described` that are NEW heroes of this window: their
+ *                look without a verifiable appearance_quote goes to the
+ *                appearance search (and is imagined when not found); a known
+ *                hero is never touched
  *   windowText, windowStart, windowEnd
  *   sourceText   the whole source (source.txt); missing → only the window is viewed
  *   chapterMap, chapterIndex
@@ -183,10 +192,18 @@ async function resolveImaginedPassports(input, ports) {
     const windowEnd = Number.isInteger(input.windowEnd) ? input.windowEnd : windowStart + windowText.length;
     const windowRange = { start: windowStart, end: windowEnd };
 
-    const described = (input.described || []).map((ch) => {
+    const newIds = new Set(Array.isArray(input.newIds) ? input.newIds : []);
+    const described = [];
+    const unquoted = new Map(); // id → the model's character (look without a verifiable quote)
+    for (const ch of input.described || []) {
         const prov = textProvenance(ch, sourceText, windowRange);
-        return prov ? { ...ch, passport_provenance: prov } : ch;
-    });
+        if (prov) described.push({ ...ch, passport_provenance: prov });
+        else if (ch && newIds.has(ch.id)) unquoted.set(ch.id, ch);
+        else described.push(ch); // a known hero: as it is, no provenance
+    }
+    // a new hero with an unverified look that does not become a hero of the
+    // §4b step stays as the model gave it — no provenance, never dropped
+    const keepUnquoted = (id) => { described.push(unquoted.get(id)); };
 
     const mode = sourceText.length <= ip.SHORT_TEXT_CHARS ? 'short' : 'scout';
     const range = mode === 'short'
@@ -194,9 +211,17 @@ async function resolveImaginedPassports(input, ports) {
         : ip.scoutRange(sourceText.length, input.chapterMap, windowStart, { chapterIndex: input.chapterIndex, windowEnd });
     const viewed = sourceText.slice(range.start, range.end);
 
-    const selection = ip.selectCandidates(input.candidates || [], viewed, { limit: input.limit });
+    const selection = ip.selectCandidates([...(input.candidates || []), ...unquoted.values()], viewed, { limit: input.limit });
+    const dropped = [];
+    const deferred = [];
+    for (const [list, out] of [[selection.dropped, dropped], [selection.deferred, deferred]]) {
+        for (const d of list) {
+            if (d && unquoted.has(d.id)) keepUnquoted(d.id);
+            else out.push(d);
+        }
+    }
     const result = (heroes) => ({
-        heroes, described, dropped: selection.dropped, deferred: selection.deferred,
+        heroes, described, dropped, deferred, unquoted: unquoted.size,
         cache, cacheChanged, mode, range, calls,
     });
     if (selection.selected.length === 0) return result([]);
@@ -319,6 +344,7 @@ async function resolveImaginedPassports(input, ports) {
         const appearance = p.known.appearance || (fantasy && str(fantasy.appearance)) || '';
         const clothes = p.known.clothes || (fantasy && str(fantasy.clothes)) || '';
         if (!appearance) {
+            if (unquoted.has(p.candidate.id)) { keepUnquoted(p.candidate.id); continue; }
             if (p.needs) console.warn(`[AGENT] imagined passports: no passport for ${p.candidate.id} this window (imagining gave nothing)`);
             continue;
         }
@@ -335,7 +361,9 @@ async function resolveImaginedPassports(input, ports) {
             ...(clothes ? { clothes: p.known.clothes ? textQuote : imaginedEntry } : {}),
             video_tokens: tokensImagined ? imaginedEntry : { origin: 'text', basis: 'inferred' },
         });
-        const { evidence: _e, appearance_quote: _q, ...rest } = p.candidate;
+        // the model's unverified look (appearance / clothes / tokens) never
+        // survives next to the searched or imagined one
+        const { evidence: _e, appearance_quote: _q, video_tokens: _t, ...rest } = p.candidate;
         heroes.push({
             ...rest,
             role: p.candidate.role || 'minor',

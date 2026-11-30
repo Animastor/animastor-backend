@@ -7,7 +7,7 @@ const path = require('path');
 const { BookState, SceneStatus } = require('./constants');
 const { getBookDir, getChapterDir, getBookMetaPath, getBiblePath, getLocationsPath, chapterId, sceneId, unitId } = require('./paths');
 const { detectLanguage } = require('@animastor/parser');
-const { findCanonicalCharacter, isGenericCharacter, isPlaceholderCharacter, hasRealAppearance } = require('../character-identity');
+const { findCanonicalCharacter, isGenericCharacter, isPlaceholderCharacter, hasRealAppearance, hasTextAppearance, cleanPassportField } = require('../character-identity');
 const { sanitizeParticipants, findCanonicalId, canonicalizeMixedScriptId, isFantasySnakeToken, sanitizeEnvironment } = require('../snake-guard');
 const draft = require('./draft');
 const metadata = require('./metadata');
@@ -197,17 +197,22 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     // look_patch and mentions of this window are rewritten through it).
     const heroIdMap = new Map();
 
+    // imagined_passports = true (§4b): the look comes from the look fields
+    // only — `description` (who the person is: role, profession) is never an
+    // appearance; a hero the text does not describe went through the imagined
+    // step (pipeline-runner) and arrives with an imagined or quoted look.
+    const textLooksOnly = analysis.imaginedPassports === true;
     const buildPassport = (ch) => {
         // The AGENT (ai/rules/characters.md) is responsible for separating the
         // physical appearance from the clothes. The program ONLY validates the
         // agent's output and fills safe defaults — it never re-splits text with
         // heuristics, so appearance and clothes never overlap or get mangled.
-        const appearanceDesc = ch.appearance || ch.description;
+        // A placeholder field («Not described in the text.», «не описана») is an
+        // EMPTY field for every book — it never reaches the passport or a token.
+        const appearanceDesc = cleanPassportField(ch.appearance) || (textLooksOnly ? '' : ch.description);
         // clothes comes from the agent as its own field. An empty string is fine —
         // the prompt builder appends clothing only when it is non-empty.
-        const clothes = (typeof ch.clothes === 'string' && ch.clothes.trim())
-            ? ch.clothes.trim()
-            : '';
+        const clothes = cleanPassportField(ch.clothes);
         // video_tokens — stage 1 of the two-stage scheme: the AGENT
         // (ai/rules/characters.md) picks 1-4 short, highly visible visual
         // features per character (e.g. "tie", "round glasses", "bald head").
@@ -218,7 +223,7 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
         let videoTokens = appearance.sanitizeVideoTokens(ch.video_tokens);
         if (!videoTokens) {
             const frag = appearance.fragmentAppearanceForVideo(
-                clothes ? `${appearanceDesc}, ${clothes}` : appearanceDesc,
+                [appearanceDesc, clothes].filter(Boolean).join(', '),
                 ch.name
             );
             videoTokens = frag ? [frag] : [];
@@ -242,6 +247,7 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     // analysis imagined it for a significant hero the text does not describe.
     const hasDescribedAppearance = (ch) => {
         if (isImaginedPassport(ch) && typeof ch.appearance === 'string' && ch.appearance.trim()) return true;
+        if (textLooksOnly) return hasTextAppearance(ch);
         const raw = ch.appearance || ch.description || null;
         return !!raw && !/не опис|no descr|unknown|unclear/i.test(raw);
     };
@@ -298,7 +304,7 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             const add = additionFor(charId);
             add.aliases.push(ch.name, ...plan.aliases);
             if (voiceResult.voice && !add.voice) add.voice = voiceResult.voice;
-            if (!add.passport && hasDescribedAppearance(ch) && hasRealAppearance({ ...ch, id: charId })) add.passport = buildPassport(ch);
+            if (!add.passport && hasDescribedAppearance(ch) && (textLooksOnly || hasRealAppearance({ ...ch, id: charId }))) add.passport = buildPassport(ch);
             continue;
         }
 
