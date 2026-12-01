@@ -11,10 +11,14 @@
   обычный повседневный наряд, рабочие аксессуары — только если герой носит их всегда;
   `imagined_passport.md` больше не приглашает «posture and expression», есть пример хорошего/плохого
   паспорта; `appearance_search.md` — ситуация из текста не переносится в поля, quote дословный.
-- `@animastor/vbook-runtime` **0.8.0** (не опубликован): `passport-lint`, `hero_issues`
+- `@animastor/vbook-runtime` **0.8.0** (опубликован): `passport-lint`, `hero_issues`
   `passport_situational` (не блокирует, только предупреждает).
-- `@animastor/ai-analysis` **0.3.2** (не опубликован): `console.warn` по героям с ситуативным паспортом.
-- backend берёт новые версии после публикации (шаги — в отчёте задачи).
+- `@animastor/ai-analysis` **0.3.2** (опубликован): `console.warn` по героям с ситуативным паспортом.
+- backend: `@animastor/vbook-runtime` ^0.8.0, `@animastor/ai-analysis` ^0.3.2 (lock обновлён, у ai-analysis lock-узел
+  vbook-runtime тоже 0.8.0).
+- `backend/ai/examples/characters/` (идут в промпт как «Reference Examples»): паспорта `anna_smirnova` и
+  `dmitry_orekhov` переписаны на постоянный облик — убраны «calm focused expression», «calm reserved presence»,
+  «thin ironic smile», «newspaper editor»; тест «ai/examples builds as a v4 bundle» требует книгу без `hero_issues`.
 
 ## 2026-11-28 — удалена legacy-оркестрация (ветка `chore/remove-legacy-orchestration`)
 
