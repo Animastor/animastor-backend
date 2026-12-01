@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.0 (2026-12-01, unpublished)
+
+A passport is the hero's permanent look (animastor-docs
+`architecture/VBOOK_FORMAT_V4.md` §4, owner's decision 01.12). The passport is
+injected into every frame, so a pose, a place, an object in the hands, the
+emotion of a moment or a work attribute in it pulls every frame towards that
+moment (book ba_1796101363443: «stooped from sitting at screens», «long hours at
+a desk», «calm, attentive expression», «lanyard»).
+
+- New `passport-lint` (export `./passport-lint`): `lintPassport({ appearance,
+  clothes })` → `[{ field, fragment, match, kind }]`, kind `pose | place |
+  object_in_hands | momentary_emotion | work_attribute`; `passportLintLine(id,
+  findings)` — one log line or null. Pure, English dictionaries, whole words
+  (a hyphen is part of a word: «stand-up collar», «table-flat»), explicit
+  permanent phrases excluded («laugh lines», «frown line», «reading glasses»,
+  «a habitual frown», «stands out», «school uniform» …). Only reports.
+- `collectBookHeroIssues` (both loaders, the draft loader): new NON-blocking
+  `hero_issues` code `passport_situational` — `{ hero_id, code, findings,
+  message, blocking: false }`, one per hero with a passport that has findings.
+  Computed on read, whatever wrote the passport (text, imagined, chat agent,
+  editor); nothing is cut or changed. Base passport only; looks are scene
+  looks by design (§4a).
+
 ## 0.7.1 (2026-11-29, unpublished)
 
 Fix of the imagined passports (animastor-docs `architecture/VBOOK_FORMAT_V4.md`

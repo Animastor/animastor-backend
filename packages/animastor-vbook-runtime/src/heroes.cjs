@@ -14,6 +14,7 @@
 'use strict';
 
 const { normalizeForMatch } = require('./character-identity');
+const { lintPassport } = require('./passport-lint.cjs');
 
 const CANONICAL_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 const MAX_HERO_ID_LENGTH = 64;
@@ -183,7 +184,31 @@ function collectBookHeroIssues(book) {
         issues.push({ code: 'ambiguous_alias', message: `alias "${alias}" is claimed by more than one hero`, blocking: false });
     }
     issues.push(...possibleDuplicateIssues(book));
+    issues.push(...passportSituationalIssues(book));
     return issues;
+}
+
+// ── a passport is the permanent look (owner's decision 01.12) ─────────────
+// The passport is injected into every frame, so a pose, a place, an object in
+// the hands, the emotion of a moment or a work attribute in it pulls every
+// frame towards that moment. The loaders compute it on read — whatever wrote
+// the passport (text, imagined, chat agent, editor) — as a NON-blocking
+// warning `passport_situational` of the hero. Nothing is cut or changed.
+function passportSituationalIssues(book) {
+    const out = [];
+    for (const hero of passportHeroes(book)) {
+        const findings = lintPassport(hero.passport);
+        if (findings.length === 0) continue;
+        out.push({
+            hero_id: hero.id,
+            code: 'passport_situational',
+            findings,
+            message: `the passport of "${hero.id}" describes a moment, not the permanent look — it goes into every frame: `
+                + findings.map((f) => `${JSON.stringify(f.fragment)} (${f.kind.replace(/_/g, ' ')})`).join('; '),
+            blocking: false,
+        });
+    }
+    return out;
 }
 
 // ── possible duplicates (owner's decision 18.11, step 4) ─────────────────

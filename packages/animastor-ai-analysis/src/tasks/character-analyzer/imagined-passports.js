@@ -42,6 +42,7 @@
 
 const { execute } = require('@animastor/ai-agent');
 const ip = require('@animastor/vbook-runtime/imagined-passports');
+const { lintPassport, passportLintLine } = require('@animastor/vbook-runtime/passport-lint');
 
 const { sanitizeVideoTokens } = ip;
 
@@ -375,7 +376,23 @@ async function resolveImaginedPassports(input, ports) {
             imagined_stats: { mentions: p.stats.mentions, lines: p.stats.lines, reason: p.stats.reason },
         });
     }
+    warnSituationalPassports(heroes);
     return result(heroes);
+}
+
+/**
+ * A passport is the permanent look (VBOOK_FORMAT_V4 §4): one console.warn line
+ * per hero whose appearance / clothes describe a moment (pose, place, object in
+ * the hands, emotion of the moment, work attribute). Only a warning — nothing
+ * is cut or changed; the book shows the same as hero_issues
+ * `passport_situational` on read.
+ */
+function warnSituationalPassports(characters) {
+    for (const ch of Array.isArray(characters) ? characters : []) {
+        if (!isPlainObject(ch)) continue;
+        const line = passportLintLine(ch.id || ch.name || '?', lintPassport({ appearance: ch.appearance, clothes: ch.clothes }));
+        if (line) console.warn(`[AGENT] ${line}`);
+    }
 }
 
 /**
@@ -393,6 +410,7 @@ function imaginedHeroRank(hero) {
 module.exports = {
     resolveImaginedPassports,
     imaginedHeroRank,
+    warnSituationalPassports,
     attributesOf,
     REQUIRED_PORTS,
 };

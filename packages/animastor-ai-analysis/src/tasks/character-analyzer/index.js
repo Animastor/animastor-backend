@@ -14,7 +14,7 @@
 
 const { execute } = require('@animastor/ai-agent');
 const { generateVoices, needsManner } = require('./voices');
-const { resolveImaginedPassports, imaginedHeroRank } = require('./imagined-passports');
+const { resolveImaginedPassports, imaginedHeroRank, warnSituationalPassports } = require('./imagined-passports');
 
 // ── Imagined-passport mode (VBOOK_FORMAT_V4 §4b) ─────────────────────────
 // characters.md carries one block between these markers: with the book flag
@@ -112,6 +112,7 @@ const charactersTask = {
         const characters = result.characters || [];
         const mentions = result.mentions || {};
         console.log(`[AGENT] Step 1 (characters): ${characters.length} extracted, ${Object.keys(mentions).length} mentions`);
+        warnSituationalPassports(characters);
         return { characters, mentions };
     },
 };

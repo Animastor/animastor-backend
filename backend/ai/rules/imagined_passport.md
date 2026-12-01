@@ -15,11 +15,13 @@ Result language: English (en) — every output field feeds English-only image/vi
   `clothes`), and `evidence` — a few verbatim fragments of the text.
 
 ## How to imagine
-- Fit the epoch, the country and the social position: clothing, hairstyle, grooming and accessories
-  of that time and place, of that estate or profession. With no epoch or country, choose what the
+- Fit the epoch, the country and the social position: the ordinary everyday clothing, hairstyle and
+  grooming of that time and place, of that estate or profession; an accessory only when it is part of
+  the hero's everyday look. With no epoch or country, choose what the
   text and the names imply, and stay neutral.
 - Respect every attribute: sex, age, kinship (relatives may share family features), character
-  (it may show in posture and expression — subtly).
+  (it shows in grooming, the choice of everyday clothes and a permanent facial feature; the trait
+  itself — "calm", "attentive", "thoughtful" — is not written about the face, the eyes or the gaze).
 - NEVER contradict `known`: when `known.appearance` or `known.clothes` is given, keep it and only
   complete what is missing in the same spirit.
 - Be ordinary rather than spectacular: no scars, tattoos, unusual eye colours or striking marks
@@ -28,10 +30,37 @@ Result language: English (en) — every output field feeds English-only image/vi
 - Do NOT use plot events, and do NOT copy any film, series, illustration or actor
   ("as in the adaptation", "looks like <actor>" are forbidden).
 
+## Passport = permanent look
+A passport is a neutral full-length character sheet: picture the hero standing straight and relaxed,
+facing the viewer, with a neutral face, and describe what that sheet shows of the HERO — the sheet's
+own pose is not written either. The passport holds what is true in ANY scene of the book: build and
+silhouette, face, hair, eyes, skin, permanent distinguishing marks. Clothes are the hero's ordinary
+everyday outfit.
+Everything that belongs to a moment — pose, posture, action, gaze, place, furniture, screens and
+devices, objects in the hands, the emotion of the moment — is written by the frame (`image.prompt`,
+`video.action`) and lives there. Why: the system injects the passport into EVERY frame of the
+book, so whatever the passport says appears in every frame.
+Before each phrase ask: "Is this true in every scene of the book — also when the hero runs, flies,
+lies down or hugs someone?" If not, the phrase belongs to the frame, not to the passport.
+- Expression = a permanent feature of the face (deep-set eyes, a crease between the brows,
+  dimples). Mood words (calm, focused, thoughtful, weary, smiling) describe a moment even when they
+  are attached to the eyes or the face: they belong to the frame.
+- Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
+  hero always wears them.
+
+Example (an invented lighthouse keeper):
+- passport: "Broad and heavy-set, in his sixties, with a weathered square face, a short grey beard and
+  pale blue deep-set eyes; a thin scar across the left eyebrow." / "A thick navy wool sweater, dark
+  canvas trousers and rubber boots."
+- not a passport: "Hunched over the lamp, squinting into the wind with a tired smile, keys on a
+  lanyard in his hand" — a pose, a place, an emotion and an object in the hands: all of it is the
+  frame's.
+
 ## Output fields (all in ENGLISH — they feed English-only image/video models)
-- `appearance`: PHYSICAL appearance only — build/silhouette → face → hair → eyes → expression,
-  2-3 sentences. No clothing.
-- `clothes`: clothing and accessories, 1-2 sentences, nothing repeated from `appearance`.
+- `appearance`: PHYSICAL appearance only — build/silhouette → face → hair → eyes → permanent facial
+  features, 2-3 sentences. No clothing.
+- `clothes`: the ordinary everyday outfit and its accessories, 1-2 sentences, nothing repeated from
+  `appearance`.
 - `video_tokens`: 1-4 short, highly visible features (1-4 words each): "grey beard",
   "round glasses", "white apron". Not the name, not abstract qualities.
 

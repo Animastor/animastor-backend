@@ -180,11 +180,12 @@ describe('C20 Character Analyzer boundary: dependency surface', () => {
         expect(external, 'index.js must require nothing but ./voices, ./imagined-passports + @animastor/ai-agent').to.deep.equal([]);
     });
 
-    it('imagined-passports.js depends only on the agent core and vbook-runtime package exports (§4b)', () => {
+    it('imagined-passports.js depends only on the agent core and vbook-runtime package exports (§4b, §4 passport-lint)', () => {
         const specs = requireSpecifiers(src(path.join(REPO_ROOT, 'packages/animastor-ai-analysis/src/tasks/character-analyzer/imagined-passports.js')));
         expect(specs).to.deep.equal([
             '@animastor/ai-agent',
             '@animastor/vbook-runtime/imagined-passports',
+            '@animastor/vbook-runtime/passport-lint',
         ]);
     });
 
