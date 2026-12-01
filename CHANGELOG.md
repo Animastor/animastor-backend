@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-01 — паспорт героя = постоянная внешность (ветка `fix/passport-permanent-look`)
+
+Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V4.md` §4/§4b. Разведка
+`reports/2026-12-01/ba_1796101363443-recon.md` §3–§4.
+
+- Промпты `backend/ai/rules/characters.md`, `appearance_search.md`, `imagined_passport.md`: общий блок
+  «Passport = permanent look» (нейтральный лист персонажа, верно в любой сцене; поза, место, предметы,
+  эмоция момента — у кадра; вопрос-самопроверка); `expression` → «permanent facial features»; одежда —
+  обычный повседневный наряд, рабочие аксессуары — только если герой носит их всегда;
+  `imagined_passport.md` больше не приглашает «posture and expression», есть пример хорошего/плохого
+  паспорта; `appearance_search.md` — ситуация из текста не переносится в поля, quote дословный.
+- `@animastor/vbook-runtime` **0.8.0** (опубликован): `passport-lint`, `hero_issues`
+  `passport_situational` (не блокирует, только предупреждает).
+- `@animastor/ai-analysis` **0.3.2** (опубликован): `console.warn` по героям с ситуативным паспортом.
+- backend: `@animastor/vbook-runtime` ^0.8.0, `@animastor/ai-analysis` ^0.3.2 (lock обновлён, у ai-analysis lock-узел
+  vbook-runtime тоже 0.8.0).
+- `backend/ai/examples/characters/` (идут в промпт как «Reference Examples»): паспорта `anna_smirnova` и
+  `dmitry_orekhov` переписаны на постоянный облик — убраны «calm focused expression», «calm reserved presence»,
+  «thin ironic smile», «newspaper editor»; тест «ai/examples builds as a v4 bundle» требует книгу без `hero_issues`.
+
 ## 2026-11-28 — удалена legacy-оркестрация (ветка `chore/remove-legacy-orchestration`)
 
 Нормативно — `animastor-docs` `architecture/ORCHESTRATION_V2.md` §4.3, §11.3, §12 этап 4. Все книги — v2.

@@ -37,8 +37,11 @@ const {
 const RULES_DIR = path.join(__dirname, '..', 'ai', 'rules');
 const rule = (name) => fs.readFileSync(path.join(RULES_DIR, `${name}.md`), 'utf8');
 const sha256 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
-// characters.md on main before imagined passports (reconnaissance report 27.11, prod container)
-const CHARACTERS_MD_BEFORE = 'b9dd76d9e35a052bcdb3f3b81243d7eaca5969868c99a65f6a0d72c684383a7f';
+// characters.md without the imagined_passports block. Was b9dd76d9… (main before
+// imagined passports, reconnaissance report 27.11); changed deliberately on 01.12
+// by "Passport = permanent look" (tests/passport-permanent-look.test.js), which
+// both modes carry — the flag still cuts ONLY the imagined_passports block.
+const CHARACTERS_MD_BEFORE = 'ed50ba7b0cc747211c029ff729f2e8071819d79065d23069353da221f1f3a6ee';
 
 /** Mock LLM: answers by the prompt it is given, records every call. */
 function mockAI(answers) {

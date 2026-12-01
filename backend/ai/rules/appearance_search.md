@@ -5,8 +5,31 @@ invent, guess or complete a description: if the text does not describe a person'
 for that person is "not found".
 
 What counts as an appearance: body, build, height, age as it shows, face, hair, eyes, skin, beard,
-expression, distinctive marks, and clothing / accessories. Personality, biography, profession and
-the voice are NOT an appearance.
+permanent facial features, distinctive marks, and the everyday clothing / accessories. Personality,
+biography, profession and the voice are NOT an appearance.
+
+## Passport = permanent look
+A passport is a neutral full-length character sheet: picture the hero standing straight and relaxed,
+facing the viewer, with a neutral face, and describe what that sheet shows of the HERO — the sheet's
+own pose is not written either. The passport holds what is true in ANY scene of the book: build and
+silhouette, face, hair, eyes, skin, permanent distinguishing marks. Clothes are the hero's ordinary
+everyday outfit.
+Everything that belongs to a moment — pose, posture, action, gaze, place, furniture, screens and
+devices, objects in the hands, the emotion of the moment — is written by the frame (`image.prompt`,
+`video.action`) and lives there. Why: the system injects the passport into EVERY frame of the
+book, so whatever the passport says appears in every frame.
+Before each phrase ask: "Is this true in every scene of the book — also when the hero runs, flies,
+lies down or hugs someone?" If not, the phrase belongs to the frame, not to the passport.
+- Expression = a permanent feature of the face (deep-set eyes, a crease between the brows,
+  dimples). Mood words (calm, focused, thoughtful, weary, smiling) describe a moment even when they
+  are attached to the eyes or the face: they belong to the frame.
+- Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
+  hero always wears them.
+
+The text often shows a person in a situation ("сутулясь, сидел за монитором"). Take from it only what
+is permanent: a stoop is a property of the figure when the text presents it as constant; "at the
+monitor" is the situation and stays out. `quote` stays verbatim — the situation is simply not
+carried into `appearance`, `clothes`, `video_tokens`.
 
 ## Modes
 The user message starts with `MODE: whole_text` or `MODE: excerpts`.

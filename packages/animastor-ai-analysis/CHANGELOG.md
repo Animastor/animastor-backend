@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2 (2026-12-01, unpublished)
+
+A passport is the permanent look (animastor-docs `architecture/VBOOK_FORMAT_V4.md`
+§4). Needs `@animastor/vbook-runtime` **^0.8.0** (`./passport-lint`).
+
+- `console.warn` — one line per hero — when a passport describes a moment
+  (`[AGENT] passport of <id> describes a moment, not a permanent look: …`):
+  after the characters answer is parsed (`charactersTask.normalize`) and after
+  `resolveImaginedPassports` builds its heroes. Only a warning; the passport is
+  not changed. Exported `warnSituationalPassports(characters)`.
+
 ## 0.3.1 (2026-11-29, unpublished)
 
 Fix of the imagined passports (animastor-docs `architecture/VBOOK_FORMAT_V4.md`

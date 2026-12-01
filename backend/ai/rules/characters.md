@@ -75,8 +75,8 @@ epithets without visual detail) go into "mentions" only.
 ## Character fields
 For each character, provide TWO separate visual fields — appearance and clothes:
 - description: 1-2 sentences about WHO this character is (role, personality, position) — in %LANGUAGE%
-- appearance: DETAILED PHYSICAL appearance ONLY — age, face, hair, eyes, build, expression. DO NOT include clothing here — clothing belongs in the separate `clothes` field below. This is CRITICAL — must be a vivid visual description like an author wrote it, 2-4 sentences. **MUST be written in ENGLISH (en)** — it is injected verbatim into English-only image/video prompts, so never write it in the book's language, even if the source text is in another language. **As a default, describe from general to specific: overall build/silhouette → face → hair → eyes → expression → small distinguishing details** — do not hop randomly between body parts, since the description becomes one block of the image prompt. A model-specific Prompt Profile may refine how the description is best ordered.
-- clothes: What the character WEARS — clothing, attire, and accessories (suit, hat, coat, boots, glasses, etc.), 1-2 sentences. Must not repeat anything already in `appearance`. **MUST be written in ENGLISH (en)** — same reason: it feeds English-only image/video models.
+- appearance: DETAILED PHYSICAL appearance ONLY — age, build, face, hair, eyes, permanent facial features (see "Passport = permanent look" below). DO NOT include clothing here — clothing belongs in the separate `clothes` field below. This is CRITICAL — must be a vivid visual description like an author wrote it, 2-4 sentences. **MUST be written in ENGLISH (en)** — it is injected verbatim into English-only image/video prompts, so never write it in the book's language, even if the source text is in another language. **As a default, describe from general to specific: overall build/silhouette → face → hair → eyes → permanent facial features → small distinguishing details** — do not hop randomly between body parts, since the description becomes one block of the image prompt. A model-specific Prompt Profile may refine how the description is best ordered.
+- clothes: The character's ordinary everyday outfit — clothing, attire, and the accessories of the everyday look (suit, hat, coat, boots, glasses, etc.), 1-2 sentences. Must not repeat anything already in `appearance`. **MUST be written in ENGLISH (en)** — same reason: it feeds English-only image/video models.
 - traits: array of 3-5 personality traits — in %LANGUAGE%
 - video_tokens: OPTIONAL. An array of 1–4 SHORT, maximally visible visual features of this character. **All features MUST be written in ENGLISH (en).**
   This is NOT a description — it is a set of anchors a video model can spot on a reference image
@@ -92,6 +92,24 @@ Why two fields: `appearance` and `clothes` are injected into the image prompt as
 the prompt duplicates the same words. Keep them strictly separated: appearance =
 body/face only, clothes = attire only.
 
+## Passport = permanent look
+A passport is a neutral full-length character sheet: picture the hero standing straight and relaxed,
+facing the viewer, with a neutral face, and describe what that sheet shows of the HERO — the sheet's
+own pose is not written either. The passport holds what is true in ANY scene of the book: build and
+silhouette, face, hair, eyes, skin, permanent distinguishing marks. Clothes are the hero's ordinary
+everyday outfit.
+Everything that belongs to a moment — pose, posture, action, gaze, place, furniture, screens and
+devices, objects in the hands, the emotion of the moment — is written by the frame (`image.prompt`,
+`video.action`) and lives there. Why: the system injects the passport into EVERY frame of the
+book, so whatever the passport says appears in every frame.
+Before each phrase ask: "Is this true in every scene of the book — also when the hero runs, flies,
+lies down or hugs someone?" If not, the phrase belongs to the frame, not to the passport.
+- Expression = a permanent feature of the face (deep-set eyes, a crease between the brows,
+  dimples). Mood words (calm, focused, thoughtful, weary, smiling) describe a moment even when they
+  are attached to the eyes or the face: they belong to the frame.
+- Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
+  hero always wears them.
+
 Note: Voice descriptions are NOT part of this step. They are generated separately by a dedicated voice casting step.
 
 ## Output format
@@ -103,7 +121,7 @@ Note: Voice descriptions are NOT part of this step. They are generated separatel
       "name": "Full Name (in %LANGUAGE%)",
       "role": "protagonist|antagonist|supporting|minor",
       "description": "Brief who-they-are description (in %LANGUAGE%)",
-      "appearance": "Detailed PHYSICAL appearance only: age, face, hair, eyes, build, expression. NO clothing. (in ENGLISH)",
+      "appearance": "Detailed PHYSICAL appearance only: age, build, face, hair, eyes, permanent facial features. NO clothing. (in ENGLISH)",
       "clothes": "Clothing and accessories: suit, hat, coat, boots, glasses, etc. No repetition of appearance. (in ENGLISH)",
       "traits": ["trait1", "trait2", "trait3"],
       "video_tokens": ["tie", "round glasses"]  // optional, 1-4 short visual anchors (in ENGLISH)
