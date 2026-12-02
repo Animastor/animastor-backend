@@ -1,6 +1,6 @@
 'use strict';
 // ============================================================
-// no-store for polling / restore endpoints (О1)
+// no-store for polling / restore endpoints (О1) + book structure
 // ============================================================
 // reports/2026-11-07/orch-v2-image-scene-run.md О1: a mobile browser kept
 // answering a progress poll from its HTTP cache (a 3-minute-old
@@ -14,6 +14,13 @@
 // animastor-web frontends/app/src/api/client.ts, and Android PollRequests.kt).
 
 const NO_STORE_PATHS = [
+    // GET /book/:id — the book structure (manifest + chapters + scene_list).
+    // It changes under the client (bootstrap / next window / AI patch) while
+    // the URL stays the same; a cached pre-bootstrap copy (0 chapters) left
+    // the Navigator empty after bootstrap (reports/2026-12-02/
+    // book-structure-refresh.md). Anchored: /book/:id/<sub> (media, download,
+    // cover, generate-next, …) is NOT matched by this entry.
+    /^\/book\/[^/]+\/?$/,
     // /book/:id/{progress-stream,assets-state,status,agent-status,layer-config}
     // (progress-panel and generation-state were removed 2026-11-28, ORCHESTRATION_V2 §11.3)
     /^\/book\/[^/]+\/(?:progress-stream|assets-state|status|agent-status|layer-config)(?:\/|$)/,
