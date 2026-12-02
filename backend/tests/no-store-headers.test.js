@@ -21,9 +21,18 @@ const POLL_PATHS = [
     '/book/X/generate/progress',
     '/book/X/generate/stream',
     '/book/X/generate',
+    // book structure (2026-12-02, book-structure-refresh)
+    '/book/ba_1',
+    '/book/ba_1/',
 ];
 const CACHEABLE_PATHS = [
-    '/book/ba_1',
+    // media / downloads under /book/:id/ keep the default caching
+    '/book/ba_1/cover',
+    '/book/ba_1/audio',
+    '/book/ba_1/download',
+    '/book/ba_1/export',
+    '/book/ba_1/source',
+    '/book/ba_1/storyboard',
     '/books',
     '/scene/ba_1/ch-1/sc-1/waveform',
     '/scene/ba_1/ch-1/sc-1/storyboard',
@@ -47,6 +56,7 @@ function buildApp() {
     });
     app.get('/api/v1/book/:id/generate/progress', (req, res) => res.json({ book_id: req.params.id, active: false, commands: [] }));
     app.get('/api/v1/book/:id', (req, res) => res.json({ book_id: req.params.id }));
+    app.get('/api/v1/book/:id/cover', (req, res) => res.json({ cover: req.params.id }));
     app.post('/api/v1/book/:id/assets-state', (req, res) => res.json({ ok: true }));
     return app;
 }
@@ -111,8 +121,19 @@ describe('О1 no-store for polling endpoints', () => {
         expect(r.headers['cache-control']).to.equal('no-store');
     });
 
-    it('other GETs and non-GET methods keep Express defaults (ETag, no Cache-Control)', async () => {
+    it('GET /book/:id (book structure) → Cache-Control no-store, no ETag, never 304', async () => {
         const r = await get('/api/v1/book/b1');
+        expect(r.status).to.equal(200);
+        expect(r.headers['cache-control']).to.equal('no-store');
+        expect(r.headers.pragma).to.equal('no-cache');
+        expect(r.headers.etag).to.equal(undefined);
+        const r2 = await get('/api/v1/book/b1', { 'If-None-Match': '*' });
+        expect(r2.status).to.equal(200);
+        expect(JSON.parse(r2.text)).to.deep.equal({ book_id: 'b1' });
+    });
+
+    it('other GETs and non-GET methods keep Express defaults (ETag, no Cache-Control)', async () => {
+        const r = await get('/api/v1/book/b1/cover');
         expect(r.headers.etag).to.be.a('string');
         expect(r.headers['cache-control']).to.equal(undefined);
         const p = await post('/api/v1/book/b1/assets-state');
