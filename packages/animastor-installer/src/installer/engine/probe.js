@@ -417,10 +417,29 @@ function extraModelFolders(io, root) {
     }
 }
 
-function probeModels(io, root) {
+/**
+ * Folders scanned for models: MODEL_DIRS plus the top folder (models/<folder>)
+ * of every target_dir the manifests install models into — a file the
+ * downloader can write is always a file the check can see (0.2.14).
+ */
+function modelScanDirs(manifests = []) {
+    const dirs = new Set(MODEL_DIRS);
+    for (const m of manifests || []) {
+        for (const dep of m.dependencies || []) {
+            if (dep.kind !== 'model' && dep.kind !== 'model_repo') continue;
+            const parts = String(dep.target_dir || '').split(/[\\/]+/).filter((p) => p && p !== '.');
+            if (parts.length < 2 || parts.includes('..')) continue;
+            dirs.add(parts.slice(0, 2).join('/'));
+        }
+    }
+    return [...dirs];
+}
+
+function probeModels(io, root, manifests = []) {
     const out = [];
-    for (const dir of MODEL_DIRS) walkModelDir(io, path.join(root, dir), dir, out);
-    const seen = new Set(MODEL_DIRS.map((d) => path.normalize(path.join(root, d))));
+    const scanDirs = modelScanDirs(manifests);
+    for (const dir of scanDirs) walkModelDir(io, path.join(root, dir), dir, out);
+    const seen = new Set(scanDirs.map((d) => path.normalize(path.join(root, d))));
     for (const extra of extraModelFolders(io, root)) {
         const abs = extra.path.replace(/[\\/]+$/, '');
         if (seen.has(path.normalize(abs))) continue; // same as the default layout
@@ -428,6 +447,34 @@ function probeModels(io, root) {
         walkModelDir(io, abs, `models/${extra.folder}`, out, { location: abs });
     }
     return out;
+}
+
+/** Larger files are checked by size only: hashing 20+ GB on every doctor run takes minutes. */
+const HASH_LIMIT_BYTES = 1024 ** 3;
+
+/**
+ * Add sha256 to the probed models the manifests carry a checksum for, so the
+ * resolver can say "checksum-verified" (0.2.14). Only files of exactly the
+ * manifest size are hashed: another size is another file (quant) and stays a
+ * matter of the size check. An unreadable file stays without sha256.
+ */
+async function hashProbedModels(io, env, manifests = []) {
+    if (!env || !env.root || !Array.isArray(env.models) || !io.hashFile) return env;
+    const byPath = new Map(env.models.map((m) => [m.path, m]));
+    for (const dep of (manifests || []).flatMap((m) => m.dependencies || [])) {
+        if (dep.kind !== 'model' || !dep.checksum || !dep.checksum.value) continue;
+        const found = byPath.get(path.posix.join(dep.target_dir, dep.filename));
+        if (!found || found.sha256 || found.size_bytes !== dep.size_bytes_approx || found.size_bytes > HASH_LIMIT_BYTES) continue;
+        try { found.sha256 = await io.hashFile(modelAbsPath(env.root, found), 'sha256'); } catch (_) { /* size check only */ }
+    }
+    return env;
+}
+
+/** Absolute path of a probed model (`location` = a folder of extra_model_paths.yaml). */
+function modelAbsPath(root, model) {
+    return model.location
+        ? path.join(model.location, model.path.split('/').slice(2).join('/'))
+        : path.join(root, model.path);
 }
 
 function sha256OfFile(io, crypto, absPath) {
@@ -490,10 +537,10 @@ function probeWorker(io, workerDir) {
 /**
  * Probe the full environment.
  * @param {object} io
- * @param {object} opts { root: ComfyUI root, workerDir, crypto }
+ * @param {object} opts { root: ComfyUI root, workerDir, crypto, manifests: loaded manifests (model folders) }
  * @returns resolver-compatible environment object
  */
-function probeEnvironment(io, { root = null, workerDir = null, crypto = null, workerType = null } = {}) {
+function probeEnvironment(io, { root = null, workerDir = null, crypto = null, workerType = null, manifests = [] } = {}) {
     const env = {
         root,
         comfyui: undefined,
@@ -526,7 +573,7 @@ function probeEnvironment(io, { root = null, workerDir = null, crypto = null, wo
 
     if (env.comfyui) {
         env.custom_nodes = probeCustomNodes(io, root);
-        env.models = probeModels(io, root);
+        env.models = probeModels(io, root, manifests);
         env.python_packages = [];
         if (crypto) env.workflows = probeWorkflows(io, crypto, root);
     } else {
@@ -595,6 +642,9 @@ module.exports = {
     MODEL_DIRS,
     parseExtraModelPaths,
     probeModels,
+    modelScanDirs,
+    hashProbedModels,
+    modelAbsPath,
     pickNodeBinary,
     nodeBinaryVersion,
     nodeMajor,

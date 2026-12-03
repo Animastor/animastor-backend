@@ -945,6 +945,30 @@ function bootLogPath(flags) {
     return flags['boot-log'] || path.join(path.dirname(resolveWorkerDir(flags)), 'logs', 'bootstrap.log');
 }
 
+/**
+ * Copy the log of an install/doctor/resume run to bootstrap.log (0.2.14) —
+ * before, only `animastor boot` wrote there and an interactive install left no
+ * trace. Not when stdout already IS that file (the boot run). Called after the
+ * ownership gates, so nothing is created as the wrong user. Never fatal.
+ */
+function teeToBootLog(logger, { io, flags, command, stdoutFd = 1 }) {
+    const logFile = bootLogPath(flags);
+    try {
+        const out = fs.fstatSync(stdoutFd);
+        const log = fs.statSync(logFile);
+        if (out.ino === log.ino && out.dev === log.dev) return false;
+    } catch (_) { /* no log file yet */ }
+    try {
+        io.fs.mkdirSync(path.dirname(logFile), { recursive: true });
+        io.fs.appendFileSync(logFile, `\n===== animastor ${command} ${new Date(io.now()).toISOString()} (installer ${ownVersion()}) =====\n`);
+    } catch (err) {
+        logger.warn(`${logFile} is not writable: ${err.message}`);
+        return false;
+    }
+    logger.teeTo((line) => { try { io.fs.appendFileSync(logFile, `${line}\n`); } catch (_) { /* the run goes on */ } });
+    return true;
+}
+
 /** System boot time from /proc/stat (btime) as ISO, or null. */
 function systemBootTime(io) {
     try {
@@ -1162,9 +1186,8 @@ async function cmdPlan(flags) {
     const repoRoot = resolveRepoRoot(flags);
     const io = createRealIo();
     const crypto = require('crypto');
-    const env = probeEnvironment(io, { root, workerDir, crypto, workerType: null });
-
     const loadedManifests = flags.profiles.map((p) => manifest.loadManifest(p));
+    const env = await probeMod.hashProbedModels(io, probeEnvironment(io, { root, workerDir, crypto, workerType: null, manifests: loadedManifests }), loadedManifests);
     const mode = flags.mode || (env.comfyui && env.comfyui.present ? 'existing' : 'managed');
     const { plan } = resolveAndPlan({ manifests: loadedManifests, env, mode, decisions: {} });
     console.log(plan.plan_text);
@@ -1357,7 +1380,9 @@ async function cmdInstall(flags, { doctor = false } = {}) {
     const env = probeEnvironment(realIo, {
         root, workerDir, crypto,
         workerType: loadedManifests.length === 1 ? (loadedManifests[0].worker_bundle || {}).worker_type : null,
+        manifests: loadedManifests,
     });
+    await probeMod.hashProbedModels(realIo, env, loadedManifests);
 
     // The dry-run guard wraps everything handed to the engine so any
     // accidental mutation throws "dry-run violation" instead of executing.
@@ -1575,6 +1600,7 @@ async function cmdInstall(flags, { doctor = false } = {}) {
             return;
         }
 
+        teeToBootLog(logger, { io: realIo, flags, command: doctor ? 'doctor' : 'install' });
         const result = await runInstallation({
             manifests: loadedManifests, mode, io,
             roots: { comfyuiRoot: root, workerDir, statePath, repoRoot, hubUrl, toolsDir: resolveToolsDir(flags) },
@@ -1703,6 +1729,7 @@ async function cmdResume(flags) {
     const env = probeEnvironment(io, {
         root, workerDir, crypto,
         workerType: loadedManifests.length === 1 ? (loadedManifests[0].worker_bundle || {}).worker_type : null,
+        manifests: loadedManifests,
     });
 
     // restored non-secret decisions from state; CLI --yes can still widen them.
@@ -1717,6 +1744,7 @@ async function cmdResume(flags) {
         flags, prompt: null, prior: priorToolsDecision(io, statePath),
     });
 
+    teeToBootLog(logger, { io, flags, command: 'resume' });
     const result = await runInstallation({
         manifests: loadedManifests, mode, io,
         roots: { comfyuiRoot: root, workerDir, statePath, repoRoot, hubUrl, toolsDir: resolveToolsDir(flags) },
@@ -1857,7 +1885,9 @@ async function cmdVerify(flags) {
         ? flags.profiles.map((p) => manifest.loadManifest(p))
         : [manifest.loadManifest('image/qwen-image')]; // default
 
-    const env = probeEnvironment(io, { root, workerDir, crypto, workerType: loadedManifests[0].worker_bundle.worker_type });
+    const env = await probeMod.hashProbedModels(io, probeEnvironment(io, {
+        root, workerDir, crypto, workerType: loadedManifests[0].worker_bundle.worker_type, manifests: loadedManifests,
+    }), loadedManifests);
     const report = resolver.resolveInstallation({ manifests: loadedManifests, environment: env, mode: 'existing' });
     const { buildVerificationReport } = require('./verification-report');
     const ver = buildVerificationReport({ report, live: {} });
@@ -2397,7 +2427,7 @@ module.exports = {
     toolCommand, toolCommandPath, detectHubVersion, priorReusableDecisions, applicableDecisions, isBootRun,
     missingRequiredHostPackages, shouldWaitForPlatformComfy, platformComfyGate, platformComfyMissingResult,
     restartPlatformComfyDecision, platformNodeDepsGate, nodeDepsFailedResult, recordInstallerOption,
-    cmdBoot, bootChildArgs, bootLogPath, startupScriptLine,
+    cmdBoot, bootChildArgs, bootLogPath, teeToBootLog, startupScriptLine,
     preflightSelfUpdate, preflightExtras, installedToolsVersion, ownVersion,
     nodeDepsOwnedServices, recordOwnedServices, otherProfileManifests, overridesStep,
 };

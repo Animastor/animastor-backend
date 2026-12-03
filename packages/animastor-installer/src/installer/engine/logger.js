@@ -16,12 +16,14 @@ const { redactSecrets, isSecretName } = require('../safety-rules');
 function createLogger({ io, sink = null, quiet = false } = {}) {
     const secrets = new Set();
     const lines = [];
+    let tee = null;
 
     function emit(level, msg) {
         const safe = redact(String(msg), secrets);
         const ts = new Date(io.now()).toISOString();
         const line = `[${ts}] [${level}] ${safe}`;
         lines.push(line);
+        if (tee) tee(line);
         if (!quiet) {
             if (sink) sink(line);
             else console.log(line); // eslint-disable-line no-console
@@ -66,6 +68,11 @@ function createLogger({ io, sink = null, quiet = false } = {}) {
                 emit('STEP', `${name} — FAILED (${io.now() - t0} ms): ${err && err.message ? err.message : err}`);
                 return { ok: false, error: err, ms: io.now() - t0 };
             }
+        },
+        /** Copy the log to fn: the lines so far, then every new one (redacted). */
+        teeTo(fn) {
+            lines.forEach((line) => fn(line));
+            tee = fn;
         },
         lines,
         isSecretName,

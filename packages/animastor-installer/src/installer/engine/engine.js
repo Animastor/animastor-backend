@@ -273,8 +273,10 @@ async function runInstallation(args) {
         : probe.probeEnvironment(io, {
             root: comfyuiRoot, workerDir, crypto,
             workerType: manifests.length === 1 ? (manifests[0].worker_bundle || {}).worker_type : null,
+            manifests,
         })
     );
+    if (!dryRun) await probe.hashProbedModels(io, env, manifests);
     const device = env.device || (env.gpu ? 'cuda' : 'cpu');
     if (device === 'cpu') {
         result.warnings.push(CPU_MODE_WARNING);
@@ -797,6 +799,10 @@ async function runInstallation(args) {
         if (!runtimeFatal && modelsStep && modelsStep.skipped_by_user) {
             log.warn(`model downloads skipped — declined (${modelsStep.missing.length} missing: ${modelsStep.missing.map((x) => x.label).join(', ')})`);
         }
+        // Every model file is logged with its outcome (0.2.14) — also the ones
+        // the plan found in place, so the plan, this log and the final check
+        // speak about the same files.
+        logPresentModels(io, { env, report, manifests, log });
         if (!runtimeFatal && modelsStep && modelsStep.action && modelsStep.decision === 'yes') {
             const getHeader = downloader.makeHeaderProvider(process.env);
             const missingIds = (modelsStep.missing || []).map((x) => x.id);
@@ -823,6 +829,7 @@ async function runInstallation(args) {
                     const strategy = downloader.modelscopeStrategy(dep);
                     if (strategy.mechanism === 'node_auto_download') {
                         result.results.models.push({ id: spec.id, status: 'deferred-to-node', reason: strategy.note });
+                        logModelResult(io, { log, res: { status: 'deferred-to-node', reason: strategy.note }, target: spec.target_path, absTarget });
                         state.setArtifact(st, spec.id, 'missing', { note: strategy.note });
                     } else if (strategy.mechanism === 'installer_preload') {
                         // D2 closed: installer pre-downloads ModelScope repos
@@ -853,6 +860,9 @@ async function runInstallation(args) {
                         const res = r.ok ? r.value : { status: 'failed', reason: String(r.error && r.error.message) };
                         const status = res.status === 'failed' ? 'failed' : res.status === 'skipped' ? 'verified' : 'installed';
                         result.results.models.push({ id: spec.id, ...res });
+                        logModelResult(io, {
+                            log, res, target: spec.target_path, absTarget: path.join(loc ? loc.base : comfyuiRoot, dlSpec.target_path),
+                        });
                         if (status === 'installed') {
                             state.addOwnedComponent(st, 'models', {
                                 id: spec.id,
@@ -866,6 +876,7 @@ async function runInstallation(args) {
                         continue; // skip the generic downloadArtifact below
                     } else {
                         result.results.models.push({ id: spec.id, status: 'blocked', reason: strategy.note });
+                        logModelResult(io, { log, res: { status: 'blocked', reason: strategy.note }, target: spec.target_path, absTarget });
                         state.setArtifact(st, spec.id, 'missing', { note: strategy.note });
                     }
                     if (strategy.mechanism !== 'installer_preload') continue;
@@ -883,6 +894,7 @@ async function runInstallation(args) {
                 if (progress && progress.endFile) progress.endFile({ status: r.ok ? r.value.status : 'failed' });
                 const res = r.ok ? r.value : { status: 'failed', reason: String(r.error && r.error.message) };
                 result.results.models.push({ id: spec.id, ...res });
+                logModelResult(io, { log, res, target: spec.target_path, absTarget });
                 if (res.status === 'downloaded' || res.status === 'resumed') {
                     state.addOwnedComponent(st, 'models', {
                         id: spec.id,
@@ -1438,6 +1450,41 @@ function pickUpdateTarget(manifest) {
     throw new Error('no update target in manifest');
 }
 
+/** Log the outcome of one download: a single file, or every file of a repo. */
+function logModelResult(io, { log, res, target, absTarget }) {
+    const files = res.files && res.files.length > 0 ? res.files : [{ ...res, path: null }];
+    for (const f of files) {
+        let size = null;
+        try {
+            const st = io.fs.statSync(f.path ? path.join(absTarget, f.path) : absTarget);
+            if (st.isFile) size = st.size;
+        } catch (_) { /* not on disk */ }
+        const line = downloader.modelFileLine({ ...f, file: f.path ? `${target}/${f.path}` : target, size });
+        if (f.status === 'failed' || f.status === 'blocked') log.error(line);
+        else log.info(line);
+    }
+}
+
+/** Log the model files the resolver found on disk (they are not downloaded). */
+function logPresentModels(io, { env, report, manifests, log }) {
+    const sizes = new Map((env.models || []).map((m) => [m.path, m.size_bytes]));
+    for (const e of report.entries) {
+        const dep = findModelDep(manifests, e.id);
+        if (!dep || !e.found || (e.kind !== 'model' && e.kind !== 'model_repo')) continue;
+        const dir = path.posix.normalize(String(dep.target_dir));
+        // a repo lists its files with the full path or relative to its folder
+        const files = e.found.path ? [e.found.path] : (e.found.files || []).map((f) => (sizes.has(f) ? f : `${dir}/${f}`));
+        for (const file of files.filter((f) => !f.endsWith('.part'))) {
+            const size = sizes.get(file);
+            if (e.status === 'incompatible') {
+                log.warn(`${downloader.modelFileLine({ file, size, status: 'left as is', reason: e.reason })} — to download it again, delete the file and repeat the run`);
+            } else {
+                log.info(downloader.modelFileLine({ file, size, status: 'skipped', grade: e.grade }));
+            }
+        }
+    }
+}
+
 function findModelDep(manifests, id) {
     for (const m of manifests) {
         const dep = (m.dependencies || []).find((d) => d.id === id);
@@ -1754,7 +1801,9 @@ async function runVerification({ io, manifests, roots, options, log, crypto, tok
     }
 
     // Re-probe disk state for the final report
-    const envAfter = probe.probeEnvironment(io, { root: comfyuiRoot, workerDir, crypto, workerType: expectedType });
+    const envAfter = await probe.hashProbedModels(io, probe.probeEnvironment(io, {
+        root: comfyuiRoot, workerDir, crypto, workerType: expectedType, manifests,
+    }), manifests);
     const reportAfter = require('../compatibility-resolver').resolveInstallation({
         manifests, environment: envAfter, mode: manifests.length > 1 ? 'shared' : 'existing',
     });
