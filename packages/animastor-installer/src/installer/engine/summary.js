@@ -50,6 +50,8 @@ function fixForCheck(check, { tool = 'animastor', mode = null } = {}) {
             return mode === 'managed' ? `${tool} start` : `start your ComfyUI, then run: ${tool} doctor`;
         case 'Worker registration':
         case 'GPU Hub registration':
+            // 0.2.13: only a 401/403 is answered with a new key
+            if (check.cause && check.cause.kind === 'hub') return `check that this machine reaches the hub (the Worker Key is not the cause), then run: ${tool} doctor`;
             return `create a new Worker Key in Animastor → Settings → Workers, then run: ${tool} doctor --new-key`;
         case 'Worker process':
             return `${tool} start`;
@@ -87,14 +89,16 @@ const COVERED_BY_E2E = new Set(['ComfyUI running', 'ComfyUI API', 'Worker proces
  * @param {Array} [args.extra] - additional { ok, label, detail, fix } items (blocked steps, remediation)
  * @returns {{ ok: boolean, text: string, failures: Array }}
  */
-function renderFinalSummary({ verification = null, e2e = [], extra = [], tool = 'animastor', mode = null } = {}) {
+function renderFinalSummary({ verification = null, e2e = [], extra = [], tool = 'animastor', mode = null, comfyPid = null } = {}) {
     const items = [];
     for (const c of extra || []) items.push(c);
+    const keyReported = (e2e || []).some((c) => c.id === 'hub-auth' && c.ok === false);
     const e2eIds = new Set((e2e || []).map((c) => c.label));
     for (const c of (verification && verification.checks) || []) {
         if (c.verdict !== false) continue;
         if (COVERED_BY_E2E.has(c.label) && e2e && e2e.length > 0) continue;
         if (e2eIds.has(c.label)) continue;
+        if (keyReported && /^(Worker|GPU Hub) registration$/.test(c.label)) continue;
         items.push({ ok: false, label: c.label, detail: c.detail, fix: fixForCheck(c, { tool, mode }) });
     }
     for (const c of e2e || []) items.push(c);
@@ -107,6 +111,8 @@ function renderFinalSummary({ verification = null, e2e = [], extra = [], tool = 
         const mark = c.ok === true ? '✓' : c.ok === false ? '✗' : c.ok === 'info' ? '[i]' : c.ok === 'warn' ? '!' : '·';
         lines.push(`${mark} ${c.label}${c.detail ? `: ${oneLine(c.detail)}` : ''}`);
         if (c.ok === false && c.fix) lines.push(`    fix: ${c.fix}`);
+        const note = c.ok === false ? foreignRestartNote(c.fix, comfyPid) : null;
+        if (note) lines.push(`    ${note}`);
     }
     lines.push('');
     if (failures.length === 0) {
@@ -117,8 +123,18 @@ function renderFinalSummary({ verification = null, e2e = [], extra = [], tool = 
     return { ok: failures.length === 0, text: lines.join('\n'), failures };
 }
 
+/**
+ * A fix with --restart-platform-comfy stops a process the installer did not
+ * start: said next to EVERY such fix (0.2.13), the command itself stays
+ * copy-pasteable.
+ */
+function foreignRestartNote(fix, pid = null) {
+    if (!/--restart-platform-comfy/.test(String(fix || ''))) return null;
+    return `WARNING: --restart-platform-comfy restarts a ComfyUI that was started outside the installer${pid ? ` (pid ${pid})` : ''} — someone else's process; its running and queued jobs are lost`;
+}
+
 function oneLine(s) {
     return String(s).replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { renderBanner, renderFinalSummary, fixForCheck, BANNER };
+module.exports = { renderBanner, renderFinalSummary, foreignRestartNote, fixForCheck, BANNER };

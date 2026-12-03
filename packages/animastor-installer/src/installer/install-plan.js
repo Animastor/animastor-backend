@@ -722,7 +722,12 @@ function renderPlanText(plan, report, { questions = true, header = true } = {}) 
         lines.push('');
     }
 
-    const actions = report.entries.filter((e) => e.action === 'install').map(actionLine);
+    // 0.2.13: "Actions" lists only what WILL run. Steps declined in an
+    // earlier run used to be listed here and then silently skipped.
+    const declined = new Set();
+    for (const s of plan.steps) if (s.skipped_by_user) for (const x of s.missing || []) declined.add(x.id);
+    const toInstall = report.entries.filter((e) => e.action === 'install');
+    const actions = toInstall.filter((e) => !declined.has(e.id)).map(actionLine);
     for (const e of report.entries) {
         if (e.action === 'configure') actions.push(`Configure ${entryLabel(e)} (.env)`);
     }
@@ -732,9 +737,16 @@ function renderPlanText(plan, report, { questions = true, header = true } = {}) 
         lines.push('');
     }
 
+    const skipped = toInstall.filter((e) => declined.has(e.id));
+    if (skipped.length > 0) {
+        lines.push('Declined earlier (will NOT be done):');
+        for (const e of skipped) lines.push(`  ${actionLine(e)}`);
+        lines.push('');
+    }
+
     // Download size summary — what will REALLY be downloaded: the missing
     // files of incomplete repos, the full size only for absent models.
-    const toDownload = report.entries.filter((e) => (e.kind === 'model' || e.kind === 'model_repo') && e.status === 'missing' && e.action === 'install');
+    const toDownload = report.entries.filter((e) => (e.kind === 'model' || e.kind === 'model_repo') && e.status === 'missing' && e.action === 'install' && !declined.has(e.id));
     if (toDownload.length > 0) {
         const est = {
             total_bytes: toDownload.reduce((a, e) => a + (typeof e.missing_bytes_approx === 'number' ? e.missing_bytes_approx : 0), 0),

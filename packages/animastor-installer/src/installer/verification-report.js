@@ -204,10 +204,11 @@ function buildVerificationReport({ report, live = {} }) {
         push(false, 'Worker .env / Worker Key', missingKeys ? `configuration incomplete: ${missingKeys}` : 'interactive setup required');
     }
 
+    const regCause = live.registration_cause ? { cause: live.registration_cause } : null;
     if (live.worker) {
         const wk = live.worker;
         push(tri(wk.process_alive), 'Worker process');
-        push(tri(wk.registered), 'Worker registration');
+        push(tri(wk.registered), 'Worker registration', null, regCause);
         if (wk.health !== undefined) push(tri(wk.health), 'Worker health');
     } else {
         push(null, 'Worker process / registration', 'not checked');
@@ -215,7 +216,7 @@ function buildVerificationReport({ report, live = {} }) {
 
     if (live.hub) {
         push(tri(live.hub.connection), 'GPU Hub connection');
-        push(tri(live.hub.registration), 'GPU Hub registration');
+        push(tri(live.hub.registration), 'GPU Hub registration', live.registration_cause ? live.registration_cause.detail : null, regCause);
     } else {
         push(null, 'GPU Hub registration', 'not checked');
     }

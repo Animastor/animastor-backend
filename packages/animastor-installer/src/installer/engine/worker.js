@@ -739,6 +739,8 @@ function scanWorkerLog(text) {
         // beacon failure (the worker re-logs the marker after a recovery).
         heartbeat: lastIdx(/Hub heartbeat accepted/) > beaconErrIdx,
         auth_failed: find(/Worker authentication failed/),
+        // 0.2.13: HTTP 404 from the hub's job routes = another protocol, not a bad key
+        protocol_mismatch: find(/Hub protocol 3 unavailable \(HTTP 404\)|Hub rejected beacon: HTTP 404/),
         crashed: find(/Worker crashed/),
         last_comfy_error: comfyErr ? comfyErr.replace(/^\[[^\]]*\]\s*\[[^\]]*\]\s*/, '') : null,
         last_beacon_error: beaconErrIdx >= 0 ? (lines[beaconErrIdx + 1] || lines[beaconErrIdx]).trim() : null,
@@ -914,7 +916,7 @@ async function waitForWorkerReady(io, { workerDir, pid = null, logFile = null, l
 }
 
 function flags(scan) {
-    return { comfy_ready: scan.comfy_ready, heartbeat: scan.heartbeat, auth_failed: scan.auth_failed };
+    return { comfy_ready: scan.comfy_ready, heartbeat: scan.heartbeat, auth_failed: scan.auth_failed, protocol_mismatch: scan.protocol_mismatch };
 }
 
 /** Grace sleep through the adapter (test-injectable `sleep` command wins). */

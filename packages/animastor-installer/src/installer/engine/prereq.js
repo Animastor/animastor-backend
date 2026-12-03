@@ -544,6 +544,32 @@ function checkOwnership(io, { paths = [], home = null, currentUid: uidInput = nu
     return { ok: violations.length === 0, violations };
 }
 
+const BUILD_FAILURE_RE = /failed building wheel|could not build wheels|metadata-generation-failed|unable to execute '[^']*(gcc|cc|g\+\+)'|command '[^']*(gcc|cc|g\+\+)' failed|(Python|sndfile)\.h: No such file|No such file or directory: '[^']*(gcc|cc|g\+\+)'/i;
+
+/**
+ * Host build packages are required ONLY when pip had to build a package from
+ * source (no wheel for this platform) and that build failed (installer
+ * 0.2.13): with a wheel pip never runs a compiler, and an up-front "install
+ * build-essential libsndfile1-dev" was a false ✗.
+ * @param {string} output pip output of the failed install
+ * @returns {{ code, summary, package, command }|null}
+ */
+function buildToolsRemediation(io, { output, python = 'python3', platformAdapter = null }) {
+    const text = String(output || '');
+    if (!BUILD_FAILURE_RE.test(text)) return null;
+    const adapter = adapterOf({ platformAdapter });
+    const check = adapter.checkBuildPrerequisites(io, { python });
+    const missing = (check.missing || []).filter((m) => m.pkg !== 'libsndfile1-dev' || /sndfile/i.test(text));
+    if (check.ok || missing.length === 0) return null;
+    const pkgs = missing.map((m) => m.pkg).join(' ');
+    return {
+        code: 'MISSING_BUILD_TOOLS',
+        summary: 'a Python package has no wheel for this platform and could not be built from source',
+        package: pkgs,
+        command: adapter.hostPackagesCommand(pkgs),
+    };
+}
+
 /**
  * Check for C build tools required by packages with native extensions
  * (funasr, soundfile, etc.). Delegates to the platform adapter — the
@@ -569,6 +595,7 @@ module.exports = {
     renderRemediation,
     checkPythonPrerequisites,
     checkBuildPrerequisites,
+    buildToolsRemediation,
     checkOwnership,
     currentUid,
     currentHome,

@@ -40,6 +40,7 @@ const management = require('../management');
 const comfyOwnerMod = require('./comfy-owner');
 const nodeDeps = require('./node-deps');
 const pydeps = require('./pydeps');
+const hubPreflight = require('./hub-preflight');
 const { createProgressReporter } = require('./progress');
 const { buildVerificationReport } = require('../verification-report');
 
@@ -331,8 +332,8 @@ async function runInstallation(args) {
     // when they do not contradict the machine: an install-state that says
     // "managed / startComfyui=true" while the PLATFORM runs its own ComfyUI
     // must never make the installer start a second one on 8188.
-    const comfyOwner = options.comfyOwner || null;
-    const foreignComfy = comfyOwner && comfyOwner.owner === 'foreign' ? comfyOwner : null;
+    let comfyOwner = options.comfyOwner || null;
+    let foreignComfy = comfyOwner && comfyOwner.owner === 'foreign' ? comfyOwner : null;
     if (!dryRun && comfyOwner) {
         for (const c of comfyOwner.conflicts || []) log.info(`install state corrected — ${c.message}`);
         if (st.mode !== mode) {
@@ -488,6 +489,24 @@ async function runInstallation(args) {
 
     try {
         save();
+
+        // 4.0a Worker Key preflight (0.2.13) — a revoked key kept in .env is
+        // found and replaced HERE, before hours of downloads, not at `start
+        // worker`. Without a terminal nothing is asked: the installation goes
+        // on, the worker is not started and the result names the fix.
+        const workerWanted = decisions.worker_setup === true || decisions.worker_setup === 'yes'
+            || !!(stepById(plan, 'worker-key') && (stepById(plan, 'worker-key').provided || decisions.worker_key_provided === true));
+        const hubTargets = hubPreflight.workerHubTargets(io, { workerDir, hubUrl, hubUrlExplicit: !!options.hubUrlExplicit });
+        let keyCheck = { status: 'skipped', reason: null, token: null, replaced: false };
+        if (workerWanted && workerDir) {
+            const typed = secretProvider && (options.replaceWorkerKey || !hubTargets.token) ? await secretProvider(hubPreflight.TOKEN_KEY) : null;
+            const token = typed || hubTargets.token;
+            if (token && log.registerSecret) log.registerSecret(token);
+            keyCheck = await hubPreflight.ensureWorkerKey(io, {
+                apiUrl: hubTargets.apiUrl, token, workerVersion: worker.readPkgVersion(io, workerDir),
+                ask: options.askWorkerKey || null, log,
+            });
+        }
 
         // 4.1 ComfyUI -----------------------------------------------------------
         const comfyStep = stepById(plan, 'comfyui-update');
@@ -681,22 +700,10 @@ async function runInstallation(args) {
         const nodesApproved = !runtimeFatal && nodesStep && nodesStep.action && nodesStep.decision === 'yes';
         if (!runtimeFatal && (nodesApproved || retryDeps.length > 0)) {
             const python = platformAdapter.venvPythonBin(path.join(comfyuiRoot, 'venv'));
-            // Check for C build tools (gcc, python3-dev, libsndfile1-dev) that
-            // packages like funasr/soundfile need. Missing tools produce opaque
-            // metadata-generation-failed errors from pip — catch early and give
-            // a precise remediation command. (Which tools/packages to check is
-            // a platform concern — the adapter answers it.)
-            const buildCheck = platformAdapter.checkBuildPrerequisites(io, {
-                python: io.fs.existsSync(python) ? python : 'python3', log,
-            });
-            if (!buildCheck.ok) {
-                result.remediation = {
-                    code: 'MISSING_BUILD_TOOLS',
-                    summary: buildCheck.message,
-                    package: buildCheck.remediation.package,
-                    command: buildCheck.remediation.command,
-                };
-            }
+            // A platform ComfyUI imports with ITS interpreter: pip into
+            // <root>/venv is useful only when that is the same Python (0.2.13).
+            const processPython = foreignComfy ? nodeDeps.pythonOfProcess(io, foreignComfy.pid).python : null;
+            const nodesPython = io.fs.existsSync(python) && (!foreignComfy || processPython === python) ? python : null;
             const approvedIds = ((nodesStep && nodesStep.missing) || []).map((x) => x.id);
             const repairOnlyIds = retryDeps.filter((id) => !approvedIds.includes(id));
             const effectiveStep = nodesApproved
@@ -709,12 +716,17 @@ async function runInstallation(args) {
             const nodeTorchSpec = pickTorchSpec(manifests, decisions, result.warnings, device);
             const r = await log.step('install custom nodes', () => withBusySync('Installing custom nodes', () => nodes.installCustomNodes(io, {
                 root: comfyuiRoot, manifests, planStep: effectiveStep,
-                python: io.fs.existsSync(python) ? python : null,
+                python: nodesPython,
                 torchSpec: nodeTorchSpec ? nodeTorchSpec.spec : null,
                 retryDeps, log,
             })));
             result.results.custom_nodes = r.ok ? r.value : [{ status: 'failed', reason: String(r.error && r.error.message) }];
             for (const item of result.results.custom_nodes) {
+                // Host build packages are asked for only when a source build failed.
+                if (item.pip_output && !result.remediation) {
+                    result.remediation = prereq.buildToolsRemediation(io, { output: item.pip_output, python: nodesPython || 'python3', platformAdapter });
+                }
+                delete item.pip_output;
                 // Only directories the installer actually created are ours.
                 if (item.status === 'installed' && item.origin === 'installed' && item.directory) {
                     state.addOwnedComponent(st, 'custom_nodes', { id: item.id, path: path.join(comfyuiRoot, 'custom_nodes', item.directory) });
@@ -754,8 +766,37 @@ async function runInstallation(args) {
             }
         }
 
+        // 4.3a A node installed just now brought its requirements.txt with it:
+        // the dependency gate of the platform's ComfyUI ran BEFORE the clone and
+        // could not see it, so it runs again (overlay install + restart, 0.2.13).
+        let nodeDepsGate = null;
+        const freshNodes = (result.results.custom_nodes || []).filter((x) => x.status === 'installed' && x.origin === 'installed');
+        if (!runtimeFatal && foreignComfy && freshNodes.length > 0 && options.platformNodeDeps) {
+            log.info(`checking the Python dependencies of the installed node(s): ${freshNodes.map((x) => x.directory).join(', ')}`);
+            nodeDepsGate = await options.platformNodeDeps(comfyOwner);
+            Object.assign(st.installer_options, nodeDepsGate.record);
+            for (const e of nodeDepsGate.ownedServices || []) state.addOwnedComponent(st, 'services', e);
+            result.results.node_deps_overrides = nodeDepsGate.overrides;
+            if (nodeDepsGate.instance && nodeDepsGate.instance.owner === 'foreign') {
+                comfyOwner = nodeDepsGate.instance;
+                foreignComfy = comfyOwner;
+                options.comfyOwner = comfyOwner;
+                if (st.comfy_owner) Object.assign(st.comfy_owner, { pid: comfyOwner.pid ?? null, url: comfyOwner.url || null });
+                if (foreignComfy.port) options.comfyPort = foreignComfy.port;
+            }
+            if (nodeDepsGate.failed) {
+                options.nodeClassesDeadline = null; // the cause is known: waiting cannot help
+                log.error(`custom-node dependencies: ${nodeDepsGate.reason}`);
+            }
+            save();
+        }
+
         // 4.4 Models ---------------------------------------------------------------
         const modelsStep = stepById(plan, 'models');
+        // Never silent (0.2.13): the plan lists these files as missing.
+        if (!runtimeFatal && modelsStep && modelsStep.skipped_by_user) {
+            log.warn(`model downloads skipped — declined (${modelsStep.missing.length} missing: ${modelsStep.missing.map((x) => x.label).join(', ')})`);
+        }
         if (!runtimeFatal && modelsStep && modelsStep.action && modelsStep.decision === 'yes') {
             const getHeader = downloader.makeHeaderProvider(process.env);
             const missingIds = (modelsStep.missing || []).map((x) => x.id);
@@ -1032,8 +1073,6 @@ async function runInstallation(args) {
         // reach .env on every run: otherwise an already-running worker keeps
         // its stale wiring forever.
         const keyStep = stepById(plan, 'worker-key');
-        const workerWanted = decisions.worker_setup === true || decisions.worker_setup === 'yes'
-            || (keyStep && (keyStep.provided || decisions.worker_key_provided === true));
         let tokenValue = null; // held in memory only; never stored on result/state
         let workerConfigChanged = false; // .env or bundle changed in THIS run → restart a running worker
         if (workerWanted) {
@@ -1071,6 +1110,15 @@ async function runInstallation(args) {
                     secretOverrides.ANIMASTOR_WORKER_TOKEN = fresh;
                     tokenValue = fresh;
                 }
+            }
+            if (keyCheck.status === 'rejected') {
+                // a key Animastor refuses is never written (the next run asks again)
+                delete values[hubPreflight.TOKEN_KEY];
+                delete secretOverrides[hubPreflight.TOKEN_KEY];
+                tokenValue = keyCheck.token; // memory only: the verification reports the failed registration
+            } else if (keyCheck.replaced) {
+                secretOverrides[hubPreflight.TOKEN_KEY] = keyCheck.token;
+                tokenValue = keyCheck.token;
             }
             const cfg = await log.step('configure worker .env', async () => worker.configureEnv(io, {
                 workerDir, manifest, values,
@@ -1170,7 +1218,17 @@ async function runInstallation(args) {
         let startedWorkerPid = null;
         let workerReady = null;
         let workerStart = null;
-        if (options.startWorker && workerDir && !runtimeFatal) {
+        let hubProtocol = null;
+        if (options.startWorker && workerDir && !runtimeFatal && keyCheck.status !== 'rejected') {
+            hubProtocol = await hubPreflight.checkHubProtocol(io, {
+                hubUrl: hubPreflight.workerHubTargets(io, { workerDir, hubUrl }).hubUrl, workerDir,
+            });
+            if (hubProtocol.status === 'ok') log.info(`hub protocol: compatible (worker ${hubProtocol.worker.join(', ')}, hub ${hubProtocol.hub.join(', ')})`);
+            else if (hubProtocol.reason) log.warn(hubProtocol.reason);
+        }
+        const startBlocked = keyCheck.status === 'rejected' || !!(hubProtocol && hubProtocol.status === 'mismatch') || !!(nodeDepsGate && nodeDepsGate.failed);
+        if (startBlocked && options.startWorker && workerDir && !runtimeFatal) log.warn('worker not started — see the result for the cause');
+        if (options.startWorker && workerDir && !runtimeFatal && !startBlocked) {
             const r = await log.step('start worker', async () => {
                 const bundleChanged = !!options.bundleRefreshedEarly || result.results.worker.some((x) => x.bundle && (x.bundle.files_installed || []).length > 0);
                 // Installer 0.2.8: a running worker is restarted only when its
@@ -1290,7 +1348,7 @@ async function runInstallation(args) {
             comfyTried: (result.results.comfy_url && result.results.comfy_url.tried) || (foreignComfy && foreignComfy.url ? [foreignComfy.url] : []),
             platformComfy: !!foreignComfy,
             workerWanted: !!(options.startWorker && workerDir && !runtimeFatal),
-            workerStart, workerReady,
+            workerStart, workerReady, keyCheck, hubProtocol, nodeDepsGate,
             tool: options.toolCommand || toolCommandFrom(result.results.management_tools),
         });
 
@@ -1435,7 +1493,7 @@ function toolCommandFrom(tools) {
  * prints exactly these (no "scroll up").
  * @returns {Promise<Array<{ id, ok: boolean|null, label, detail, fix }>>}
  */
-async function endToEndChecks(io, { mode, comfyUrl, comfyPort, hubUrl, workerWanted, workerStart, workerReady, tool = 'animastor', comfyTried = [], platformComfy = false }) {
+async function endToEndChecks(io, { mode, comfyUrl, comfyPort, hubUrl, workerWanted, workerStart, workerReady, keyCheck = null, hubProtocol = null, nodeDepsGate = null, tool = 'animastor', comfyTried = [], platformComfy = false }) {
     const checks = [];
     const stats = comfyUrl ? await comfyui.systemStats(io, comfyUrl) : null;
     // Addresses in the result are always FULL (with the notebook prefix):
@@ -1456,12 +1514,38 @@ async function endToEndChecks(io, { mode, comfyUrl, comfyPort, hubUrl, workerWan
                         ? `start your ComfyUI so that ${prefixed} answers, then run: ${tool} doctor`
                         : `start your ComfyUI on port ${comfyPort || 8188}, then run: ${tool} doctor`,
         });
+    // 0.2.13: the key and the protocol are matters of the HUB. Both used to be
+    // reported as "Worker → ComfyUI: Worker Key rejected".
+    const r = workerReady || {};
+    const newKeyFix = `create a new Worker Key in Animastor → Settings → Workers, then run: ${tool} doctor --new-key`;
+    const keyRejected = !!(keyCheck && keyCheck.status === 'rejected');
+    const mismatch = !!(hubProtocol && hubProtocol.status === 'mismatch');
+    const blocked = [];
+    if (keyRejected || r.auth_failed) {
+        const detail = (keyRejected ? keyCheck.reason : r.reason) || 'the Worker Key was rejected';
+        checks.push({ id: 'hub-auth', ok: false, label: 'Worker → Hub (Worker Key)', detail: detail.replace(/\s+/g, ' '), fix: newKeyFix });
+        blocked.push('the hub does not accept its Worker Key');
+    }
+    if (mismatch) {
+        checks.push({ id: 'hub-protocol', ok: false, label: 'Worker → Hub (protocol)', detail: hubProtocol.reason, fix: hubProtocol.fix });
+        blocked.push('the hub does not serve its job protocol');
+    }
+    if (nodeDepsGate && nodeDepsGate.failed) {
+        checks.push({ id: 'node-deps', ok: false, label: 'Custom-node dependencies', detail: nodeDepsGate.reason, fix: nodeDepsGate.fix || null });
+        blocked.push('the ComfyUI has no node classes for this profile');
+    }
+    if (workerWanted && blocked.length > 0) {
+        checks.push(r.comfy_ready
+            ? { id: 'worker', ok: true, label: 'Worker → ComfyUI', detail: '"ComfyUI ready" in the worker log', fix: null }
+            : { id: 'worker', ok: null, label: 'Worker → ComfyUI', detail: `not checked — the worker does not run: ${blocked.join('; ')}`, fix: null });
+        checks.push({ id: 'heartbeat', ok: null, label: 'Hub heartbeat (Online)', detail: 'not checked — the worker does not run', fix: null });
+        return checks;
+    }
     if (!workerWanted) {
         checks.push({ id: 'worker', ok: null, label: 'Worker → ComfyUI', detail: 'worker start skipped (--no-start-worker)', fix: `${tool} start` });
         checks.push({ id: 'heartbeat', ok: null, label: 'Hub heartbeat (Online)', detail: 'not checked — worker not started', fix: `${tool} start` });
         return checks;
     }
-    const newKeyFix = `create a new Worker Key in Animastor → Settings → Workers, then run: ${tool} doctor --new-key`;
     if (workerStart && workerStart.deferred) {
         // Installer 0.2.8: the worker keeps running (and serving) on its old
         // configuration; the needed restart was not done — FAILED, exit ≠ 0.
@@ -1475,7 +1559,6 @@ async function endToEndChecks(io, { mode, comfyUrl, comfyPort, hubUrl, workerWan
         checks.push({ id: 'heartbeat', ok: null, label: 'Hub heartbeat (Online)', detail: `not re-checked — the worker (pid ${workerStart.pid}) keeps running on its previous configuration`, fix: null });
         return checks;
     }
-    const r = workerReady || {};
     // A running worker left as is (installer 0.2.8) is not restarted by
     // another doctor run — the fix that restarts it is reboot-worker.
     const rerun = workerStart && workerStart.action === 'left' ? `${tool} reboot-worker` : `${tool} doctor`;
@@ -1485,18 +1568,24 @@ async function endToEndChecks(io, { mode, comfyUrl, comfyPort, hubUrl, workerWan
         const reason = (r.reason || (workerStart && workerStart.reason) || 'worker did not start').replace(/\s+/g, ' ');
         checks.push({
             id: 'worker', ok: false, label: 'Worker → ComfyUI', detail: reason,
-            fix: r.auth_failed ? newKeyFix : rerun,
+            fix: rerun,
         });
     }
     if (r.heartbeat) {
         checks.push({ id: 'heartbeat', ok: true, label: 'Hub heartbeat (Online)', detail: hubUrl || null, fix: null });
     } else if (!r.comfy_ready) {
-        checks.push({ id: 'heartbeat', ok: false, label: 'Hub heartbeat (Online)', detail: 'not reached — the worker sends heartbeats only after it reached ComfyUI', fix: r.auth_failed ? newKeyFix : rerun });
+        checks.push({ id: 'heartbeat', ok: false, label: 'Hub heartbeat (Online)', detail: 'not reached — the worker sends heartbeats only after it reached ComfyUI', fix: rerun });
+    } else if (r.protocol_mismatch) {
+        checks.push({
+            id: 'heartbeat', ok: false, label: 'Worker → Hub (protocol)',
+            detail: 'the hub has no route for the job protocol of this worker bundle (HTTP 404) — the Worker Key is not the cause',
+            fix: 'run the install command from the Animastor setup page again (it brings the worker bundle of this hub); a new Worker Key does not help',
+        });
     } else {
         checks.push({
             id: 'heartbeat', ok: false, label: 'Hub heartbeat (Online)',
             detail: (r.reason || 'no heartbeat confirmed').replace(/\s+/g, ' '),
-            fix: r.auth_failed ? newKeyFix : `check that this machine reaches ${hubUrl} (curl -fsS ${hubUrl}/health), then run: ${rerun}`,
+            fix: `check that this machine reaches ${hubUrl} (curl -fsS ${hubUrl}/health), then run: ${rerun}`,
         });
     }
     return checks;
@@ -1553,7 +1642,32 @@ async function runVerification({ io, manifests, roots, options, log, crypto, tok
             // re-checked until the end of the wait window — not FAILED at once.
             const deadline = Number(options.nodeClassesDeadline) || 0;
             const pause = options.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+            // Installer 0.2.5: say WHY (missing packages / IMPORT FAILED /
+            // restart needed) — "run doctor" alone looped on the live node.
+            const ownerInfo = options.comfyOwner || null;
+            const diagnose = async (missing) => {
+                const pid = ownerInfo && ownerInfo.pid ? ownerInfo.pid : null;
+                const py = pid ? nodeDeps.pythonOfProcess(io, pid).python : null;
+                let extraPaths = [];
+                if (py && workerDir && ownerInfo && ownerInfo.owner === 'foreign') {
+                    const plan = pydeps.planPersistence(io, { python: py, root: comfyuiRoot, base: pydeps.overlayBase(workerDir), create: false });
+                    if (plan.kind === 'overlay' && plan.sitePackages && io.fs.existsSync(plan.sitePackages)) extraPaths = [plan.sitePackages];
+                }
+                const logFiles = [
+                    workerDir ? path.join(path.dirname(path.resolve(workerDir)), 'logs', 'comfyui-restart.log') : null,
+                    comfyuiRoot ? path.join(comfyuiRoot, 'comfyui-installer.log') : null,
+                ].filter(Boolean);
+                return nodeDeps.diagnoseMissingClasses(io, {
+                    missingClasses: missing, manifests, root: comfyuiRoot, url: baseUrl, pid, python: py, extraPaths, logFiles,
+                });
+            };
+            let diag = null;
             if (missingClasses.length > 0 && deadline > io.now()) {
+                // Missing packages never appear by waiting (0.2.13: 117 s lost).
+                try { diag = await diagnose(missingClasses); } catch (_) { diag = null; }
+                if (diag && diag.kind !== 'deps-missing') diag = null;
+            }
+            if (missingClasses.length > 0 && deadline > io.now() && !diag) {
                 log.info(`node classes not registered yet (${missingClasses.join(', ')}) — re-checking for up to ${Math.round((deadline - io.now()) / 1000)} s`);
                 while (missingClasses.length > 0 && io.now() < deadline) {
                     await pause(Math.min(options.pollIntervalMs || 3000, Math.max(1, deadline - io.now())));
@@ -1564,24 +1678,8 @@ async function runVerification({ io, manifests, roots, options, log, crypto, tok
             }
             if (missingClasses.length > 0) {
                 live.comfyui.missing_node_classes = missingClasses;
-                // Installer 0.2.5: say WHY (missing packages / IMPORT FAILED /
-                // restart needed) — "run doctor" alone looped on the live node.
                 try {
-                    const ownerInfo = options.comfyOwner || null;
-                    const pid = ownerInfo && ownerInfo.pid ? ownerInfo.pid : null;
-                    const py = pid ? nodeDeps.pythonOfProcess(io, pid).python : null;
-                    let extraPaths = [];
-                    if (py && workerDir && ownerInfo && ownerInfo.owner === 'foreign') {
-                        const plan = pydeps.planPersistence(io, { python: py, root: comfyuiRoot, base: pydeps.overlayBase(workerDir), create: false });
-                        if (plan.kind === 'overlay' && plan.sitePackages && io.fs.existsSync(plan.sitePackages)) extraPaths = [plan.sitePackages];
-                    }
-                    const logFiles = [
-                        workerDir ? path.join(path.dirname(path.resolve(workerDir)), 'logs', 'comfyui-restart.log') : null,
-                        comfyuiRoot ? path.join(comfyuiRoot, 'comfyui-installer.log') : null,
-                    ].filter(Boolean);
-                    const diag = await nodeDeps.diagnoseMissingClasses(io, {
-                        missingClasses, manifests, root: comfyuiRoot, url: baseUrl, pid, python: py, extraPaths, logFiles,
-                    });
+                    diag = diag || await diagnose(missingClasses);
                     live.comfyui.missing_node_classes_cause = {
                         kind: diag.kind, detail: diag.detail, log_source: diag.log_source,
                         owner: ownerInfo && ownerInfo.owner === 'foreign' ? 'foreign' : 'managed',
@@ -1628,6 +1726,7 @@ async function runVerification({ io, manifests, roots, options, log, crypto, tok
         const reg = await worker.verifyRegistration(io, { hubUrl, token, expectedType });
         emit('registration', { registered: reg.registered, worker_id: reg.worker_id || null, worker_type: reg.worker_type || null, reason: reg.reason || null });
         live.worker = { process_alive: null, registered: reg.registered === true };
+        if (!reg.registered) live.registration_cause = { kind: [401, 403].includes(reg.status_code) ? 'key' : 'hub', detail: reg.reason };
         live.hub = { connection: reg.reason ? reg.reason.indexOf('unreachable') === -1 : true, registration: reg.registered === true };
         if (!reg.registered) {
             log.warn('Installation completed locally, but Worker registration failed. The installed environment is intact — fix the credential/network and re-run `verify`.');
