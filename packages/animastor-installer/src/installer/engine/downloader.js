@@ -168,6 +168,28 @@ async function downloadArtifact(io, spec, opts = {}) {
     };
 }
 
+/** What a verification grade proved, in log words. */
+const GRADE_TEXT = {
+    'checksum-verified': 'verified sha256',
+    'checksum-prefix-verified': 'verified sha256 prefix',
+    'size-verified': 'verified size',
+    'files-verified': 'verified file list',
+};
+
+/**
+ * One log line per model file (0.2.14): name, size, outcome —
+ *   model models/x/a.bin (123 bytes): downloaded, verified sha256
+ *   model models/x/a.bin (123 bytes): present, verified sha256 — skipped
+ *   model models/x/a.bin: failed: HTTP 404 from source
+ */
+function modelFileLine({ file, size = null, status, grade = null, reason = null }) {
+    const name = `model ${file}${typeof size === 'number' ? ` (${size} bytes)` : ''}`;
+    const proof = GRADE_TEXT[grade] || 'not verified (no checksum or size in the manifest)';
+    if (status === 'downloaded' || status === 'resumed') return `${name}: downloaded${status === 'resumed' ? ' (resumed)' : ''}, ${proof}`;
+    if (status === 'skipped') return `${name}: present, ${proof} — skipped`;
+    return `${name}: ${status || 'failed'}: ${reason || grade || 'unknown reason'}`;
+}
+
 // ---------------------------------------------------------------------------
 // Platform adapters — manifest source → request headers
 // ---------------------------------------------------------------------------
@@ -531,6 +553,7 @@ module.exports = {
     SIZE_TOLERANCE,
     verifyFile,
     downloadArtifact,
+    modelFileLine,
     makeHeaderProvider,
     modelscopeStrategy,
     listModelScopeFiles,

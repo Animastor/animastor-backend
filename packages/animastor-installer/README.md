@@ -14,7 +14,7 @@ published to npm as `@animastor/installer`.
 
 ```
 packages/animastor-installer/
-├── package.json            @animastor/installer 0.2.13, Node >=20, zero runtime deps
+├── package.json            @animastor/installer 0.2.14, Node >=20, zero runtime deps
 ├── src/installer/
 │   ├── cli.js              CLI entry (detect/plan/install/verify/resume/uninstall)
 │   ├── index.js            Public API entry (10 exports, incl. setupContract)
@@ -212,6 +212,15 @@ a second run over the fixed `.env` prints no fix list. The address is
 recomputed on every run because the platform's port and notebook prefix change
 between boots. Answers already given (a declined optional workflow, a declined
 model download) are remembered and not asked again, also under `--yes`.
+
+Model check and download log (0.2.14): besides the standard ComfyUI folders the
+check scans the top folder (`models/<folder>`) of every `target_dir` in the
+loaded manifests, plus `extra_model_paths.yaml` — a file the installer
+downloads is always visible to the check. Present files up to 1 GiB that match
+the manifest size are compared by sha256, larger ones by size. Every model file
+is logged with name, size and outcome (`downloaded`, `present, verified sha256
+— skipped`, `failed: <reason>`). `install`, `doctor` and `resume` append their
+log to `~/animastor/logs/bootstrap.log`, not only `animastor boot`.
 
 ## Manifest resolution (MANIFEST_ROOT contract)
 
