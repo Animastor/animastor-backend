@@ -54,7 +54,7 @@ const { buildInstallPlan, renderPlanText, planNeedsPythonRuntime } = require('./
 const manifest = require('./install-manifest');
 const uninstaller = require('./uninstaller');
 const { createPrompt, NoTerminalError } = require('./engine/tty');
-const { renderBanner, renderFinalSummary } = require('./engine/summary');
+const { renderBanner, renderFinalSummary, foreignRestartNote } = require('./engine/summary');
 const fixes = require('./engine/fixes');
 const workerMod = require('./engine/worker');
 const comfyuiMod = require('./engine/comfyui');
@@ -441,6 +441,20 @@ function priorReusableDecisions(state) {
 }
 
 /**
+ * Recorded answers that apply to THIS run (0.2.13). A recorded "no" to REQUIRED
+ * files (models, custom nodes) is kept only by `doctor --yes` / boot — the
+ * unattended path never downloads behind the user's back. Everywhere else it
+ * is forgotten: the question is asked again (`install --yes` answers yes).
+ * Before, one "no" made every later run list "Download model …" and skip it.
+ */
+function applicableDecisions(state, { doctor = false, yes = false } = {}) {
+    const out = priorReusableDecisions(state);
+    if (doctor && yes) return out;
+    for (const k of ['install_models', 'install_custom_nodes']) if (out[k] === false || out[k] === 'no') delete out[k];
+    return out;
+}
+
+/**
  * The boot script (`animastor doctor --yes`, no TTY): one line of output and
  * an exit code, nothing else. `ANIMASTOR_BOOT=1` forces it on a TTY too.
  */
@@ -696,7 +710,10 @@ async function platformNodeDepsGate(io, {
             dropSnap();
             out.failed = true;
             out.reason = inst.failed.map((f) => `${f.directory}: ${f.reason}`).join('; ');
-            out.fix = `fix the pip error above (network, disk space, a package conflict), then run: ${tool} doctor --yes --restart-platform-comfy`;
+            const build = prereq.buildToolsRemediation(io, { output: inst.failed.map((f) => f.output).join('\n'), python: py.python });
+            out.fix = build
+                ? `${build.summary}: ${build.command} && ${tool} doctor --yes --restart-platform-comfy`
+                : `fix the pip error above (network, disk space, a package conflict), then run: ${tool} doctor --yes --restart-platform-comfy`;
             return out;
         }
         const again = nodeDeps.checkNodeDeps(io, { python: py.python, root, manifests, extraPaths: extraPaths() });
@@ -866,7 +883,7 @@ function nodeDepsFailedResult({ gate, mode }) {
         warnings: [],
         blocked: [],
         verification: null,
-        results: { comfy_owner: { owner: gate.instance && gate.instance.owner, mode, url: (gate.instance && gate.instance.url) || null }, worker: [] },
+        results: { comfy_owner: { owner: gate.instance && gate.instance.owner, mode, pid: (gate.instance && gate.instance.pid) || null, url: (gate.instance && gate.instance.url) || null }, worker: [] },
         e2e: [
             { id: 'node-deps', ok: false, label: 'Custom-node dependencies', detail: gate.reason, fix: gate.fix || null },
             { id: 'worker', ok: null, label: 'Worker → ComfyUI', detail: 'not started — the ComfyUI has no node classes for this profile', fix: null },
@@ -1351,7 +1368,7 @@ async function cmdInstall(flags, { doctor = false } = {}) {
     // its models already in place needs none). Previously answered steps
     // (a declined optional workflow, a declined model download) are not
     // asked again.
-    const priorDecisions = priorReusableDecisions(priorState);
+    const priorDecisions = applicableDecisions(priorState, { doctor, yes });
     const { plan, report: planReport } = await resolveAndPlanWithSizes({ io: realIo, manifests: loadedManifests, env, mode, decisions: priorDecisions });
 
     // Prerequisites & ownership BEFORE any prompt/change: a missing
@@ -1469,10 +1486,9 @@ async function cmdInstall(flags, { doctor = false } = {}) {
         const secrets = {};
 
         if (yes) {
-            // --yes answers everything EXCEPT steps the user already declined:
-            // a "no" to the optional workflows (and to model/node downloads)
-            // is remembered, so a boot-time `doctor --yes` never installs them
-            // behind the user's back.
+            // --yes answers everything EXCEPT what is still declined for this run
+            // (see applicableDecisions): optional workflows always, model/node
+            // downloads only for the unattended `doctor --yes`.
             const yd = yesDecisions();
             for (const k of ['workflows', 'install_models', 'install_custom_nodes']) {
                 if (priorDecisions[k] !== undefined) yd[k] = priorDecisions[k];
@@ -1570,6 +1586,19 @@ async function cmdInstall(flags, { doctor = false } = {}) {
                 hubUrlExplicit: !!flags['hub-url'],
                 nodeBinary: nodePick,
                 replaceWorkerKey,
+                // 0.2.13: only an interactive run may ask for a new Worker Key
+                askWorkerKey: prompt.available && !yes && !boot
+                    ? () => prompt.secret('The Worker Key is revoked or wrong. Paste a new Worker Key from Animastor → Settings → Workers (hidden input, Enter = skip)')
+                    : null,
+                // 0.2.13: the node-deps gate again, for nodes installed by this run
+                platformNodeDeps: async (current) => {
+                    const g = await platformNodeDepsGate(realIo, {
+                        instance: current, state: stateStore.loadState(realIo, statePath), root, manifests: loadedManifests, flags, boot, yes, prompt,
+                        waitMs: Math.max(180000, comfyWaitMs), logger, statePath, workerDir,
+                        otherManifests: otherProfileManifests(priorState, flags.profiles, { logger }), command: doctor ? 'doctor' : 'install',
+                    });
+                    return { ...g, ownedServices: nodeDepsOwnedServices(g) };
+                },
                 comfyOwner: instance,
                 comfyWaitMs,
                 nodeClassesDeadline,
@@ -1581,7 +1610,7 @@ async function cmdInstall(flags, { doctor = false } = {}) {
                 hubVersion,
             },
         });
-        printResult(withPre({ ...result, node_deps_overrides: depsGate ? depsGate.overrides : [] }), { flags, mode, boot, hubVersion });
+        printResult(withPre({ ...result, node_deps_overrides: result.results.node_deps_overrides || (depsGate ? depsGate.overrides : []) }), { flags, mode, boot, hubVersion });
     } catch (err) {
         if (err instanceof NoTerminalError) {
             console.error('');
@@ -1884,7 +1913,11 @@ function printOneLineSummary(result, { flags = {}, mode = null } = {}) {
     const head = summary.ok ? 'OK' : `FAILED — ${summary.failures.length} problem(s)`;
     console.log(`animastor doctor: ${head} — ${what} (${tool})`);
     if (!summary.ok) {
-        for (const f of summary.failures) console.log(`  ✗ ${f.label}: ${f.detail || ''}${f.fix ? ` — fix: ${f.fix}` : ''}`);
+        for (const f of summary.failures) {
+            console.log(`  ✗ ${f.label}: ${f.detail || ''}${f.fix ? ` — fix: ${f.fix}` : ''}`);
+            const note = foreignRestartNote(f.fix, owner && owner.pid);
+            if (note) console.log(`    ${note}`);
+        }
         process.exitCode = 1;
     }
 }
@@ -1913,7 +1946,7 @@ function printResult(result, { flags = {}, mode = null, boot = false } = {}) {
     }
     const tool = (result.results && result.results.management_tools && result.results.management_tools.command) || toolCommand(flags);
     const extra = resultExtras(result, tool);
-    const summary = renderFinalSummary({ verification: result.verification, e2e: result.e2e || [], extra, tool, mode: mode || result.mode });
+    const summary = renderFinalSummary({ verification: result.verification, e2e: result.e2e || [], extra, tool, mode: mode || result.mode, comfyPid: ((result.results && result.results.comfy_owner) || {}).pid || null });
     console.log(summary.text);
     console.log(`current job: ${currentJobOf(result, flags)}`);
     // The full path is printed even when ~/.local/bin is already in PATH:
@@ -2336,7 +2369,7 @@ async function main() {
             console.error('  management (the `animastor` command in PATH):');
             console.error('    animastor start | stop | status | logs [-f] | doctor [--new-key] [--wait-job-ms N] [--force] | boot');
             console.error('    boot: node startup script — detaches `doctor --yes` (log ~/animastor/logs/bootstrap.log), exits 0');
-            console.error('    --restart-platform-comfy / --no-restart-platform-comfy  restart the platform ComfyUI after node deps');
+            console.error('    --restart-platform-comfy / --no-restart-platform-comfy  restart the platform ComfyUI after node deps (a process started outside the installer: its jobs are lost)');
     console.error('    --accept-node-deps-overrides  consent: the node-deps overlay may replace a package another profile / ComfyUI core uses');
             console.error('    (also: monitor | reboot-worker | reboot-comfyui)');
             console.error('    (--state/--root/--worker-dir/--port override discovery)');
@@ -2361,7 +2394,7 @@ module.exports = {
     cmdUninstall, cmdStatus, cmdMonitor, cmdRebootWorker, cmdRebootComfyUI, resolveAndPlan,
     makeSecretProvider, resolveToolsDecision, resolveToolsDir, installOptions, runHostGates,
     PLATFORM_RUNTIME, printPlatformNotices, homeDir,
-    toolCommand, toolCommandPath, detectHubVersion, priorReusableDecisions, isBootRun,
+    toolCommand, toolCommandPath, detectHubVersion, priorReusableDecisions, applicableDecisions, isBootRun,
     missingRequiredHostPackages, shouldWaitForPlatformComfy, platformComfyGate, platformComfyMissingResult,
     restartPlatformComfyDecision, platformNodeDepsGate, nodeDepsFailedResult, recordInstallerOption,
     cmdBoot, bootChildArgs, bootLogPath, startupScriptLine,

@@ -42,9 +42,9 @@ function pipInstallRequirements(io, { root, reqPath, python, torchSpec, log = nu
     const r = io.exec(python, args, { timeout: 60 * 60 * 1000 });
     if (r.code !== 0) {
         if (log) log.warn(`pip install -r requirements.txt failed: ${String(r.stderr).slice(-300)}`);
-        return false;
+        return { ok: false, output: `${r.stdout || ''}\n${r.stderr || ''}` };
     }
-    return true;
+    return { ok: true, output: '' };
 }
 
 /**
@@ -79,10 +79,9 @@ function installCustomNode(io, { root, dep, python = null, torchSpec = null, ret
         // be completed (pip is idempotent and never removes anything).
         if (retryDeps && python) {
             const req = path.join(target, 'requirements.txt');
-            if (io.fs.existsSync(req) && pipInstallRequirements(io, { root, reqPath: req, python, torchSpec, log })) {
-                return { status: 'installed', origin: 'pre-existing', directory: dirName, reason: null };
-            }
-            return { status: 'installed', origin: 'pre-existing', directory: dirName, reason: 'already present; python dependencies incomplete — see warnings' };
+            const pip = io.fs.existsSync(req) ? pipInstallRequirements(io, { root, reqPath: req, python, torchSpec, log }) : { ok: false, output: '' };
+            if (pip.ok) return { status: 'installed', origin: 'pre-existing', directory: dirName, reason: null };
+            return { status: 'installed', origin: 'pre-existing', directory: dirName, pip_output: pip.output, reason: 'already present; python dependencies incomplete — see warnings' };
         }
         return { status: 'installed', origin: 'pre-existing', directory: dirName, reason: 'already present — kept as-is' };
     }
@@ -137,8 +136,9 @@ function installCustomNode(io, { root, dep, python = null, torchSpec = null, ret
 
     const req = path.join(target, 'requirements.txt');
     if (io.fs.existsSync(req) && python) {
-        if (!pipInstallRequirements(io, { root, reqPath: req, python, torchSpec, log })) {
-            return { status: 'installed', origin: 'installed', directory: dirName, reason: 'cloned; python dependencies incomplete — see warnings' };
+        const pip = pipInstallRequirements(io, { root, reqPath: req, python, torchSpec, log });
+        if (!pip.ok) {
+            return { status: 'installed', origin: 'installed', directory: dirName, pip_output: pip.output, reason: 'cloned; python dependencies incomplete — see warnings' };
         }
     }
 

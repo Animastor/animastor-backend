@@ -209,7 +209,7 @@ function installNodeDeps(io, { python, nodes, torch = {}, constraintsPath = null
             r = io.exec(python, [...args, '--user'], { timeout: 60 * 60 * 1000 });
         }
         if (r.code === 0) installed.push(n.directory);
-        else failed.push({ directory: n.directory, reason: `pip install -r ${n.reqPath} failed: ${String(r.stderr || r.error || '').slice(-300)}` });
+        else failed.push({ directory: n.directory, output: `${r.stdout || ''}\n${r.stderr || ''}`, reason: `pip install -r ${n.reqPath} failed: ${String(r.stderr || r.error || '').slice(-300)}` });
     }
     return { ok: failed.length === 0, installed, failed, target: pipPython ? 'overlay' : 'system' };
 }
