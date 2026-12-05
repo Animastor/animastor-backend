@@ -14,7 +14,7 @@ published to npm as `@animastor/installer`.
 
 ```
 packages/animastor-installer/
-├── package.json            @animastor/installer 0.2.14, Node >=20, zero runtime deps
+├── package.json            @animastor/installer 0.2.15, Node >=20, zero runtime deps
 ├── src/installer/
 │   ├── cli.js              CLI entry (detect/plan/install/verify/resume/uninstall)
 │   ├── index.js            Public API entry (10 exports, incl. setupContract)
@@ -221,6 +221,19 @@ the manifest size are compared by sha256, larger ones by size. Every model file
 is logged with name, size and outcome (`downloaded`, `present, verified sha256
 — skipped`, `failed: <reason>`). `install`, `doctor` and `resume` append their
 log to `~/animastor/logs/bootstrap.log`, not only `animastor boot`.
+
+Custom node updates (0.2.15): a node the installer itself copied from a
+repository subdirectory (marker `.animastor-source.json`, e.g.
+`animastor-voice-ref`) whose commit differs from the manifest pin is updated
+automatically, also in mode `existing` — no question: the pinned copy is staged
+in `<ComfyUI>/.animastor-node-sources/<dir>.new`, the old copy moves to
+`<dir>.prev` (backup of the last update), a failed swap puts the old copy back.
+The plan lists it under Actions (`Update <node>: <old> → <new>`). ComfyUI loads
+the new code only on a restart: a managed ComfyUI is restarted; the platform's
+ComfyUI is restarted when that restart is allowed (`--restart-platform-comfy`
+or the recorded answer), otherwise the result says the old code still runs. A
+git checkout (a user's or third-party node) at another commit stays a review
+item and is never replaced.
 
 ## Manifest resolution (MANIFEST_ROOT contract)
 

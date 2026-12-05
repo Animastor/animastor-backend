@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-05 — референсы голоса: faster-whisper на CPU, установщик 0.2.15, сбой кандидата (ветка `fix/installer-0215-voice-ref`)
+
+Факт: на V100 (sm_70) CUDA-путь faster-whisper в ноде `animastor-voice-ref` ронял весь ComfyUI
+(задача 28db6389), воркер ждал `timeout_ms`, кандидаты висели «создаётся…». Нормативно —
+`animastor-docs` `architecture/VOICE_REFERENCES.md`; отчёт `reports/2026-12-05/voice-ref-whisper-cpu.md`.
+
+- `@animastor/installer` **0.2.15** (не опубликован): манифест `audio/qwen-tts` (ревизия
+  `2026.12.05-r1`) пинит `animastor-voice-ref` на animastor-worker `3e8faab` (нода 1.1.0: whisper на CPU
+  int8 по умолчанию, `ANIMASTOR_WHISPER_DEVICE=cpu|cuda|auto`). Нода, скопированная установщиком
+  (маркер `.animastor-source.json`) на старом commit, обновляется автоматически и в mode `existing`
+  (resolver: `installed`/`outdated`, action `update`; копия → `.prev`; рестарт ComfyUI, платформенного —
+  если разрешён). git-чекаут на другом commit — по-прежнему review.
+- voice-routes `GET …/voice/candidates`: pending-кандидат, чья задача ушла на повтор после ошибки, несёт
+  `retry {attempt, max_attempts, error_class, error, not_before}`; failed — `error` + `error_class`;
+  pending без строки `gen_jobs` старше 10 мин → failed `job_missing`.
+- метаданные кандидата: `whisper_device_source` (env | node_input | default) рядом с `whisper_device`,
+  `whisper_compute_type`.
+
 ## 2026-12-01 — паспорт героя = постоянная внешность (ветка `fix/passport-permanent-look`)
 
 Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V4.md` §4/§4b. Разведка

@@ -8,6 +8,8 @@
 //
 //   GET    /candidates            → {candidates:[{name, file, sha256, ref_text, source, model, seed,
 //                                     verification, duration_ms, pinned, status, …}], pending, …}
+//                                    status failed → error, error_class; pending after a failed
+//                                    attempt → retry {attempt, max_attempts, error_class, error, not_before}
 //   POST   /candidates/design     {count?, client_action:{action_id}}  — explicit command
 //   POST   /candidates/upload     multipart: file (wav|mp3|ogg|flac), ref_text?, client_action (JSON)
 //                                  — explicit command
@@ -47,6 +49,10 @@ const NAME_RE = /^([A-Za-z0-9_-]{1,128})\.wav$/;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const UPLOAD_MIME_BY_EXT = Object.freeze({ wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac' });
 const MAX_REF_TEXT = 2000;
+// a pending candidate without any gen_jobs row for this long is failed (job_missing):
+// the planner writes the candidate file inside the command transaction, so a
+// short gap before the commit is normal
+const ORPHAN_PENDING_MS = 10 * 60 * 1000;
 
 // errors of the hero store (runtime character store) → HTTP
 const STORE_STATUS = Object.freeze({ hero_file_broken: 409, invalid_character: 400, path_is_link: 409, invalid_hero_id: 400, voice_not_found: 404, bad_reference: 409 });
@@ -116,22 +122,53 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
         return { workspaceId, userId };
     }
 
-    /** pending candidates whose job ended without a result → failed (visible in the UI) */
+    /**
+     * Pending candidates against their gen_jobs row (VOICE_REFERENCES.md «Сбой кандидата»):
+     *   job failed / cancelled          → candidate 'failed' with the job's error + error_class
+     *                                     (the UI shows it; delete + "create candidates" again);
+     *   job queued again after an error → still 'pending', the item carries `retry`
+     *                                     {attempt, max_attempts, error_class, error, not_before}
+     *                                     (retry by the retry policy, e.g. transient
+     *                                     comfyui_restarted_prompt_lost — no user action);
+     *   no job row at all, candidate older than ORPHAN_PENDING_MS → 'failed' job_missing
+     *                                     (a pending that nothing will ever finish).
+     */
     async function reconcilePending(loadedBook, bookId, heroId, candidates) {
         const pending = candidates.filter((c) => c.status === 'pending').map((c) => c.candidate_id);
         if (!pending.length || typeof getPool !== 'function') return candidates;
         const rows = (await getPool().query(
-            `SELECT DISTINCT ON (unit_key) unit_key, status, error FROM gen_jobs
+            `SELECT DISTINCT ON (unit_key) unit_key, status, error, error_class, attempt, max_attempts, not_before
+             FROM gen_jobs
              WHERE book_id = $1 AND kind = 'voice_reference' AND scene_id = $2 AND unit_key = ANY($3::text[])
              ORDER BY unit_key, created_at DESC`, [bookId, heroId, pending])).rows;
+        const byUnit = new Map(rows.map((r) => [r.unit_key, r]));
+        const buildId = refs().buildIdOf(loadedBook);
+        const retry = new Map();
         let changed = false;
-        for (const r of rows) {
+        for (const c of candidates) {
+            if (c.status !== 'pending') continue;
+            const r = byUnit.get(c.candidate_id);
+            if (!r) {
+                const age = Date.now() - Date.parse(c.created_at || '');
+                if (Number.isFinite(age) && age > ORPHAN_PENDING_MS) {
+                    refs().markCandidateFailed(buildId, heroId, c.candidate_id, 'job_missing: no generation job for this candidate', 'job_missing');
+                    changed = true;
+                }
+                continue;
+            }
             if (r.status === 'failed' || r.status === 'cancelled') {
-                refs().markCandidateFailed(refs().buildIdOf(loadedBook), heroId, r.unit_key, r.error || r.status);
+                refs().markCandidateFailed(buildId, heroId, c.candidate_id, r.error || r.status, r.error_class || (r.status === 'cancelled' ? 'cancelled' : null));
                 changed = true;
+            } else if (r.status === 'queued' && r.attempt >= 1 && r.error_class) {
+                retry.set(c.candidate_id, {
+                    attempt: r.attempt, max_attempts: r.max_attempts, error_class: r.error_class,
+                    error: r.error ? String(r.error).slice(0, 300) : null,
+                    not_before: r.not_before ? new Date(r.not_before).toISOString() : null,
+                });
             }
         }
-        return changed ? refs().listCandidates(loadedBook, heroId) : candidates;
+        const out = changed ? refs().listCandidates(loadedBook, heroId) : candidates;
+        return retry.size ? out.map((c) => (retry.has(c.candidate_id) && c.status === 'pending' ? { ...c, retry: retry.get(c.candidate_id) } : c)) : out;
     }
 
     /** Candidate metadata → the API item of HERO_CARD §6. */
@@ -154,6 +191,8 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             pinned: !!pinnedId && c.candidate_id === pinnedId,
         };
         if (c.error) item.error = c.error;
+        if (c.error_class) item.error_class = c.error_class;
+        if (c.retry) item.retry = c.retry;
         return item;
     }
 

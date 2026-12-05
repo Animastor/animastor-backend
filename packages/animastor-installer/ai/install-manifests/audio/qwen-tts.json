@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.11.12-r1",
+  "revision": "2026.12.05-r1",
   "status": "ready",
   "profile": {
     "id": "audio/qwen-tts",
@@ -30,7 +30,7 @@
     "gpu_min_vram_gb": 8,
     "basis": "minimum_supported",
     "reference_gpu": "NVIDIA L40S (46068 MiB)",
-    "derivation": "Estimate, not a measured floor (VOICE_REFERENCES.md): every workflow now loads ONE 1.7B repo — narrator/dialogue the Base model only (voice clone from a locked reference), voice-reference the VoiceDesign model only (3.57 GiB weights + 0.65 GiB speech tokenizer ≈ 4.2 GiB) plus faster-whisper small (≈ 0.5 GiB fp16) and activations; 8 GB leaves headroom. Was 12 GB while the dialogue workflow loaded VoiceDesign + Base together. Known to run on L40S 46 GB; installed on Tesla V100 (E2E, 2026-10-30). Lower it only after a measured run on a smaller card."
+    "derivation": "Estimate, not a measured floor (VOICE_REFERENCES.md): every workflow now loads ONE 1.7B repo — narrator/dialogue the Base model only (voice clone from a locked reference), voice-reference the VoiceDesign model only (3.57 GiB weights + 0.65 GiB speech tokenizer ≈ 4.2 GiB) and activations; faster-whisper small runs on the CPU since node 1.1.0 (no VRAM); 8 GB leaves headroom. Was 12 GB while the dialogue workflow loaded VoiceDesign + Base together. Known to run on L40S 46 GB; installed on Tesla V100 (E2E, 2026-10-30). Lower it only after a measured run on a smaller card."
   },
   "runtime_requirements": {
     "comfyui": {
@@ -263,7 +263,7 @@
         "source": {
           "kind": "github",
           "repository": "https://github.com/Animastor/animastor-worker",
-          "commit": "6a88ad960e47df9fa6e76e4cce5308d9590297c3",
+          "commit": "3e8faab16ca8168065e6b85e17ad49f7fdaf2638",
           "subdirectory": "comfyui-nodes/animastor-voice-ref",
           "verification": "confirmed"
         }
@@ -284,7 +284,8 @@
       },
       "notes": [
         "Needs the ffmpeg binary on PATH (normalisation to WAV pcm_s16le mono 24 kHz).",
-        "faster-whisper device=auto: CUDA float16, else CPU int8 (recorded in the candidate metadata). The ctranslate2 4.6.0 CUDA path on a V100 (sm_70) is NOT verified yet — live check step in reports/2026-11-12/voice-references.md.",
+        "Node 1.1.0 (animastor-worker 3e8faab): faster-whisper runs on the CPU (int8) by default — the CUDA path of ctranslate2 4.6.0 crashed the whole ComfyUI natively on a Tesla V100 (sm_70, 05.12.2026); CPU int8: 11 s of audio in ~2 s. GPU only via ANIMASTOR_WHISPER_DEVICE=cuda|auto in the ComfyUI environment. The candidate metadata records whisper_device / compute_type.",
+        "An installed copy at an older commit (marker .animastor-source.json) is updated to this pin by installer >= 0.2.15 automatically (old copy kept in .animastor-node-sources/animastor-voice-ref.prev); the platform's ComfyUI is restarted to load the new code when that restart is allowed.",
         "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory); the installer writes .animastor-source.json (repository + commit) into the node folder so the pinned version stays verifiable."
       ]
     },
@@ -665,7 +666,8 @@
     "Open question 8: ComfyUI-Manager inclusion (D7)",
     "Open question 12: minimum VRAM is an estimate (12 GB, hardware.derivation) — measure on a smaller card",
     "VOICE_REFERENCES: confirm LoadAudio (core) on the reference fork c4cfee7 via /object_info",
-    "VOICE_REFERENCES: ctranslate2 4.6.0 CUDA path on Tesla V100 (sm_70) — measure; CPU int8 fallback is automatic",
+    "VOICE_REFERENCES: ctranslate2 4.6.0 CUDA path on Tesla V100 (sm_70) crashes ComfyUI natively (05.12.2026) — faster-whisper is on the CPU by default since node 1.1.0; the GPU path stays opt-in (ANIMASTOR_WHISPER_DEVICE)",
+    "Qwen3-TTS is loaded in bf16; a Tesla V100 (sm_70) has no native bf16 — evaluate fp16 on V100 (separate task)",
     "VOICE_REFERENCES: qwen-tts pip version on the worker (`pip show qwen-tts`)"
   ]
 }

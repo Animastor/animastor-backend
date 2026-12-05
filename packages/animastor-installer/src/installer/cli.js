@@ -619,6 +619,7 @@ async function platformNodeDepsGate(io, {
     instance, state = null, root, manifests, flags = {}, boot = false, yes = false, prompt = null,
     waitMs = 600000, logger = null, statePath = null, sleep = null, intervalMs = 3000, progressMs = 30000,
     workerDir = null, platformGraceMs = 30000, otherManifests = [], command = 'doctor',
+    codeChanged = [],
 } = {}) {
     const out = {
         instance, checked: false, installed: [], restarted: false, pid_changed: false, failed: false, reason: null, record: {},
@@ -654,6 +655,7 @@ async function platformNodeDepsGate(io, {
     out.checked = true;
     for (const e of check.errors) warn(`custom-node dependency check: ${e}`);
     let needRestart = !!(out.prestartup && (out.prestartup.status === 'created' || out.prestartup.status === 'updated'));
+    if (Array.isArray(codeChanged) && codeChanged.length > 0) needRestart = true; // 0.2.15: updated node code
     let snapshotOf = null;
     const dropSnap = () => { if (snapshotOf) overridesMod.dropSnapshot(io, snapshotOf); snapshotOf = null; };
     if (check.nodes.length === 0) {
@@ -793,7 +795,10 @@ async function platformNodeDepsGate(io, {
     const have = instance.url ? await comfyuiMod.objectInfoClasses(io, instance.url) : null;
     if (!have && !needRestart) return out; // not answering — the platform gate/verification reports it
     const missingNow = have ? expectClasses.filter((c) => !have.has(c)) : expectClasses;
-    if (missingNow.length === 0) {
+    // 0.2.15: an updated node keeps its classes, but the running process still
+    // has the OLD code — it is loaded only by a restart
+    const codeUpdated = Array.isArray(codeChanged) && codeChanged.length > 0;
+    if (missingNow.length === 0 && !codeUpdated) {
         if (needRestart) info(`the running ComfyUI (pid ${instance.pid}) already has the node classes — no restart needed`);
         return out;
     }
@@ -813,19 +818,25 @@ async function platformNodeDepsGate(io, {
         info(`node classes missing in the running ComfyUI (pid ${instance.pid}): ${missingNow.join(', ')} — ${diag.detail}`);
     }
     if (restartAllowed === null && interactive) {
-        restartAllowed = await prompt.confirm(`The running ComfyUI (pid ${instance.pid}) loaded the custom nodes before their dependencies were in place. Restart it now (same command line, working directory and environment)?`, { defaultYes: true });
+        const why = missingNow.length === 0
+            ? `runs the old code of the updated custom node(s) ${codeChanged.join(', ')}`
+            : 'loaded the custom nodes before their dependencies were in place';
+        restartAllowed = await prompt.confirm(`The running ComfyUI (pid ${instance.pid}) ${why}. Restart it now (same command line, working directory and environment)?`, { defaultYes: true });
         out.record.restartPlatformComfy = restartAllowed;
     }
     if (restartAllowed !== true) {
         // A ComfyUI that is not ours is never stopped without the option.
         out.failed = true;
-        out.reason = `custom-node dependencies are in place, but the platform's ComfyUI (pid ${instance.pid}) imported the nodes before that and was not restarted (restart of the platform's ComfyUI is off): ${missingNow.join(', ')} missing`;
+        out.reason = missingNow.length === 0
+            ? `custom node(s) ${codeChanged.join(', ')} updated on disk, but the platform's ComfyUI (pid ${instance.pid}) still runs the old code and was not restarted (restart of the platform's ComfyUI is off)`
+            : `custom-node dependencies are in place, but the platform's ComfyUI (pid ${instance.pid}) imported the nodes before that and was not restarted (restart of the platform's ComfyUI is off): ${missingNow.join(', ')} missing`;
         out.fix = `restart the ComfyUI from the platform console, or run: ${tool} doctor --restart-platform-comfy`;
         return out;
     }
+    if (codeUpdated) info(`custom node(s) updated: ${codeChanged.join(', ')} — restarting the platform's ComfyUI (pid ${instance.pid}) so it loads the new code`);
     const restartLog = workerDir ? path.join(path.dirname(path.resolve(workerDir)), 'logs', 'comfyui-restart.log') : null;
     const rr = await nodeDeps.restartForeignComfyUI(io, {
-        pid: instance.pid, timeoutMs: waitMs, intervalMs, expectClasses: missingNow, sleep, log: logger, onProgress: info, progressMs,
+        pid: instance.pid, timeoutMs: waitMs, intervalMs, expectClasses: missingNow.length > 0 ? missingNow : expectClasses, sleep, log: logger, onProgress: info, progressMs,
         platformGraceMs, logFile: restartLog,
     });
     out.restarted = rr.stopped;
@@ -1617,8 +1628,9 @@ async function cmdInstall(flags, { doctor = false } = {}) {
                     ? () => prompt.secret('The Worker Key is revoked or wrong. Paste a new Worker Key from Animastor → Settings → Workers (hidden input, Enter = skip)')
                     : null,
                 // 0.2.13: the node-deps gate again, for nodes installed by this run
-                platformNodeDeps: async (current) => {
+                platformNodeDeps: async (current, extra = {}) => {
                     const g = await platformNodeDepsGate(realIo, {
+                        codeChanged: extra.codeChanged || [],
                         instance: current, state: stateStore.loadState(realIo, statePath), root, manifests: loadedManifests, flags, boot, yes, prompt,
                         waitMs: Math.max(180000, comfyWaitMs), logger, statePath, workerDir,
                         otherManifests: otherProfileManifests(priorState, flags.profiles, { logger }), command: doctor ? 'doctor' : 'install',

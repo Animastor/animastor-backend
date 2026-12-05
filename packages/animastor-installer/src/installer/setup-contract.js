@@ -1137,6 +1137,7 @@ function mapEntryToAction(entry, { mode, downloadSpecs }) {
             return { ...base, type: 'REVIEW', component: 'runtime', name: RUNTIME_LABELS[entry.component] || entry.component };
         }
         case 'custom_node': {
+            if (entry.action === 'update') return { ...base, type: 'INSTALL', component: 'custom-node', name: entry.name || entry.id, update: true };
             if (entry.status === 'installed') return { ...base, type: 'KEEP', component: 'custom-node', name: entry.name || entry.id };
             if (entry.requirement !== 'required') return null; // optional/unknown extras are never auto-installed
             return { ...base, type: 'INSTALL', component: 'custom-node', name: entry.name || entry.id };

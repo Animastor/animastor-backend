@@ -94,7 +94,7 @@ function gitInfo(io, dir) {
         if (!io.fs.existsSync(marker)) return null;
         try {
             const m = JSON.parse(io.fs.readFileSync(marker, 'utf8'));
-            if (m && typeof m.repository === 'string' && typeof m.commit === 'string') return { repository: m.repository, commit: m.commit, tag: null };
+            if (m && typeof m.repository === 'string' && typeof m.commit === 'string') return { repository: m.repository, commit: m.commit, tag: null, animastor_source: true };
         } catch (_) { /* unreadable marker → plain directory */ }
         return null;
     }
@@ -310,6 +310,9 @@ function probeCustomNodes(io, root) {
             repository: git ? git.repository : null,
             commit: git ? git.commit : null,
             is_git: git !== null,
+            // 0.2.15: copied by the installer from a repository subdirectory
+            // (.animastor-source.json) — the installer may update it to the pin
+            ...(git && git.animastor_source ? { animastor_source: true } : {}),
         });
     }
     return out;
