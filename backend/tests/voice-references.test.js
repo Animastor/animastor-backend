@@ -10,7 +10,8 @@ const path = require('path');
 const vr = require('../src/audio/voice-references');
 const { clearBuildDirKeepingVoices } = require('../src/utils/build-dir');
 const generation = require('../src/audio/generation');
-const { lockReference, toneWav } = require('./helpers/voice-reference-fixture');
+const { lockReference, toneWav, phraseWords } = require('./helpers/voice-reference-fixture');
+const BA_REAL = require('./fixtures/voice-ref-ba-narrator-20261205.json');
 const PHRASES = require('../ai/voice-reference-phrases.json');
 
 function withInfo(buf, meta) {
@@ -50,11 +51,11 @@ describe('voice references — transcript comparison (policy 2: CER after normal
         expect(vr.normaliseTranscript('STRASSE straße')).to.equal('strasse strasse');
         expect(vr.normaliseTranscript('é')).to.equal(vr.normaliseTranscript('é'));   // NFD vs NFC
     });
-    it('policy 2, threshold 0.05; the result carries cer, max_cer, policy_version', () => {
-        expect(vr.COMPARISON_POLICY_VERSION).to.equal(2);
+    it('threshold 0.05 (policy 2, kept by policy 3); the result carries cer, max_cer, policy_version', () => {
+        expect(vr.COMPARISON_POLICY_VERSION).to.equal(3);
         expect(vr.TRANSCRIPT_CER_MAX).to.equal(0.05);
         const p = PHRASES.ru.conversational.text;
-        expect(vr.compareTranscript(p, p.toUpperCase())).to.include({ passed: true, cer: 0, max_cer: 0.05, policy_version: 2 });
+        expect(vr.compareTranscript(p, p.toUpperCase())).to.include({ passed: true, cer: 0, max_cer: 0.05, policy_version: 3 });
     });
     it('the two real candidates of 05.12 pass (CER 0.007 and 0.0211); policy 1 rejected both', () => {
         const a = vr.compareTranscript(REAL_NARRATIVE, REAL_ASR.cmxad53h68818c01);
@@ -120,6 +121,178 @@ describe('voice references — transcript comparison (policy 2: CER after normal
         expect(vr.phraseForVoice(book, 'narrator')).to.include({ style: 'narrative', language: 'German', id: 'de-narrative-1' });
         expect(vr.phraseForVoice(book, 'anna')).to.include({ style: 'conversational', language: 'German' });
         expect(() => vr.phraseForVoice({ book: { language: 'xx' } }, 'anna')).to.throw().with.property('code', 'voice_reference_language_unsupported');
+    });
+});
+
+describe('voice references — verdict (policy 3: CER + head / tail, approved | review | retry_needed)', () => {
+    const P = REAL_NARRATIVE;
+    // a clean 15 s take: speech 0.1 … 14.5 s
+    const clean = (asr = P, opts = {}) => ({ refText: P, asrTranscript: asr, durationSec: 15, words: phraseWords(asr, { start: 0.1, end: 14.5, ...opts }) });
+
+    it('default thresholds are one frozen policy; every threshold lands in the result', () => {
+        expect(vr.VERDICT_POLICY).to.deep.equal({
+            cer_approved_max: 0.05, cer_review_max: 0.08,
+            head_margin_sec: 0.4, head_review_sec: 0.5, head_retry_sec: 1.0,
+            tail_margin_sec: 0.4, tail_review_sec: 0.5, tail_retry_sec: 1.0,
+        });
+        expect(Object.isFrozen(vr.VERDICT_POLICY)).to.equal(true);
+        const v = vr.candidateVerdict(clean());
+        expect(v).to.include({ verdict: 'approved', policy_version: 3 });
+        expect(v.policy).to.deep.equal({ ...vr.VERDICT_POLICY });
+        expect(v.problems).to.deep.equal([]);
+        expect(v.warnings).to.deep.equal([]);
+        expect(v.head).to.include({ status: 'ok', raw_sec: 0.1, excess_sec: 0 });
+        expect(v.tail).to.include({ status: 'ok', raw_sec: 0.5, excess_sec: 0.1 });
+    });
+
+    it('CER: ≤ 0.05 approved, ≤ 0.08 review (one word), above → retry_needed transcript_mismatch (overridable)', () => {
+        const lostWord = P.replace('негромкая ', '');                     // CER 0.0704
+        const lostTwo = P.replace('редкие прохожие', 'прохожие').replace('негромкая ', '');
+        const lostClause = P.replace(', а где-то вдали звучала негромкая музыка', '');
+        const r = vr.candidateVerdict(clean(lostWord));
+        expect(r).to.include({ verdict: 'review' });
+        expect(r.transcript).to.include({ status: 'review', cer: 0.0704, approved_max: 0.05, review_max: 0.08 });
+        expect(r.warnings).to.deep.equal(['transcript_review']);
+        const two = vr.candidateVerdict(clean(lostTwo));
+        expect(two.transcript.cer).to.be.above(0.08);
+        expect(two).to.include({ verdict: 'retry_needed' });
+        expect(two.problems).to.deep.equal(['transcript_mismatch']);
+        const clause = vr.candidateVerdict({ refText: P, asrTranscript: lostClause, durationSec: 15, words: phraseWords(lostClause, { start: 0.1, end: 11 }) });
+        expect(clause.problems).to.deep.equal(['transcript_mismatch']);
+        // a failed transcript is not also blamed on the edges
+        expect(clause.warnings).to.deep.equal([]);
+        expect(vr.isOverridable({ status: 'ready', source: 'designed', verification: 'failed', verification_problems: two.problems })).to.equal(true);
+    });
+
+    it('thresholds are parameters: the same take changes level with the policy', () => {
+        const lostWord = P.replace('негромкая ', '');
+        expect(vr.candidateVerdict(clean(lostWord), { cer_approved_max: 0.08 }).verdict).to.equal('approved');
+        expect(vr.candidateVerdict(clean(lostWord), { cer_review_max: 0.05 }).verdict).to.equal('retry_needed');
+        // exactly on a boundary is still inside it
+        const exact = vr.candidateVerdict(clean(lostWord), { cer_approved_max: vr.transcriptCer(P, lostWord) });
+        expect(exact.verdict).to.equal('approved');
+        const tail = { refText: P, asrTranscript: P, durationSec: 15, words: phraseWords(P, { start: 0.1, end: 14 }) };   // tail 1.0 s
+        expect(vr.candidateVerdict(tail).verdict).to.equal('review');
+        expect(vr.candidateVerdict(tail, { tail_margin_sec: 0.6 }).verdict).to.equal('approved');
+        expect(vr.candidateVerdict(tail, { tail_retry_sec: 0.55 }).verdict).to.equal('retry_needed');
+    });
+
+    it('tail: margin 0.4 s, excess > 0.5 s → review, > 1.0 s → retry_needed tail_excess (not overridable)', () => {
+        const at = (end) => vr.candidateVerdict({ refText: P, asrTranscript: P, durationSec: 15, words: phraseWords(P, { start: 0.1, end }) });
+        expect(at(14.1).tail).to.include({ status: 'ok', raw_sec: 0.9, excess_sec: 0.5 });          // on the boundary
+        const review = at(14);
+        expect(review.tail).to.include({ status: 'review', raw_sec: 1, excess_sec: 0.6, word: 'музыка.', at_sec: 14 });
+        expect(review).to.include({ verdict: 'review' });
+        expect(review.warnings).to.deep.equal(['tail_review']);
+        expect(at(13.6).tail).to.include({ status: 'review', excess_sec: 1 });                     // on the boundary
+        const retry = at(13.5);
+        expect(retry.tail).to.include({ status: 'retry_needed', raw_sec: 1.5, excess_sec: 1.1 });
+        expect(retry).to.include({ verdict: 'retry_needed' });
+        expect(retry.problems).to.deep.equal(['tail_excess']);
+        expect(vr.isOverridable({ status: 'ready', source: 'designed', verification: 'failed', verification_problems: retry.problems })).to.equal(false);
+        // risk grows with the excess: ok < 30 ≤ review < 70 ≤ retry
+        expect(at(14.1).tail.risk_percent).to.equal(30);
+        expect(review.tail.risk_percent).to.be.within(30, 70);
+        expect(retry.tail.risk_percent).to.be.within(70, 100);
+    });
+
+    it('tail: words Whisper heard after the text (a hallucination) count as sound past the speech', () => {
+        const words = phraseWords(P, { start: 0.1, end: 13, after: ['Угу.'] });
+        const asr = `${P} Угу.`;
+        const v = vr.candidateVerdict({ refText: P, asrTranscript: asr, durationSec: 15, words });
+        expect(v.transcript.status).to.equal('approved');                 // the text alone would pass
+        expect(v.tail).to.include({ status: 'retry_needed', raw_sec: 2, word: 'музыка.', at_sec: 13 });
+        expect(v.tail.extra_words).to.deep.equal(['Угу.']);
+        expect(v.problems).to.deep.equal(['tail_excess']);
+    });
+
+    it('tail: the last word misheard by one letter is still the last word («музыко»)', () => {
+        const asr = P.replace('музыка.', 'музыко.');
+        const v = vr.candidateVerdict(clean(asr));
+        expect(v.tail).to.include({ status: 'ok', word: 'музыко.', at_sec: 14.5 });
+    });
+
+    it('head: sound before the first word — same margins; a stray short word on the attack counts as head', () => {
+        const at = (start, before = []) => vr.candidateVerdict({ refText: P, asrTranscript: [...before, P].join(' '), durationSec: 15, words: phraseWords(P, { start, end: 14.5, before }) });
+        expect(at(0.9).head).to.include({ status: 'ok', raw_sec: 0.9, excess_sec: 0.5 });
+        const review = at(1.2);
+        expect(review.head).to.include({ status: 'review', raw_sec: 1.2, word: 'Вечер', at_sec: 1.2 });
+        expect(review.warnings).to.deep.equal(['head_review']);
+        const retry = at(2);
+        expect(retry.problems).to.deep.equal(['head_excess']);
+        // «В» 0–0.26 s, then the text (cmxad53h70c08a02)
+        const stray = at(0.26, ['В']);
+        expect(stray.head).to.include({ status: 'ok', raw_sec: 0.26, word: 'Вечер' });
+        expect(stray.head.extra_words).to.deep.equal(['В']);
+        expect(stray.verdict).to.equal('approved');
+        // noise recognised as words for 1.3 s before the text
+        const noisy = at(1.3, ['э', 'м', 'а']);
+        expect(noisy.transcript.status).to.equal('approved');
+        expect(noisy.head).to.include({ status: 'review', raw_sec: 1.3, excess_sec: 0.9 });
+        expect(noisy.head.extra_words).to.deep.equal(['э', 'м', 'а']);
+    });
+
+    it('no word timestamps → timing_unavailable (review); no transcript → retry_needed no_transcript (overridable)', () => {
+        const v = vr.candidateVerdict({ refText: P, asrTranscript: P, durationSec: 15, words: [] });
+        expect(v).to.include({ verdict: 'review' });
+        expect(v.warnings).to.deep.equal(['timing_unavailable']);
+        expect(v.head.status).to.equal('unavailable');
+        expect(vr.candidateVerdict({ refText: P, asrTranscript: P, durationSec: null, words: phraseWords(P) }).warnings).to.deep.equal(['timing_unavailable']);
+        // garbage in words is ignored, not thrown on
+        expect(vr.candidateVerdict({ refText: P, asrTranscript: P, durationSec: 15, words: [null, 7, { w: 'Вечер', start: 'x', end: 1 }, { w: 'Вечер', start: 2, end: 1 }] }).warnings).to.deep.equal(['timing_unavailable']);
+        const none = vr.candidateVerdict({ refText: P, asrTranscript: null, durationSec: 15, words: [] });
+        expect(none).to.include({ verdict: 'retry_needed' });
+        expect(none.problems).to.deep.equal(['no_transcript']);
+    });
+
+    it('format / duration problems of the caller → retry_needed, kept; the verdict\'s own problems are recomputed', () => {
+        const v = vr.candidateVerdict({ ...clean(), problems: ['format', 'too_long', 'tail_excess', 'transcript_mismatch'] });
+        expect(v).to.include({ verdict: 'retry_needed' });
+        expect(v.problems).to.deep.equal(['format', 'too_long']);
+    });
+
+    it('score and verdictIsBetter: rank first (approved > review > retry_needed), then CER and edge risk', () => {
+        const a = vr.candidateVerdict(clean());
+        const b = vr.candidateVerdict(clean(P.replace('тёплый', 'теплой')));
+        const tailR = vr.candidateVerdict({ refText: P, asrTranscript: P, durationSec: 15, words: phraseWords(P, { start: 0.1, end: 14 }) });
+        expect(a.score).to.be.above(b.score);
+        expect(vr.verdictIsBetter(a, b)).to.equal(true);
+        expect(vr.verdictIsBetter(b, a)).to.equal(false);
+        expect(vr.verdictIsBetter(b, tailR)).to.equal(true);                // approved beats review even with a higher CER
+        expect(vr.verdictIsBetter(a, null)).to.equal(true);
+    });
+
+    it('the three real narrator candidates of 05.12 (book ba_1796217350210) are approved', () => {
+        const got = {};
+        for (const id of ['cmxad53h68818c01', 'cmxad53h70c08a02', 'cmxad53gzde6df30']) {
+            const c = BA_REAL[id];
+            expect(c.ref_text).to.equal(REAL_NARRATIVE);
+            got[id] = vr.candidateVerdict({ refText: c.ref_text, asrTranscript: c.asr_transcript, words: c.words, durationSec: c.duration_sec });
+            expect(got[id].verdict, id).to.equal('approved');
+            expect(got[id].problems).to.deep.equal([]);
+            expect(got[id].warnings).to.deep.equal([]);
+        }
+        expect(got.cmxad53h68818c01.transcript.cer).to.equal(0.007);
+        expect(got.cmxad53h68818c01.tail).to.include({ status: 'ok', raw_sec: 0.76, excess_sec: 0.36 });
+        expect(got.cmxad53h70c08a02.transcript.cer).to.equal(0.0211);
+        expect(got.cmxad53h70c08a02.head).to.include({ status: 'ok', raw_sec: 0.26, word: 'вечер' });
+        expect(got.cmxad53h70c08a02.head.extra_words).to.deep.equal(['В']);
+        expect(got.cmxad53h70c08a02.tail).to.include({ status: 'ok', raw_sec: 0.14 });
+    });
+
+    it('applyVerdict: approved / review → verification passed, retry_needed → failed; metadata fields', () => {
+        const meta = (asr, words) => ({ ref_text: P, asr_transcript: asr, words, duration_sec: 15, verification_problems: [] });
+        const review = vr.applyVerdict(meta(P.replace('негромкая ', ''), phraseWords(P, { start: 0.1, end: 14.5 })));
+        expect(review).to.include({ verdict: 'review', verification: 'passed', transcript_match: false, transcript_cer: 0.0704, transcript_cer_max: 0.05, transcript_cer_review_max: 0.08, comparison_policy_version: 3 });
+        expect(review.verdict_warnings).to.deep.equal(['transcript_review']);
+        expect(review.verification_problems).to.deep.equal([]);
+        expect(review.head_check.status).to.equal('ok');
+        expect(review.verdict_policy).to.deep.equal({ ...vr.VERDICT_POLICY });
+        expect(review.verdict_score).to.be.a('number');
+        const tail = vr.applyVerdict(meta(P, phraseWords(P, { start: 0.1, end: 13 })));
+        expect(tail).to.include({ verdict: 'retry_needed', verification: 'failed', transcript_match: true });
+        expect(tail.verification_problems).to.deep.equal(['tail_excess']);
+        expect(vr.applyVerdict(meta(P, phraseWords(P, { start: 0.1, end: 14.5 })), { cer_review_max: 0.1 }).verdict_policy.cer_review_max).to.equal(0.1);
     });
 });
 
@@ -217,14 +390,17 @@ describe('voice references — WAV, paths, sha256, status', () => {
         writeV1Candidate(svc, 'narrator', 'cshort', { created_at: '2026-12-05T12:02:41.757Z', duration_sec: 2, verification_problems: ['too_short', 'transcript_mismatch'] });
         const list = svc.listCandidates(book, 'narrator');
         const by = Object.fromEntries(list.map((c) => [c.candidate_id, c]));
-        expect(by.cmxad53h68818c01).to.include({ verification: 'passed', transcript_match: true, transcript_cer: 0.007, transcript_cer_max: 0.05, comparison_policy_version: 2, rechecked_from_policy_version: 1 });
-        expect(by.cmxad53h70c08a02).to.include({ verification: 'passed', transcript_cer: 0.0211, comparison_policy_version: 2 });
+        expect(by.cmxad53h68818c01).to.include({ verification: 'passed', transcript_match: true, transcript_cer: 0.007, transcript_cer_max: 0.05, comparison_policy_version: 3, rechecked_from_policy_version: 1 });
+        expect(by.cmxad53h70c08a02).to.include({ verification: 'passed', transcript_cer: 0.0211, comparison_policy_version: 3 });
+        // written by policy 1 without word timestamps → no edges to measure: review, still usable
+        expect(by.cmxad53h70c08a02).to.include({ verdict: 'review' });
+        expect(by.cmxad53h70c08a02.verdict_warnings).to.deep.equal(['timing_unavailable']);
         expect(by.cmxad53h70c08a02.verification_problems).to.deep.equal([]);
         expect(by.cshort.verification).to.equal('failed');
         expect(by.cshort.verification_problems).to.deep.equal(['too_short']);
         // written to disk once: the next read does not recheck again
         const disk = JSON.parse(fs.readFileSync(svc.paths.candidateJson('build_b', 'narrator', 'cmxad53h68818c01'), 'utf8'));
-        expect(disk).to.include({ comparison_policy_version: 2, verification: 'passed', rechecked_from_policy_version: 1 });
+        expect(disk).to.include({ comparison_policy_version: 3, verification: 'passed', rechecked_from_policy_version: 1 });
         expect(disk.rechecked_at).to.be.a('string');
         const n = logs.filter((l) => l.includes('recheck')).length;
         expect(n).to.equal(3);
@@ -270,6 +446,71 @@ describe('voice references — WAV, paths, sha256, status', () => {
         if (portKeepsFlag) expect(raw.verification_override).to.equal(true);
         else expect(raw).to.not.have.property('verification_override');
         expect(port.isReferenceVerified(raw)).to.equal(true);
+    });
+
+    it('recheck policy 2 → 3 (no synthesis): real BA candidates approved, a long tail fails, a lost word becomes review', () => {
+        const logs = [];
+        const svc = vr.createVoiceReferences({ outputDir: out, log: (l) => logs.push(l) });
+        const book = v4Book({ manifest: { build_id: 'build_b' }, book: { language: 'ru' } }, { narrator: { timbre: 'Deep.' } });
+        // policy 2 metadata as it is on the server after the 05.12 recheck (passed, CER, words kept)
+        const v2 = (id, extra) => writeV1Candidate(svc, 'narrator', id, {
+            comparison_policy_version: 2, verification: 'passed', verification_problems: [], transcript_match: true, transcript_cer_max: 0.05,
+            rechecked_from_policy_version: 1, ...extra,
+        });
+        for (const [i, id] of ['cmxad53h68818c01', 'cmxad53h70c08a02'].entries()) {
+            const c = BA_REAL[id];
+            v2(id, { created_at: `2026-12-05T12:02:41.75${i}Z`, asr_transcript: c.asr_transcript, words: c.words, duration_sec: c.duration_sec });
+        }
+        // passed under policy 2, but 2 s of sound after the last word
+        v2('ctail', { created_at: '2026-12-05T12:02:41.760Z', asr_transcript: REAL_NARRATIVE, words: phraseWords(REAL_NARRATIVE, { start: 0.1, end: 13 }), duration_sec: 15 });
+        // failed under policy 2 on one lost word (CER 0.0704)
+        const lost = REAL_NARRATIVE.replace('негромкая ', '');
+        v2('clost', { created_at: '2026-12-05T12:02:41.761Z', asr_transcript: lost, words: phraseWords(lost, { start: 0.1, end: 14.5 }), duration_sec: 15, verification: 'failed', verification_problems: ['transcript_mismatch'] });
+        const by = Object.fromEntries(svc.listCandidates(book, 'narrator').map((c) => [c.candidate_id, c]));
+        for (const id of ['cmxad53h68818c01', 'cmxad53h70c08a02']) {
+            expect(by[id], id).to.include({ verdict: 'approved', verification: 'passed', comparison_policy_version: 3, rechecked_from_policy_version: 2 });
+            expect(by[id].words).to.equal(undefined);                    // the list does not carry the timestamps
+        }
+        expect(by.ctail).to.include({ verdict: 'retry_needed', verification: 'failed', transcript_match: true });
+        expect(by.ctail.verification_problems).to.deep.equal(['tail_excess']);
+        expect(by.ctail.tail_check).to.include({ status: 'retry_needed', raw_sec: 2 });
+        expect(by.clost).to.include({ verdict: 'review', verification: 'passed', transcript_cer: 0.0704 });
+        expect(by.clost.verdict_warnings).to.deep.equal(['transcript_review']);
+        expect(logs.filter((l) => l.includes('recheck policy 2 → 3')).length).to.equal(4);
+        // the words stay on disk (a later policy can recheck again)
+        const disk = JSON.parse(fs.readFileSync(svc.paths.candidateJson('build_b', 'narrator', 'cmxad53h68818c01'), 'utf8'));
+        expect(disk.words).to.have.length(BA_REAL.cmxad53h68818c01.words.length);
+        expect(disk.head_check.status).to.equal('ok');
+        // review: pinned like approved (no override); tail_excess: never, even with override
+        expect(svc.selectCandidate(book, 'narrator', 'clost').override).to.equal(false);
+        delete voiceOf(book, 'narrator').reference;
+        expect(() => svc.selectCandidate(book, 'narrator', 'ctail')).to.throw().that.satisfies((e) => e.code === 'candidate_not_verified' && e.details.overridable === false);
+        expect(() => svc.selectCandidate(book, 'narrator', 'ctail', { override: true })).to.throw().with.property('code', 'candidate_not_overridable');
+        const { override } = svc.selectCandidate(book, 'narrator', 'cmxad53h70c08a02');
+        expect(override).to.equal(false);
+        // a policy-3 candidate is not rechecked again
+        const n = logs.length;
+        svc.listCandidates(book, 'narrator');
+        expect(logs.length).to.equal(n);
+    });
+
+    it('acceptance (onCandidatePlaced): the node words decide head / tail of a designed candidate', () => {
+        const svc = vr.createVoiceReferences({ outputDir: out });
+        const book = v4Book({ manifest: { build_id: 'build_b' }, book: { language: 'ru' } }, { anna: { timbre: 'Warm.' } });
+        const provider = require('@animastor/generation').comfyuiProvider;
+        const units = svc.planCandidates(book, 'b', { mode: 'design', character_ids: ['anna'], count: 2 }, { ...provider, assembleVoiceReferenceWorkflow: (spec) => ({ spec }) });
+        const phrase = PHRASES.ru.conversational.text;
+        const place = (u, meta) => {
+            const p = svc.paths.candidateWav('build_b', 'anna', u.unit_key);
+            fs.writeFileSync(p, withInfo(toneWav(10), meta));
+            return svc.onCandidatePlaced({ book_id: 'b', build_id: 'build_b', scene_id: 'anna', unit_key: u.unit_key, job_id: 'j' }, p);
+        };
+        const ok = place(units[0], { asr_transcript: phrase, words: phraseWords(phrase, { start: 0.2, end: 9.7 }) });
+        expect(ok).to.include({ verdict: 'approved', verification: 'passed', comparison_policy_version: 3 });
+        const late = place(units[1], { asr_transcript: phrase, words: phraseWords(phrase, { start: 1.2, end: 9.7 }) });
+        expect(late).to.include({ verdict: 'review', verification: 'passed' });
+        expect(late.verdict_warnings).to.deep.equal(['head_review']);
+        expect(late.head_check).to.include({ status: 'review', raw_sec: 1.2 });
     });
 
     it('uploaded sample: stored under uploads/, transcribe job with input file, ref_text = ASR proposal or the user text', () => {

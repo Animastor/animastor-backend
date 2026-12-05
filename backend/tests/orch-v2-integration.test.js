@@ -28,7 +28,7 @@ const { createOrchV2Host } = require('../src/orchestration-v2');
 const { createV2Routes } = require('../src/orchestration-v2/routes');
 const { createMockRedis } = require('./mocks/redis-mock');
 const { commandBody, progressRows } = require('./helpers/v2-generate');
-const { lockReference, toneWav } = require('./helpers/voice-reference-fixture');
+const { lockReference, toneWav, phraseWords } = require('./helpers/voice-reference-fixture');
 
 const FIX = path.resolve(__dirname, '../../packages/animastor-orchestration/test/gen/fixtures');
 const fixture = (n) => fs.readFileSync(path.join(FIX, n));
@@ -549,7 +549,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         // a lost clause → CER above the threshold (policy 2) → failed
         const ok = phrase.toUpperCase().replace(/[.,]/g, '').replace(/е/g, 'ё');
         const bad = phrase.replace(', времени у нас достаточно', '');
-        expect((await worker.put(t1, candidateWav({ asr_transcript: ok, verification_model: 'faster-whisper-small', words: [{ w: 'x', start: 0, end: 0.2, p: 0.9 }] }))).status).to.equal(200);
+        expect((await worker.put(t1, candidateWav({ asr_transcript: ok, verification_model: 'faster-whisper-small', words: phraseWords(ok, { start: 0.2, end: 8.6 }) }))).status).to.equal(200);
         expect((await worker.put(t2, candidateWav({ asr_transcript: bad, verification_model: 'faster-whisper-small' }))).status).to.equal(200);
 
         list = (await api('GET', `${anna}/candidates`)).body;
@@ -570,8 +570,15 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         expect((await api('GET', `${anna}/file/..%2F..%2Fx.wav`)).status).to.be.oneOf([400, 404]);
         expect((await api('GET', `${anna}/file/${t1.unit_key}.mp3`)).body.error).to.equal('invalid_name');
 
-        expect(good).to.include({ transcript_cer: 0, transcript_cer_max: 0.05, comparison_policy_version: 2, overridable: false, verification_override: false });
-        expect(failed.transcript_cer).to.be.above(0.05);
+        expect(good).to.include({ transcript_cer: 0, transcript_cer_max: 0.05, transcript_cer_review_max: 0.08, comparison_policy_version: 3, overridable: false, verification_override: false });
+        // policy 3 (VOICE_REFERENCES.md §5.6): the verdict and the edges, without the raw timestamps
+        expect(good).to.include({ verdict: 'approved' });
+        expect(good.verdict_warnings).to.deep.equal([]);
+        expect(good.head_check).to.deep.equal({ status: 'ok', raw_sec: 0.2, excess_sec: 0, extra_words: [] });
+        expect(good.tail_check).to.deep.equal({ status: 'ok', raw_sec: 0.4, excess_sec: 0, extra_words: [] });
+        expect(good).to.not.have.property('words');
+        expect(failed).to.include({ verdict: 'retry_needed' });
+        expect(failed.transcript_cer).to.be.above(0.08);
         expect(failed).to.include({ asr_transcript: bad, overridable: true, verification_override: false });
         expect(failed.transcript_diff.filter((d) => d.op !== 'equal')).to.deep.equal([{ op: 'delete', text: 'времени у нас достаточно,' }]);
 
