@@ -51,7 +51,7 @@ describe('0.2.15 U1 manifest', () => {
         assert.strictEqual(dep.install.source.repository, REPO);
         assert.ok(dep.notes.some((n) => /CPU \(int8\) by default/.test(n)), dep.notes.join('\n'));
         assert.strictEqual(REAL.revision, '2026.12.05-r1');
-        assert.strictEqual(require('../package.json').version, '0.2.15');
+        assert.strictEqual(require('../package.json').version, '0.2.16');
     });
 });
 

@@ -448,8 +448,12 @@ describe('0.2.8 D8 CLI flags and the `current job:` line', () => {
         assert.strictEqual(snap.worker.current_job, 'job-T');
     });
 
-    it('D8d: package version is 0.2.8', () => {
-        assert.strictEqual(pkg.version, '0.2.8');
+    it('D8d: package version is at least 0.2.8 (this runtime)', () => {
+        // a release-check line of 0.2.8, stale since 0.2.9 and broken by every
+        // version bump — it is the package's own version, not a 0.2.8 fact
+        assert.ok(/^\d+\.\d+\.\d+$/.test(pkg.version), pkg.version);
+        assert.strictEqual(require('../package-lock.json').version, pkg.version, 'package.json and package-lock.json agree');
+        assert.strictEqual(require('../src/installer/compatibility-resolver').compareVersions(pkg.version, '0.2.8'), 1);
     });
 });
 

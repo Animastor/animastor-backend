@@ -34,6 +34,8 @@
  *                      finish (default 600000); still busy → FAILED, exit 1
  *   --force            install/doctor: restart the worker for a changed configuration even
  *                      when it is busy (the task's result is lost)
+ *   --no-self-update   doctor/boot: skip the hub version check (an OFFLINE run does it
+ *                      automatically: it never waits for an unreachable hub)
  */
 
 const fs = require('fs');
@@ -65,6 +67,7 @@ const overridesMod = require('./engine/overrides');
 const downloader = require('./engine/downloader');
 const { resolveRepoBundleDir } = require('./worker-bundle-source');
 const engineMod = require('./engine/engine');
+const hubSelfUpdateMod = require('./engine/hub-self-update');
 
 // ---------------------------------------------------------------------------
 // Paths (platform-specific defaults; the platform adapter owns them)
@@ -113,7 +116,7 @@ const DEFAULT_HUB_URL = 'https://animastor.org/gpu';
 // Argument parsing
 // ---------------------------------------------------------------------------
 
-const BOOLEAN_FLAGS = ['yes', 'dry-run', 'resume', 'start-comfy', 'start-worker', 'no-start-comfy', 'no-start-worker', 'all', 'accept-reference-runtime', 'accept-runtime-change', 'install-tools', 'no-tools', 'new-key', 'follow', 'no-fix', 'restart-platform-comfy', 'no-restart-platform-comfy', 'accept-node-deps-overrides', 'force', 'help'];
+const BOOLEAN_FLAGS = ['yes', 'dry-run', 'resume', 'start-comfy', 'start-worker', 'no-start-comfy', 'no-start-worker', 'all', 'accept-reference-runtime', 'accept-runtime-change', 'install-tools', 'no-tools', 'new-key', 'follow', 'no-fix', 'restart-platform-comfy', 'no-restart-platform-comfy', 'accept-node-deps-overrides', 'force', 'no-self-update', 'help'];
 
 /**
  * Every option that takes a value. Installer 0.2.5: an option that is in
@@ -1013,7 +1016,7 @@ function bootChildArgs(flags, { cliPath = __filename, defaultWaitMs = 600000 } =
  * node dependencies, restarts the platform's ComfyUI when needed and starts
  * the worker.
  */
-function cmdBoot(flags, { io = createRealIo(), spawn = require('child_process').spawn, execPath = process.execPath, cliPath = __filename, now = () => new Date() } = {}) {
+async function cmdBoot(flags, { io = createRealIo(), spawn = require('child_process').spawn, execPath = process.execPath, cliPath = __filename, now = () => new Date() } = {}) {
     const logFile = bootLogPath(flags);
     let fd = null;
     try {
@@ -1021,12 +1024,41 @@ function cmdBoot(flags, { io = createRealIo(), spawn = require('child_process').
         fd = fs.openSync(logFile, 'a');
         const btime = systemBootTime(io);
         fs.writeSync(fd, `\n===== animastor boot ${now().toISOString()} (system boot ${btime || 'unknown'}) =====\n`);
-        const args = bootChildArgs(flags, { cliPath });
+        // Installer 0.2.16 — the hub version check runs BEFORE the detach: the
+        // detached `doctor --yes` must be the adopted version, so a node that
+        // boots after a hub release updates itself (live 05.12: boot detached
+        // the local 0.2.14 doctor while the hub served 0.2.15).
+        let childCli = cliPath;
+        const selfUpdate = await preflightSelfUpdateFromHub(io, {
+            flags,
+            statePath: resolveStatePath(flags),
+            workerDir: resolveWorkerDir(flags),
+            hubUrl: resolveHubUrl(flags),
+            manifests: recordedManifests(io, flags),
+            boot: true,
+            // the platform's startup script waits for this process: a
+            // blackholed network must not stall it for the doctor timeout
+            timeoutMs: 8000,
+        });
+        for (const n of selfUpdate.notes || []) {
+            fs.writeSync(fd, `[${n.level === 'warn' ? '!' : 'i'}] ${n.text}\n`);
+        }
+        const adopted = selfUpdate.status === 'updated' && !!selfUpdate.cliPath;
+        if (adopted) {
+            childCli = selfUpdate.cliPath;
+            fs.writeSync(fd, `animastor boot: installer ${selfUpdate.version || '?'} adopted — the detached doctor runs it\n`);
+        }
+        const args = bootChildArgs(flags, { cliPath: childCli });
         const child = spawn(execPath, args, {
             detached: true,
             stdio: ['ignore', fd, fd],
             cwd: homeDir(),
-            env: { ...process.env, ANIMASTOR_BOOT: '1' },
+            // An ADOPTED version needs no second check in the detached doctor.
+            // Anything else (offline, a failed download) is retried there —
+            // the boot check never blocks the node startup script on it.
+            env: adopted
+                ? { ...process.env, ANIMASTOR_BOOT: '1', [hubSelfUpdateMod.SELF_UPDATE_ENV]: '1' }
+                : { ...process.env, ANIMASTOR_BOOT: '1' },
         });
         if (child && typeof child.unref === 'function') child.unref();
         const pid = child && child.pid;
@@ -1052,6 +1084,96 @@ function ownVersion() {
 function installedToolsVersion(io, flags) {
     const dir = path.join(path.dirname(resolveToolsDir(flags)), 'installer');
     try { return JSON.parse(String(io.fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))).version || null; } catch (_) { return null; }
+}
+
+/** The persistent installer copy the `animastor` command runs (<base>/installer). */
+function persistentInstallerDir(flags) {
+    return path.join(path.dirname(resolveToolsDir(flags)), 'installer');
+}
+
+/** Manifests of the profiles recorded in install-state (the boot path has no --profile). */
+function recordedManifests(io, flags) {
+    const st = stateStore.loadState(io, resolveStatePath(flags));
+    const profiles = st && Array.isArray(st.profiles) ? st.profiles : [];
+    const out = [];
+    for (const id of profiles) {
+        try { out.push(manifest.loadManifest(id)); } catch (_) { /* a manifest removed by a release says nothing about the version */ }
+    }
+    return out;
+}
+
+/**
+ * Installer 0.2.16 — the FIRST step of `doctor` and `boot`: compare the local
+ * installer / worker bundle / install manifests with the hub
+ * (`/installer/sha256`, `/worker-bundle/sha256`) and adopt a newer hub
+ * installer (verified bundle → persistent copy → re-exec by the caller).
+ *
+ * Offline (no network, a 5xx, a missing endpoint) is NOT an error: the run
+ * continues with the local version and says so. So does a failed update — the
+ * running version keeps working, the persistent copy is untouched.
+ *
+ * @returns {Promise<object>} hubSelfUpdate result ({ status, notes, cliPath, … })
+ */
+async function preflightSelfUpdateFromHub(io, {
+    flags = {}, statePath = null, workerDir = null, hubUrl = null, manifests = [], logger = null,
+    boot = false, timeoutMs = undefined,
+} = {}) {
+    const skip = (reason) => ({ status: 'skipped', reason, notes: [], hub: null, decision: null, cliPath: null, version: null });
+    if (flags['no-self-update']) return skip('--no-self-update');
+    if (process.env[hubSelfUpdateMod.SELF_UPDATE_ENV]) return skip(`already updated in this run (${hubSelfUpdateMod.SELF_UPDATE_ENV})`);
+    const res = await hubSelfUpdateMod.hubSelfUpdate(io, {
+        hubUrl,
+        ownVersion: ownVersion(),
+        bundleVersion: workerDir ? workerMod.readPkgVersion(io, workerDir) : null,
+        manifests,
+        statePath,
+        persistentDir: persistentInstallerDir(flags),
+        nodeBin,
+        timeoutMs,
+    });
+    // The boot path writes its own log lines (its stdout is bootstrap.log);
+    // with a logger the lines go through the run's renderer.
+    for (const n of res.notes || []) {
+        if (logger) { if (n.level === 'warn') logger.warn(n.text); else logger.info(n.text); }
+        else if (!boot) console.log(`[${n.level === 'warn' ? '!' : 'i'}] ${n.text}`);
+    }
+    return res;
+}
+
+/**
+ * Re-execute THIS command line in the just-adopted installer version. The
+ * code of the running process cannot be replaced in place, and every fix
+ * command of the result must belong to the version that produced it.
+ * The child starts from the persistent copy (`<base>/installer`), gets the
+ * same stdio and the SELF_UPDATE_ENV marker (no second check, no loop).
+ * @returns {Promise<number|null>} null when the child could not be started
+ */
+function reexecCli({
+    cliPath, argv = process.argv, nodeBin = process.execPath, env = process.env,
+    spawn = require('child_process').spawn, exit = (code) => process.exit(code),
+} = {}) {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = (status) => { if (done) return; done = true; exit(status); resolve(status); };
+        let child;
+        try {
+            child = spawn(nodeBin, [cliPath, ...argv.slice(2)], {
+                stdio: 'inherit',
+                env: { ...env, [hubSelfUpdateMod.SELF_UPDATE_ENV]: '1' },
+            });
+        } catch (err) {
+            console.error(`animastor: could not start the updated installer ${cliPath}: ${err.message}`);
+            process.exitCode = 1;
+            resolve(null);
+            return;
+        }
+        child.on('error', (err) => {
+            console.error(`animastor: could not start the updated installer ${cliPath}: ${err.message}`);
+            process.exitCode = 1;
+            if (!done) { done = true; resolve(null); }
+        });
+        child.on('exit', (code, signal) => finish(signal ? 1 : (code == null ? 1 : code)));
+    });
 }
 
 /**
@@ -1264,6 +1386,24 @@ async function cmdInstall(flags, { doctor = false } = {}) {
     const screen = createScreen();
     const logger = createLogger({ io: realIo, sink: (line) => screen.print(line) });
     const loadedManifests = flags.profiles.map((p) => manifest.loadManifest(p));
+
+    // Installer 0.2.16 — doctor/boot ask the HUB first (before the banner and
+    // before any change): is this installer behind? A newer hub installer is
+    // adopted and this command line is re-executed in that version; offline,
+    // the local version runs and the result says so (live 05.12: doctor on a
+    // node ran 0.2.14 while the hub served 0.2.15 — nothing was updated).
+    if (doctor && !dryRun) {
+        const selfUpdate = await preflightSelfUpdateFromHub(realIo, {
+            flags, statePath, workerDir, hubUrl, manifests: loadedManifests, logger, boot,
+        });
+        if (selfUpdate.status === 'updated' && selfUpdate.cliPath) {
+            // The code of this process is already loaded: the adopted version
+            // must run the command.
+            await reexecCli({ cliPath: selfUpdate.cliPath });
+            return;
+        }
+    }
+
     const hubVersion = doctor
         ? await detectHubVersion(realIo, hubUrl, { known: process.env.ANIMASTOR_HUB_VERSION || (priorState && priorState.hub_version) || null })
         : (process.env.ANIMASTOR_HUB_VERSION || null);
@@ -2361,7 +2501,7 @@ async function main() {
             await cmdDoctor(args.flags);
             break;
         case 'boot':
-            cmdBoot(args.flags);
+            await cmdBoot(args.flags);
             break;
         case 'detect':
             await cmdDetect(args.flags);
@@ -2412,6 +2552,7 @@ async function main() {
             console.error('    animastor start | stop | status | logs [-f] | doctor [--new-key] [--wait-job-ms N] [--force] | boot');
             console.error('    boot: node startup script — detaches `doctor --yes` (log ~/animastor/logs/bootstrap.log), exits 0');
             console.error('    --restart-platform-comfy / --no-restart-platform-comfy  restart the platform ComfyUI after node deps (a process started outside the installer: its jobs are lost)');
+            console.error('    --no-self-update  doctor/boot: skip the hub installer version check (offline runs skip it themselves)');
     console.error('    --accept-node-deps-overrides  consent: the node-deps overlay may replace a package another profile / ComfyUI core uses');
             console.error('    (also: monitor | reboot-worker | reboot-comfyui)');
             console.error('    (--state/--root/--worker-dir/--port override discovery)');
@@ -2441,5 +2582,6 @@ module.exports = {
     restartPlatformComfyDecision, platformNodeDepsGate, nodeDepsFailedResult, recordInstallerOption,
     cmdBoot, bootChildArgs, bootLogPath, teeToBootLog, startupScriptLine,
     preflightSelfUpdate, preflightExtras, installedToolsVersion, ownVersion,
+    preflightSelfUpdateFromHub, reexecCli, persistentInstallerDir, recordedManifests,
     nodeDepsOwnedServices, recordOwnedServices, otherProfileManifests, overridesStep,
 };
