@@ -48,4 +48,20 @@ function lockReference(book, outputDir, voiceId = 'narrator', { candidateId = 'c
     return { path: abs, sha256, name: `vref_${sha256.slice(0, 32)}.wav` };
 }
 
-module.exports = { lockReference, toneWav, REF_TEXT };
+/**
+ * Synthetic Whisper word timestamps (the node's `words`) of `text`: the words
+ * spread evenly from `start` to `end` seconds; `before` / `after` — extra
+ * recognised words (not in the text) of 0.25 s each before / after them.
+ */
+function phraseWords(text, { start = 0, end = 8, before = [], after = [] } = {}) {
+    const ws = String(text).split(/\s+/u).filter(Boolean);
+    const step = (end - start) / ws.length;
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const out = [];
+    before.forEach((w, i) => out.push({ w: ` ${w}`, start: r3(Math.max(0, start - 0.25 * (before.length - i))), end: r3(Math.max(0, start - 0.25 * (before.length - i - 1))), p: 0.9 }));
+    ws.forEach((w, i) => out.push({ w: ` ${w}`, start: r3(start + i * step), end: r3(start + (i + 1) * step), p: 0.95 }));
+    after.forEach((w, i) => out.push({ w: ` ${w}`, start: r3(end + 0.25 * i), end: r3(end + 0.25 * (i + 1)), p: 0.5 }));
+    return out;
+}
+
+module.exports = { lockReference, toneWav, phraseWords, REF_TEXT };

@@ -17,7 +17,8 @@
 // reference file and compares no sha256 itself.
 //
 // Pure helpers (no I/O) are exported for tests: normaliseTranscript,
-// compareTranscript, transcriptDiff, isOverridable, parseWavMeta, canonicalWav, …
+// compareTranscript, candidateVerdict, measureEdges, transcriptDiff, isOverridable,
+// parseWavMeta, canonicalWav, …
 
 'use strict';
 
@@ -30,9 +31,23 @@ const { joinInside } = require('@animastor/vbook-runtime/safe-paths');
 const { inspectWav } = require('@animastor/orchestration').gen.media;
 
 const PHRASES_PATH = path.resolve(__dirname, '../../ai/voice-reference-phrases.json');
-const COMPARISON_POLICY_VERSION = 2;
+const COMPARISON_POLICY_VERSION = 3;
 // policy 2: largest character error rate (after normalisation) that still matches
 const TRANSCRIPT_CER_MAX = 0.05;
+// policy 3 (2026-12-06): the verdict of a candidate — approved | review |
+// retry_needed — from CER, the sound before the first / after the last spoken
+// word (Whisper word timestamps) and the format / duration problems.
+// Every threshold is a parameter of candidateVerdict (VOICE_REFERENCES.md §5.6).
+const VERDICT_POLICY = Object.freeze({
+    cer_approved_max: TRANSCRIPT_CER_MAX,   // ≤ → approved by the transcript
+    cer_review_max: 0.08,                   // ≤ → review (one word lost / repeated); above → retry_needed
+    head_margin_sec: 0.4,                   // allowed before the first matched word …
+    head_review_sec: 0.5,                   // … excess above the margin: > review → review
+    head_retry_sec: 1.0,                    //                                 > retry → retry_needed
+    tail_margin_sec: 0.4,                   // the same after the last matched word
+    tail_review_sec: 0.5,
+    tail_retry_sec: 1.0,
+});
 const DEFAULT_CANDIDATES = 3;
 const MAX_CANDIDATES = 5;
 const MIN_DURATION_SEC = 4;
@@ -96,10 +111,11 @@ function qwenLanguage(loadedBook) {
     return block ? block.language : null;
 }
 
-// ── transcript comparison (COMPARISON_POLICY_VERSION 2) ──────────────────
-// The ONE comparison core of voice references: designed candidates, the
-// recheck of stored candidates, and the future auto-reference all call
-// compareTranscript — nothing else decides whether a transcript matches.
+// ── transcript comparison (CER, since policy 2) ─────────────────────────
+// The ONE comparison core of voice references: candidateVerdict (below) —
+// designed candidates, the recheck of stored candidates and the future
+// auto-reference — calls compareTranscript; nothing else decides whether a
+// transcript matches.
 //
 // policy 1 (до 2026-12-05): equality after normalisation.
 // policy 2 (2026-12-05): CER after normalisation ≤ TRANSCRIPT_CER_MAX. Whisper
@@ -215,22 +231,218 @@ function isOverridable(c) {
     return problems.length > 0 && problems.every((p) => OVERRIDABLE_PROBLEMS.includes(p));
 }
 
+// ── verdict (COMPARISON_POLICY_VERSION 3) ────────────────────────────────
+// The idea of a three-level verdict and of measuring the sound left after the
+// last recognised word comes from LocalText2Voice (MIT, transcript_similarity /
+// audio_tail_review); the code here is our own. Differences: the metric stays
+// CER (a weighted WER punishes «не громкая» / «негромкая» twice in Russian),
+// and the sound BEFORE the first word is measured too.
+
+const MAX_ALIGN_TOKENS = 300;
+const VERDICT_RANK = Object.freeze({ retry_needed: 0, review: 1, approved: 2 });
+// problems the verdict itself decides; everything else (format, too_short,
+// too_long) comes from the caller and is kept as is
+const VERDICT_PROBLEMS = Object.freeze(['transcript_mismatch', 'no_transcript', 'head_excess', 'tail_excess']);
+
+function finiteOr(v, fallback) {
+    const n = typeof v === 'number' ? v : Number(v);
+    return Number.isFinite(n) ? n : fallback;
+}
+function round3(v) { return v === null ? null : Math.round(v * 1000) / 1000; }
+
+/** Words of the node ([{w, start, end}]) → normalised tokens with times (a «где-то» gives two tokens of one word). */
+function timedTokens(words) {
+    const out = [];
+    for (const w of Array.isArray(words) ? words : []) {
+        if (!w || typeof w !== 'object') continue;
+        const start = finiteOr(w.start, NaN);
+        const end = finiteOr(w.end, NaN);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || start < 0) continue;
+        for (const t of normaliseTranscript(w.w !== undefined ? w.w : w.word).split(' ')) {
+            if (t) out.push({ t, start, end, word: String(w.w !== undefined ? w.w : w.word).trim() });
+        }
+        if (out.length >= MAX_ALIGN_TOKENS) break;
+    }
+    return out;
+}
+
+/** Same word for the alignment: equal, or one edit apart when both have ≥ 4 letters («фрохожие» = «прохожие»). */
+function sameToken(a, b) {
+    if (a === b) return true;
+    if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+    return editDistance([...a], [...b]) <= 1;
+}
+
+/** Indexes of recognised tokens that align to the expected text (LCS) — first and last, or null. */
+function alignedRange(expectedTokens, recognised) {
+    const e = expectedTokens.slice(0, MAX_ALIGN_TOKENS);
+    const r = recognised;
+    const n = e.length;
+    const m = r.length;
+    if (!n || !m) return null;
+    const lcs = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+            lcs[i][j] = sameToken(e[i], r[j].t) ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+        }
+    }
+    if (!lcs[0][0]) return null;
+    let first = null;
+    let last = null;
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (sameToken(e[i], r[j].t) && lcs[i][j] === lcs[i + 1][j + 1] + 1) {
+            if (first === null) first = j;
+            last = j;
+            i++; j++;
+        } else if (lcs[i][j + 1] >= lcs[i + 1][j]) j++;
+        else i++;
+    }
+    return { first, last };
+}
+
+/** A transparent severity heuristic of an edge (0…100), not a probability. */
+function edgeRisk(excess, review, retry) {
+    if (excess <= review) return 30 * (review > 0 ? excess / review : 0);
+    if (excess <= retry) return 30 + 40 * ((excess - review) / (retry - review));
+    return Math.min(100, 70 + 30 * ((excess - retry) / retry));
+}
+
+function edgeStatus(rawSec, margin, review, retry, extra) {
+    // timestamps are millisecond-precise: compare in ms so that 15 − 14.1 is 0.9, not 0.9000000000000004
+    const raw = round3(rawSec);
+    const excess = round3(Math.max(0, raw - margin));
+    return {
+        status: excess > retry ? 'retry_needed' : excess > review ? 'review' : 'ok',
+        raw_sec: raw,
+        excess_sec: excess,
+        risk_percent: Math.round(edgeRisk(excess, review, retry) * 10) / 10,
+        ...extra,
+    };
+}
+
 /**
- * Apply the transcript comparison to the metadata of a designed candidate
- * (mutates and returns `meta`): transcript_* fields, comparison_policy_version,
- * verification + verification_problems. Problems other than the transcript
- * ones (format, too_short, too_long, no_transcript) are kept as they are.
+ * Sound before the first and after the last word of the expected text, from
+ * Whisper word timestamps (the node's `words`). Words Whisper heard that are
+ * not in the text (a stray «В» on the attack, a hallucination after the end)
+ * count as sound outside the speech: the edge is measured to the first / last
+ * ALIGNED word. Thresholds — the head_* / tail_* of the policy.
+ * @returns {{head, tail}} each {status: ok|review|retry_needed|unavailable, raw_sec, excess_sec, risk_percent, word, at_sec, extra_words}
  */
-function applyTranscriptCheck(meta) {
-    const cmp = compareTranscript(meta.ref_text, meta.asr_transcript);
-    const problems = (Array.isArray(meta.verification_problems) ? meta.verification_problems : []).filter((p) => p !== 'transcript_mismatch');
-    if (!cmp.passed) problems.push('transcript_mismatch');
-    meta.transcript_match = cmp.passed;
-    meta.transcript_cer = cmp.cer;
-    meta.transcript_cer_max = cmp.max_cer;
-    meta.comparison_policy_version = cmp.policy_version;
-    meta.verification = problems.length ? 'failed' : 'passed';
-    meta.verification_problems = problems;
+function measureEdges(refText, words, durationSec, policy = VERDICT_POLICY) {
+    const p = { ...VERDICT_POLICY, ...policy };
+    const unavailable = { status: 'unavailable', raw_sec: null, excess_sec: null, risk_percent: null, word: null, at_sec: null, extra_words: [] };
+    const duration = finiteOr(durationSec, NaN);
+    const rec = timedTokens(words);
+    const range = alignedRange(normaliseTranscript(refText).split(' ').filter(Boolean), rec);
+    if (!range) return { head: { ...unavailable }, tail: { ...unavailable } };
+    const words5 = (list) => [...new Set(list.map((x) => x.word))].slice(0, 5);
+    const firstTok = rec[range.first];
+    const lastTok = rec[range.last];
+    const head = edgeStatus(Math.max(0, firstTok.start), p.head_margin_sec, p.head_review_sec, p.head_retry_sec,
+        { word: firstTok.word, at_sec: round3(firstTok.start), extra_words: words5(rec.slice(0, range.first)) });
+    const tail = Number.isFinite(duration) && duration > 0
+        ? edgeStatus(Math.max(0, duration - Math.min(duration, lastTok.end)), p.tail_margin_sec, p.tail_review_sec, p.tail_retry_sec,
+            { word: lastTok.word, at_sec: round3(lastTok.end), extra_words: words5(rec.slice(range.last + 1)) })
+        : { ...unavailable };
+    return { head, tail };
+}
+
+/**
+ * THE verdict of a voice-reference candidate (policy 3) — one function for the
+ * acceptance of a designed candidate, the recheck of stored ones and the
+ * auto-reference; it knows nothing of where the candidate came from.
+ *
+ *   input:  {refText, asrTranscript, words, durationSec, problems}
+ *           problems — the caller's own (format, too_short, too_long): any → retry_needed
+ *   policy: thresholds (VERDICT_POLICY by default, any subset overrides)
+ *
+ * verdict:  approved     — CER ≤ cer_approved_max, both edges ok, no problems
+ *           review       — CER ≤ cer_review_max, an edge in review, or no timestamps: a person listens
+ *           retry_needed — any problem: transcript_mismatch (CER above cer_review_max), no_transcript,
+ *                          head_excess / tail_excess (edge above *_retry_sec), format, too_short, too_long
+ * warnings (review reasons): transcript_review | head_review | tail_review | timing_unavailable
+ * score: 100·(1 − CER) − 0.35·max edge risk — for picking the best of several candidates.
+ */
+function candidateVerdict({ refText, asrTranscript, words, durationSec, problems = [] } = {}, policy = {}) {
+    const p = { ...VERDICT_POLICY, ...(policy || {}) };
+    const out = (Array.isArray(problems) ? problems : []).filter((x) => !VERDICT_PROBLEMS.includes(x));
+    const warnings = [];
+    const hasTranscript = typeof asrTranscript === 'string';
+    const cmp = compareTranscript(refText, asrTranscript, { maxCer: p.cer_approved_max });
+    let transcript;
+    if (!hasTranscript) {
+        out.push('no_transcript');
+        transcript = 'retry_needed';
+    } else if (cmp.passed) {
+        transcript = 'approved';
+    } else if (cmp.cer !== null && cmp.actual_normalised.length > 0 && cmp.cer <= p.cer_review_max) {
+        transcript = 'review';
+        warnings.push('transcript_review');
+    } else {
+        out.push('transcript_mismatch');
+        transcript = 'retry_needed';
+    }
+    const edges = measureEdges(refText, words, durationSec, p);
+    if (transcript !== 'retry_needed') {
+        for (const [key, e] of [['head', edges.head], ['tail', edges.tail]]) {
+            if (e.status === 'retry_needed') out.push(`${key}_excess`);
+            else if (e.status === 'review') warnings.push(`${key}_review`);
+        }
+        if (edges.head.status === 'unavailable' || edges.tail.status === 'unavailable') warnings.push('timing_unavailable');
+    }
+    const risk = Math.max(edges.head.risk_percent || 0, edges.tail.risk_percent || 0);
+    const cer = cmp.cer === null ? 1 : Math.min(1, cmp.cer);
+    return {
+        verdict: out.length ? 'retry_needed' : warnings.length ? 'review' : 'approved',
+        problems: out,
+        warnings,
+        transcript: { status: transcript, cer: cmp.cer, approved_max: p.cer_approved_max, review_max: p.cer_review_max },
+        head: edges.head,
+        tail: edges.tail,
+        score: Math.round((100 * (1 - cer) - 0.35 * risk) * 100) / 100,
+        policy: p,
+        policy_version: COMPARISON_POLICY_VERSION,
+    };
+}
+
+/** Is verdict a better than b? Rank (approved > review > retry_needed), then score. */
+function verdictIsBetter(a, b) {
+    if (!b) return !!a;
+    if (!a) return false;
+    const ra = VERDICT_RANK[a.verdict] ?? 0;
+    const rb = VERDICT_RANK[b.verdict] ?? 0;
+    return ra !== rb ? ra > rb : finiteOr(a.score, -Infinity) > finiteOr(b.score, -Infinity);
+}
+
+/**
+ * Apply the verdict to the metadata of a designed candidate (mutates and
+ * returns `meta`). verification stays the compatibility field of policy ≤ 2:
+ * approved | review → 'passed' (may be pinned; review is shown with a yellow
+ * «проверьте: …»), retry_needed → 'failed'. Format / duration problems are kept.
+ */
+function applyVerdict(meta, policy = {}) {
+    const v = candidateVerdict({
+        refText: meta.ref_text,
+        asrTranscript: meta.asr_transcript,
+        words: meta.words,
+        durationSec: meta.duration_sec,
+        problems: meta.verification_problems,
+    }, policy);
+    meta.transcript_match = v.transcript.status === 'approved';
+    meta.transcript_cer = v.transcript.cer;
+    meta.transcript_cer_max = v.transcript.approved_max;
+    meta.transcript_cer_review_max = v.transcript.review_max;
+    meta.head_check = v.head;
+    meta.tail_check = v.tail;
+    meta.verdict = v.verdict;
+    meta.verdict_warnings = v.warnings;
+    meta.verdict_score = v.score;
+    meta.verdict_policy = v.policy;
+    meta.comparison_policy_version = v.policy_version;
+    meta.verification = v.verdict === 'retry_needed' ? 'failed' : 'passed';
+    meta.verification_problems = v.problems;
     return meta;
 }
 
@@ -445,17 +657,18 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
     /**
      * Recheck of a stored candidate under the current comparison policy —
      * WITHOUT synthesis: a ready designed candidate checked by an older policy
-     * is compared again from its stored ref_text + asr_transcript, and its
-     * metadata is rewritten (verification, problems, transcript_cer …,
+     * gets the verdict again from its stored ref_text, asr_transcript, words and
+     * duration_sec, and its metadata is rewritten (verdict, verification,
+     * problems, transcript_cer, head_check / tail_check …,
      * rechecked_from_policy_version). Anything else is returned as is.
      */
     function recheckCandidate(buildId, voiceId, c) {
         if (!c || c.status !== 'ready' || c.source !== 'designed') return c;
         if ((Number(c.comparison_policy_version) || 0) >= COMPARISON_POLICY_VERSION) return c;
         const before = c.verification;
-        const next = applyTranscriptCheck({ ...c, rechecked_from_policy_version: Number(c.comparison_policy_version) || null, rechecked_at: new Date().toISOString() });
+        const next = applyVerdict({ ...c, rechecked_from_policy_version: Number(c.comparison_policy_version) || null, rechecked_at: new Date().toISOString() });
         writeCandidate(buildId, voiceId, next);
-        log(`[VOICE-REF] ${c.book_id || buildId}/${voiceId}/${c.candidate_id}: recheck policy ${next.rechecked_from_policy_version} → ${next.comparison_policy_version}: ${before} → ${next.verification} cer=${next.transcript_cer}`);
+        log(`[VOICE-REF] ${c.book_id || buildId}/${voiceId}/${c.candidate_id}: recheck policy ${next.rechecked_from_policy_version} → ${next.comparison_policy_version}: ${before} → ${next.verification} (${next.verdict}${next.verdict_warnings.length ? ': ' + next.verdict_warnings.join(',') : ''}) cer=${next.transcript_cer} head=${next.head_check.raw_sec} tail=${next.tail_check.raw_sec}`);
         return next;
     }
 
@@ -563,7 +776,7 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
     /**
      * Acceptance hook (inside the acceptance tx, after the rename to finalPath):
      * parse the RIFF JSON, store the canonical WAV in place, sha256 over the
-     * stored bytes, strict transcript check (designed), metadata JSON.
+     * stored bytes, the verdict (designed: CER + head / tail, policy 3), metadata JSON.
      */
     function onCandidatePlaced(job, finalPath) {
         const voiceId = job.scene_id;
@@ -605,7 +818,7 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
         if (out.asr_transcript === null) problems.push('no_transcript');
         out.verification_problems = problems;
         if (prev.source === 'designed') {
-            applyTranscriptCheck(out);
+            applyVerdict(out);
         } else {
             // uploaded: the text the person typed at upload wins; otherwise Whisper
             // proposes ref_text and the person confirms / edits it when pinning
@@ -620,7 +833,7 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
         }
         writeCandidate(buildId, voiceId, out);
         const pr = out.verification_problems;
-        log(`[VOICE-REF] ${job.book_id}/${voiceId}/${candId}: ${out.verification}${pr.length ? ' (' + pr.join(',') + ')' : ''}${typeof out.transcript_cer === 'number' ? ' cer=' + out.transcript_cer : ''} ${out.duration_sec}s sha=${out.sha256.slice(0, 12)}`);
+        log(`[VOICE-REF] ${job.book_id}/${voiceId}/${candId}: ${out.verification}${pr.length ? ' (' + pr.join(',') + ')' : ''}${out.verdict ? ' ' + out.verdict + (out.verdict_warnings.length ? '[' + out.verdict_warnings.join(',') + ']' : '') : ''}${typeof out.transcript_cer === 'number' ? ' cer=' + out.transcript_cer : ''}${out.tail_check && out.tail_check.raw_sec !== null ? ' head=' + out.head_check.raw_sec + 's tail=' + out.tail_check.raw_sec + 's' : ''} ${out.duration_sec}s sha=${out.sha256.slice(0, 12)}`);
         return out;
     }
 
@@ -772,7 +985,11 @@ module.exports = {
     transcriptCer,
     transcriptDiff,
     isOverridable,
-    applyTranscriptCheck,
+    candidateVerdict,
+    measureEdges,
+    verdictIsBetter,
+    applyVerdict,
+    VERDICT_POLICY,
     OVERRIDABLE_PROBLEMS,
     TRANSCRIPT_CER_MAX,
     parseWavMeta,

@@ -7,7 +7,8 @@
 // /api/v1/book/:bookId/heroes/:heroId/voice:
 //
 //   GET    /candidates            → {candidates:[{name, file, sha256, ref_text, source, model, seed,
-//                                     verification, duration_ms, pinned, status, …}], pending, …}
+//                                     verification, verdict, verdict_warnings, head_check, tail_check,
+//                                     duration_ms, pinned, status, …}], pending, …}
 //                                    status failed → error, error_class; pending after a failed
 //                                    attempt → retry {attempt, max_attempts, error_class, error, not_before}
 //   POST   /candidates/design     {count?, client_action:{action_id}}  — explicit command
@@ -174,6 +175,18 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
         return retry.size ? out.map((c) => (retry.has(c.candidate_id) && c.status === 'pending' ? { ...c, retry: retry.get(c.candidate_id) } : c)) : out;
     }
 
+    /** head_check / tail_check of the metadata → the API shape (seconds and the words outside the speech). */
+    function edgeItem(e) {
+        if (!e || typeof e !== 'object') return null;
+        const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+        return {
+            status: typeof e.status === 'string' ? e.status : null,
+            raw_sec: num(e.raw_sec),
+            excess_sec: num(e.excess_sec),
+            extra_words: Array.isArray(e.extra_words) ? e.extra_words.filter((w) => typeof w === 'string').slice(0, 5) : [],
+        };
+    }
+
     /** Candidate metadata → the API item of HERO_CARD §6. */
     function candidateItem(c, pinnedId) {
         const item = {
@@ -198,6 +211,13 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             transcript_cer: typeof c.transcript_cer === 'number' ? c.transcript_cer : null,
             transcript_cer_max: typeof c.transcript_cer_max === 'number' ? c.transcript_cer_max : null,
             comparison_policy_version: Number.isInteger(c.comparison_policy_version) ? c.comparison_policy_version : null,
+            // policy 3 (VOICE_REFERENCES.md §5.6): approved | review | retry_needed;
+            // review = may be pinned, shown «проверьте: <warnings>»
+            verdict: ['approved', 'review', 'retry_needed'].includes(c.verdict) ? c.verdict : null,
+            verdict_warnings: Array.isArray(c.verdict_warnings) ? c.verdict_warnings : [],
+            transcript_cer_review_max: typeof c.transcript_cer_review_max === 'number' ? c.transcript_cer_review_max : null,
+            head_check: edgeItem(c.head_check),
+            tail_check: edgeItem(c.tail_check),
             transcript_diff: c.source === 'designed' && c.status === 'ready' && typeof c.asr_transcript === 'string'
                 ? transcriptDiff(c.ref_text, c.asr_transcript) : null,
             // «Использовать всё равно» is offered only where POST /reference {override: true} accepts it
