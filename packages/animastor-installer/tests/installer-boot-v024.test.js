@@ -185,17 +185,18 @@ describe('0.2.4 animastor boot — detach and return 0 at once', () => {
     const tmp = realFs.mkdtempSync(path.join(os.tmpdir(), 'animastor-boot-'));
     after(() => realFs.rmSync(tmp, { recursive: true, force: true }));
 
-    it('X1: spawns a detached `doctor --yes --comfy-wait-ms 600000` with stdin ignored and the log as stdout', () => {
+    it('X1: spawns a detached `doctor --yes --comfy-wait-ms 600000` with stdin ignored and the log as stdout', async () => {
         const calls = [];
         const fakeSpawn = (cmd, args, opts) => { calls.push({ cmd, args, opts }); return { pid: 777, unref() { calls.unref = true; } }; };
-        const flags = { state: STATE_PATH, root: ROOT, 'worker-dir': path.join(tmp, 'a', 'worker'), 'hub-url': 'https://h/gpu', profiles: [] };
+        // 0.2.16: boot checks the hub first — this test is the detach, not the network
+        const flags = { state: STATE_PATH, root: ROOT, 'worker-dir': path.join(tmp, 'a', 'worker'), 'hub-url': 'https://h/gpu', 'no-self-update': true, profiles: [] };
         const prev = process.exitCode;
         const orig = console.log;
         const out = [];
         console.log = (...a) => out.push(a.join(' '));
         let res;
         try {
-            res = cli.cmdBoot(flags, { spawn: fakeSpawn, execPath: '/n22', cliPath: '/cli.js', now: () => new Date('2026-10-31T05:19:00Z') });
+            res = await cli.cmdBoot(flags, { spawn: fakeSpawn, execPath: '/n22', cliPath: '/cli.js', now: () => new Date('2026-10-31T05:19:00Z') });
             assert.strictEqual(process.exitCode, 0);
         } finally { console.log = orig; process.exitCode = prev; }
         assert.strictEqual(calls.length, 1);
@@ -226,14 +227,15 @@ describe('0.2.4 animastor boot — detach and return 0 at once', () => {
         this.timeout(10000);
         const script = path.join(tmp, 'child.js');
         realFs.writeFileSync(script, "console.log('child args ' + process.argv.slice(2).join(' ')); setTimeout(() => console.log('child done'), 1500);\n");
-        const flags = { 'worker-dir': path.join(tmp, 'b', 'worker'), profiles: [] };
+        // 0.2.16: no hub request in a detach test
+        const flags = { 'worker-dir': path.join(tmp, 'b', 'worker'), 'no-self-update': true, profiles: [] };
         const prev = process.exitCode;
         const orig = console.log;
         console.log = () => {};
         let res;
         const t0 = Date.now();
         try {
-            res = cli.cmdBoot(flags, { spawn, execPath: process.execPath, cliPath: script });
+            res = await cli.cmdBoot(flags, { spawn, execPath: process.execPath, cliPath: script });
             assert.strictEqual(process.exitCode, 0);
         } finally { console.log = orig; process.exitCode = prev; }
         assert.ok(Date.now() - t0 < 1000, 'returned at once');

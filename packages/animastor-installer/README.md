@@ -121,6 +121,24 @@ it detaches at once (own session, stdin `/dev/null`, output appended to
 ComfyUI only after the startup script has finished, so waiting inside the
 script deadlocks.
 
+`doctor` and `boot` update the INSTALLER ITSELF from the hub (0.2.16): the
+first thing they do is compare the local installer, the installed worker
+bundle and the loaded install manifests with the hub —
+`GET <hub>/installer/sha256` and `GET <hub>/worker-bundle/sha256`. A newer hub
+installer is downloaded (`GET <hub>/installer/bundle`), verified against the
+published sha256, unpacked and put in place of the persistent copy
+(`~/animastor/installer`, what the `animastor` command runs); `doctor` then
+re-executes the same command line in that version, `boot` detaches
+`doctor --yes` of that version. The manifests travel inside the hub bundle, so
+their revision is compared there; the adopted bundle sha256 is recorded in
+`install-state.json`, so a bundle rebuilt at the same version (changed
+manifests) is picked up on the next run too. Offline (no network, a 5xx, a
+missing endpoint) the local version runs and the log says so — before 0.2.16
+a node kept 0.2.14 while the hub served 0.2.15, and only a repeated curl
+bootstrap updated it. A local installer newer than the hub is never
+downgraded. `--no-self-update` skips the check (the boot run gives it an 8 s
+timeout so the platform's startup script is never stalled on the network).
+
 Custom-node Python dependencies on type A (0.2.5): the pip requirements of
 every required profile custom node are checked in the Python of the running
 `main.py` (taken from `/proc/<pid>`). Missing ones go into a persistent
@@ -201,8 +219,9 @@ otherwise the start is FAILED naming the file and the worker is not spawned.
 Every install/doctor run first brings the management tools (`animastor`,
 the persistent installer copy) and an installed worker bundle to its own
 version — before any check that can end the run — so every printed fix
-command exists in the installed `animastor`. Unknown options are an error
-(exit 2). When node classes are missing the result names the cause: missing
+command exists in the installed `animastor`. For `doctor`/`boot` the hub
+check above runs before this step, which then applies the ADOPTED version.
+Unknown options are an error (exit 2). When node classes are missing the result names the cause: missing
 packages, an `IMPORT FAILED` line from the ComfyUI log (`/internal/logs`,
 the process stdout file, the restart log) or a needed restart.
 
