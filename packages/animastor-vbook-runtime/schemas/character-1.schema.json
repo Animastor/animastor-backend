@@ -324,6 +324,10 @@
         "locked": {
           "type": "boolean"
         },
+        "verification_override": {
+          "type": "boolean",
+          "description": "true — автоматическая сверка транскрипта не прошла, человек закрепил кандидата явно («Использовать всё равно», решение владельца 05.12); verification при этом passed. Записывается только со значением true."
+        },
         "source_timbre_sha256": {
           "$ref": "#/$defs/sha256",
           "description": "sha256 текста voice.timbre (UTF-8, без пробелов по краям) в момент закрепления. API отдаёт voice.reference_outdated = true, когда текущий timbre даёт другой хэш (решение владельца 18.11)."

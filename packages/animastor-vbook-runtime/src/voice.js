@@ -98,6 +98,9 @@ function referenceProblem(ref) {
         && (typeof ref.source_timbre_sha256 !== 'string' || !SHA256_RE.test(ref.source_timbre_sha256))) {
         return 'reference.source_timbre_sha256 must be 64 lowercase hex';
     }
+    if (ref.verification_override !== undefined && ref.verification_override !== null && typeof ref.verification_override !== 'boolean') {
+        return 'reference.verification_override must be boolean';
+    }
     return null;
 }
 
@@ -116,6 +119,9 @@ function normaliseReference(ref) {
     if (typeof ref.candidate_id === 'string') out.candidate_id = ref.candidate_id;
     if (typeof ref.language === 'string') out.language = ref.language;
     if (typeof ref.source_timbre_sha256 === 'string') out.source_timbre_sha256 = ref.source_timbre_sha256;
+    // the automatic check failed and a person accepted the voice (owner's
+    // decision 05.12); stored only when true
+    if (ref.verification_override === true) out.verification_override = true;
     return out;
 }
 

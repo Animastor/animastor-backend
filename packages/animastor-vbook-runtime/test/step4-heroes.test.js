@@ -6,6 +6,7 @@
 //     non-blocking hero_issues (owner's decision 18.11)
 //   - unknown scene participants: non-blocking hero_issues (owner, 18.11)
 //   - voice.reference.source_timbre_sha256 and isReferenceOutdated (owner, 18.11)
+//   - voice.reference.verification_override (owner, 05.12)
 
 'use strict';
 
@@ -157,6 +158,27 @@ describe('VBook 4 step 4 — runtime', () => {
             expect(book.heroes[0].voice.reference.source_timbre_sha256).to.equal(sha('Warm.'));
             expect(voice.getCharacterVoice(book, 'yura').reference.source_timbre_sha256).to.equal(sha('Warm.'));
             expect(() => voice.setCharacterVoiceReference(book, 'yura', ref({ source_timbre_sha256: 'x' }))).to.throw().with.property('code', 'bad_reference');
+        });
+    });
+
+    describe('voice.reference.verification_override (owner, 05.12)', () => {
+        const ref = (extra = {}) => ({ file: 'voices/yura/c1.wav', sha256: SHA, ref_text: 'Фраза.', source: 'designed', verification: 'passed', locked: true, ...extra });
+        it('the schema and the validator know the key (no unknown_key warning); it must be a boolean', () => {
+            const doc = { schema: 'animastor.character/1', id: 'yura', voice: { timbre: 'Warm.', reference: ref({ verification_override: true }) } };
+            const check = validateCharacterFile(doc, { filename: 'yura.json' });
+            expect(check.valid).to.equal(true);
+            expect(check.warnings).to.deep.equal([]);
+            expect(validateCharacterFile({ ...doc, voice: { reference: ref({ verification_override: 'yes' }) } }).valid).to.equal(false);
+        });
+        it('the port keeps true, does not store false, refuses a non-boolean; the reference stays usable', () => {
+            const book = { heroes: [{ schema: 'animastor.character/1', id: 'yura', voice: { timbre: 'Warm.' } }] };
+            voice.setCharacterVoiceReference(book, 'yura', ref({ verification_override: true }));
+            expect(book.heroes[0].voice.reference.verification_override).to.equal(true);
+            expect(voice.getCharacterVoice(book, 'yura').reference.verification_override).to.equal(true);
+            expect(voice.isReferenceVerified(voice.getCharacterVoice(book, 'yura').reference)).to.equal(true);
+            voice.setCharacterVoiceReference(book, 'yura', ref({ verification_override: false }));
+            expect(book.heroes[0].voice.reference).to.not.have.property('verification_override');
+            expect(() => voice.setCharacterVoiceReference(book, 'yura', ref({ verification_override: 1 }))).to.throw().with.property('code', 'bad_reference');
         });
     });
 });
