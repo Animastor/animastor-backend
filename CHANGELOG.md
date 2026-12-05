@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-06 — референсы голоса: вердикт approved / review / retry_needed, проверка начала и хвоста (policy 3, ветка `feat/voice-ref-verdict-tail`)
+
+Нормативно — `animastor-docs` `architecture/VOICE_REFERENCES.md` §5.6; отчёт `reports/2026-12-06/voice-ref-verdict-tail.md`.
+
+- `backend/src/audio/voice-references.js`: `candidateVerdict(input, policy)` — одно ядро без привязки к источнику
+  кандидата (приём, пересчёт, будущий автореференс). CER ≤ 0.05 — approved, ≤ 0.08 — review, выше —
+  `transcript_mismatch`; звук до первого и после последнего выровненного слова по word-timestamps ноды
+  (запас 0.4 с, review > 0.5 с, retry > 1.0 с → `head_excess` / `tail_excess`, без override); `format` /
+  `too_short` / `too_long` → retry_needed. Пороги — параметры (`VERDICT_POLICY`), пишутся в метаданные
+  (`verdict_policy`). `measureEdges`, `verdictIsBetter` (ранг, затем score).
+- `applyVerdict`: approved / review → `verification: passed`, retry_needed → `failed` (совместимость со старыми
+  клиентами). `COMPARISON_POLICY_VERSION` 3; сохранённые кандидаты пересчитываются без синтеза (2 → 3).
+- `GET …/voice/candidates`: `verdict`, `verdict_warnings`, `head_check`, `tail_check`, `transcript_cer_review_max`.
+- Идея трёхуровневого итога и проверки хвоста — LocalText2Voice (MIT); код свой.
+- Тесты: `voice-references.test.js` (пороги, хвост/начало на синтетических таймингах, пересчёт 2 → 3, три реальных
+  кандидата BA → approved, фикстура `tests/fixtures/voice-ref-ba-narrator-20261205.json`), `orch-v2-integration`.
+
 ## 2026-12-05 — сцена без аудио: длительность раскадровки по тексту (ветка `fix/player-placeholder-fallback`)
 
 Факт: книга `ba_1796217350210` — после озвученной главы плеер (web и Android) останавливался на неозвученной
