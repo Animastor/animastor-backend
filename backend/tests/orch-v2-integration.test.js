@@ -598,6 +598,77 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         expect(voiceOf(b, 'anna')).to.not.have.property('reference');
     });
 
+    it('сбой кандидата (05.12.2026): retriable comfyui_restarted_prompt_lost → повтор по политике (кандидат «создаётся» + retry), исчерпано → failed с ошибкой; удалить и создать заново; «осиротевший» pending → job_missing', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        b.heroes.push({ schema: 'animastor.character/1', id: 'vera', voice: { timbre: 'Bright young voice.' } });
+        const vera = `/api/v1/book/${bookId}/heroes/vera/voice`;
+        const LOST = 'comfyui_restarted_prompt_lost: ComfyUI was unreachable and came back without the prompt (not in /queue, not in /history)';
+        const c = await api('POST', `${vera}/candidates/design`, { count: 1, client_action: { action_id: 'vera-1' } });
+        expect(c.status, JSON.stringify(c.body)).to.equal(200);
+        const claimVera = async () => {
+            const t = (await worker.claim()).body.task;
+            expect(t, 'a voice_reference task').to.include({ kind: 'voice_reference' });
+            return t;
+        };
+        let t = await claimVera();
+        const candId = t.unit_key;
+        // attempt 1 and 2: the worker reports the retriable error → requeued by the transient policy
+        for (const attempt of [1, 2]) {
+            expect(t.attempt).to.equal(attempt);
+            const e = await worker.error(t, { error_class: 'transient', reason: LOST, worker_version: '3.0.1' });
+            expect(e.status).to.equal(200);
+            expect(e.body).to.include({ job_status: 'queued', retry: true });
+            const list = (await api('GET', `${vera}/candidates`)).body;
+            const cand = list.candidates.find((x) => x.candidate_id === candId);
+            expect(list.pending).to.equal(true);
+            expect(cand.status).to.equal('pending');
+            expect(cand.retry).to.include({ attempt, max_attempts: 3, error_class: 'transient' });
+            expect(cand.retry.error).to.match(/^comfyui_restarted_prompt_lost: /);
+            expect(Date.parse(cand.retry.not_before)).to.be.greaterThan(Date.now() + 10_000);   // pause 30 s / 120 s
+            await query(`UPDATE gen_jobs SET not_before = now() WHERE job_id = $1`, [t.job_id]);
+            t = await claimVera();
+            expect(t.unit_key).to.equal(candId);
+        }
+        // attempt 3 (the last one) → the job fails → the candidate leaves «создаётся…»
+        expect(t.attempt).to.equal(3);
+        const last = await worker.error(t, { error_class: 'transient', reason: LOST, worker_version: '3.0.1' });
+        expect(last.body).to.include({ job_status: 'failed', retry: false });
+        let list = (await api('GET', `${vera}/candidates`)).body;
+        let cand = list.candidates.find((x) => x.candidate_id === candId);
+        expect(list.pending).to.equal(false);
+        expect(cand).to.include({ status: 'failed', error_class: 'transient' });
+        expect(cand.error).to.match(/^comfyui_restarted_prompt_lost: /);
+        expect(cand).to.not.have.property('retry');
+        // the user repeats: delete the failed candidate, create a new one
+        expect((await api('DELETE', `${vera}/candidates/${candId}.wav`)).status).to.equal(200);
+        const again = await api('POST', `${vera}/candidates/design`, { count: 1, client_action: { action_id: 'vera-2' } });
+        expect(again.status).to.equal(200);
+        expect(again.body.summary.jobs_created).to.equal(1);
+        const t2 = await claimVera();
+        expect((await worker.put(t2, candidateWav({ asr_transcript: t2.params['71'].inputs.text, verification_model: 'faster-whisper-small', whisper_device: 'cpu', compute_type: 'int8', whisper_device_source: 'default' }))).status).to.equal(200);
+        list = (await api('GET', `${vera}/candidates`)).body;
+        expect(list.candidates.map((x) => x.status)).to.deep.equal(['ready']);
+        // the device faster-whisper really ran on is kept in the candidate metadata
+        const meta2 = JSON.parse(fs.readFileSync(path.join(config.OUTPUT_DIR, buildId, 'voices', 'vera', `${t2.unit_key}.json`), 'utf8'));
+        expect(meta2).to.include({ whisper_device: 'cpu', whisper_compute_type: 'int8', whisper_device_source: 'default' });
+
+        // a pending candidate without any job (older than 10 min) → failed job_missing
+        const dir = path.join(config.OUTPUT_DIR, buildId, 'voices', 'vera');
+        fs.writeFileSync(path.join(dir, 'corphan01.json'), JSON.stringify({
+            candidate_id: 'corphan01', character_id: 'vera', book_id: bookId, source: 'designed', status: 'pending',
+            created_at: new Date(Date.now() - 11 * 60 * 1000).toISOString(),
+        }));
+        fs.writeFileSync(path.join(dir, 'cfresh01.json'), JSON.stringify({
+            candidate_id: 'cfresh01', character_id: 'vera', book_id: bookId, source: 'designed', status: 'pending',
+            created_at: new Date().toISOString(),
+        }));
+        list = (await api('GET', `${vera}/candidates`)).body;
+        expect(list.candidates.find((x) => x.candidate_id === 'corphan01')).to.include({ status: 'failed', error_class: 'job_missing' });
+        expect(list.candidates.find((x) => x.candidate_id === 'cfresh01').status).to.equal('pending');
+        fs.unlinkSync(path.join(dir, 'cfresh01.json'));
+    });
+
     it('загрузка своего образца на герое: multipart (singleUpload), только по явной команде, текст из формы становится ref_text', async () => {
         const b = books.get(bookId);
         b.book = { language: 'ru' };

@@ -457,6 +457,8 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
             verification_model: meta.verification_model || null,
             whisper_device: meta.whisper_device || null,
             whisper_compute_type: meta.compute_type || null,
+            // node 1.1.0: env | node_input | default (CPU int8 unless asked for the GPU)
+            whisper_device_source: meta.whisper_device_source || null,
             faster_whisper_version: meta.faster_whisper_version || null,
             comparison_policy_version: COMPARISON_POLICY_VERSION,
             job_id: job.job_id,
@@ -490,10 +492,12 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
     }
 
     /** A failed / cancelled job leaves a candidate in 'failed' (UI shows it, can delete). */
-    function markCandidateFailed(buildId, voiceId, candId, reason) {
+    function markCandidateFailed(buildId, voiceId, candId, reason, errorClass = null) {
         const prev = readCandidate(buildId, voiceId, candId);
         if (!prev || prev.status === 'ready') return;
-        writeCandidate(buildId, voiceId, { ...prev, status: 'failed', error: String(reason || 'failed').slice(0, 300) });
+        const next = { ...prev, status: 'failed', error: String(reason || 'failed').slice(0, 300) };
+        if (typeof errorClass === 'string' && errorClass) next.error_class = errorClass.slice(0, 64);
+        writeCandidate(buildId, voiceId, next);
     }
 
     /**
