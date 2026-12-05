@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-05 — сцена без аудио: длительность раскадровки по тексту (ветка `fix/player-placeholder-fallback`)
+
+Факт: книга `ba_1796217350210` — после озвученной главы плеер (web и Android) останавливался на неозвученной
+«Audio not ready for ch-476d0704:sc-c52e7399». Причина на backend: с `37fd376` (28.11, editor 0.6.0)
+`GET /book` не делает read-repair заглушек (их создают только импорт / parse / окно генератора); в build-каталоге
+книги mp3 есть только у озвученной главы `ch-663aa407`, у `ch-476d0704` — ни аудио, ни заглушки, и
+`GET /scene/…/status` отдаёт `audio_ready:false`. Плееры теперь играют такую сцену как заглушку по таймлайну
+раскадровки (`animastor-docs` `05-frontend/PLAYER_STATE_MACHINE_DESIGN.md` §«Сцена без готового аудио»);
+отчёт `reports/2026-12-05/player-placeholder-fallback.md`.
+
+- `image/iu-workflow.getSceneDuration`: приоритет 5 — оценка по тексту сцены
+  (`placeholder-audio.estimateDurationFromSceneText` → `estimateSpeechDurationSec`, та же эвристика, что у
+  длины заглушки). Раньше без аудио и заглушки — 0, и `GET …/storyboard` давал каждому юниту 1 с
+  независимо от текста. Приоритеты 1–4 (файл, `ready`, `image_units.scene_duration_sec`, `placeholder`)
+  не меняются; реальное аудио при коммите переписывает тайминги юнитов, как и раньше.
+- Тест: `tests/scene-duration-text-estimate.test.js`.
+
 ## 2026-12-05 — референсы голоса: сверка по CER, «Использовать всё равно», пересчёт (ветка `feat/voice-ref-cer-override`)
 
 Факт: два кандидата диктора (книга `ba_1796217350210`, Whisper small CPU int8) отбракованы
