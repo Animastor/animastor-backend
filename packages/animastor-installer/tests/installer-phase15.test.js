@@ -393,7 +393,7 @@ describe('Phase 1.5 — installer scenarios', () => {
                 ...repoFiles('model-repo:qwen3-tts-12hz-1.7b-base'),
             );
             // VOICE_REFERENCES (2026-11-12): animastor-voice-ref node (subdirectory source) + faster-whisper small
-            env.custom_nodes.push({ directory: 'animastor-voice-ref', repository: 'https://github.com/Animastor/animastor-worker', commit: '6a88ad960e47df9fa6e76e4cce5308d9590297c3' });
+            env.custom_nodes.push({ directory: 'animastor-voice-ref', repository: 'https://github.com/Animastor/animastor-worker', commit: AUDIO().dependencies.find((d) => d.id === 'custom-node:animastor-voice-ref').install.source.commit /* the manifest pin */ });
             env.models.push(...AUDIO().dependencies.filter((d) => d.kind === 'model' && /faster-whisper/.test(d.target_dir))
                 .map((d) => ({ path: `${d.target_dir}/${d.filename}`, size_bytes: d.size_bytes_approx, sha256: d.checksum.value })));
             env.workflows.push(...AUDIO().workflows.artifacts.map((a) => ({ path: `${a.target_dir}/${a.filename}`, sha256: a.baseline_sha256 })));

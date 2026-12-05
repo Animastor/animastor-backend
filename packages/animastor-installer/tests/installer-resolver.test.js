@@ -354,7 +354,7 @@ describe('Compatibility Resolver', () => {
             env.custom_nodes.push({ directory: 'qwen3-tts', commit: '2ee1131' });
             env.models.push(...audioModelFiles());
             // VOICE_REFERENCES (2026-11-12): animastor-voice-ref node (subdirectory source) + faster-whisper small
-            env.custom_nodes.push({ directory: 'animastor-voice-ref', repository: 'https://github.com/Animastor/animastor-worker', commit: '6a88ad960e47df9fa6e76e4cce5308d9590297c3' });
+            env.custom_nodes.push({ directory: 'animastor-voice-ref', repository: 'https://github.com/Animastor/animastor-worker', commit: AUDIO().dependencies.find((d) => d.id === 'custom-node:animastor-voice-ref').install.source.commit /* the manifest pin */ });
             env.models.push(...AUDIO().dependencies.filter((d) => d.kind === 'model' && /faster-whisper/.test(d.target_dir))
                 .map((d) => ({ path: `${d.target_dir}/${d.filename}`, size_bytes: d.size_bytes_approx, sha256: d.checksum.value })));
             env.workflows.push(

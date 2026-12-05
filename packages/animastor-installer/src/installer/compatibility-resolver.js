@@ -56,7 +56,10 @@ const ENTRY_STATUSES = Object.freeze([
     'required', 'installed', 'missing', 'incompatible', 'unused', 'unknown',
 ]);
 
-const ACTIONS = Object.freeze(['install', 'skip', 'review', 'none', 'configure']);
+// 'update' (0.2.15): an installer-copied custom node (subdirectory source with
+// .animastor-source.json) whose commit differs from the manifest pin — replaced
+// by the pinned copy automatically (never a user's git checkout).
+const ACTIONS = Object.freeze(['install', 'skip', 'review', 'none', 'configure', 'update']);
 
 const SHARING_VERDICTS = Object.freeze([
     'shared-compatible', 'shared-conflict', 'requires-isolation', 'unknown',
@@ -464,6 +467,10 @@ function checkCustomNode(dep, env, profiles) {
         if (shaMatch(wantCommit, haveCommit)) {
             return { ...base, status: 'installed', grade: 'canonical-version', action: 'skip', found: describeNodeFound(found), notes };
         }
+        if (isInstallerCopiedNode(dep, found)) {
+            notes.push(`installed by the Animastor installer at ${haveCommit}; the manifest pins ${wantCommit} — updated automatically (the copy is replaced, a backup is kept)`);
+            return { ...base, status: 'installed', grade: 'outdated', action: 'update', expected: wantCommit, found: describeNodeFound(found), notes };
+        }
         notes.push(`installed commit ${haveCommit} differs from manifest pin ${wantCommit}; in 'existing' mode a git-safe checkout is SUGGESTED, never applied automatically`);
         return { ...base, status: 'incompatible', reason: 'version_mismatch', action: 'review', expected: wantCommit, found: describeNodeFound(found), notes };
     }
@@ -473,6 +480,18 @@ function checkCustomNode(dep, env, profiles) {
         notes.push('manifest has no pinned commit for this node yet (TODO) — presence verified only');
     }
     return { ...base, status: 'installed', grade: 'presence', action: 'skip', found: describeNodeFound(found), notes };
+}
+
+/**
+ * 0.2.15: a node the installer itself copied from a repository SUBDIRECTORY
+ * (marker .animastor-source.json, no .git) of the repository the manifest names.
+ * Only such a node is updated automatically; a git checkout (the user's or a
+ * third-party node) stays a review item.
+ */
+function isInstallerCopiedNode(dep, found) {
+    const src = (dep.install && dep.install.source) || {};
+    return !!(found && found.animastor_source === true && src.subdirectory && src.commit
+        && src.repository && found.repository && reposEqual(src.repository, found.repository));
 }
 
 function describeNodeExpectation(dep) {
@@ -1202,6 +1221,7 @@ function resolveInstallation({ manifests, environment = null, mode = 'existing',
     const incompatible = entries.filter((e) => e.status === 'incompatible').length;
     const installPlan = entries.filter((e) => e.action === 'install').map((e) => e.id);
     const configurePlan = entries.filter((e) => e.action === 'configure').map((e) => e.id);
+    const updatePlan = entries.filter((e) => e.action === 'update').map((e) => e.id);
     const customizedWorkflows = entries.filter((e) => e.kind === 'workflow' && e.grade === 'customized').map((e) => e.id);
 
     // Hard invariant of Phase 1: resolver never plans destructive operations.
@@ -1227,6 +1247,7 @@ function resolveInstallation({ manifests, environment = null, mode = 'existing',
             blocking: missingRequired + incompatible,
             install_plan: installPlan,
             configure_plan: configurePlan,
+            update_plan: updatePlan,
             customized_workflows: customizedWorkflows,
         },
         warnings,

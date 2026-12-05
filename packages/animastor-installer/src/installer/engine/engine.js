@@ -700,7 +700,10 @@ async function runInstallation(args) {
             }
         }
         const nodesApproved = !runtimeFatal && nodesStep && nodesStep.action && nodesStep.decision === 'yes';
-        if (!runtimeFatal && (nodesApproved || retryDeps.length > 0)) {
+        // 0.2.15: installer-copied nodes behind the manifest pin are updated
+        // without a question — also when nothing is missing (noop step)
+        const nodeUpdates = (nodesStep && nodesStep.update) || [];
+        if (!runtimeFatal && (nodesApproved || retryDeps.length > 0 || nodeUpdates.length > 0)) {
             const python = platformAdapter.venvPythonBin(path.join(comfyuiRoot, 'venv'));
             // A platform ComfyUI imports with ITS interpreter: pip into
             // <root>/venv is useful only when that is the same Python (0.2.13).
@@ -714,6 +717,7 @@ async function runInstallation(args) {
                     ...(nodesStep || { id: 'custom-nodes', title: 'Custom nodes' }),
                     missing: retryDeps.map((id) => ({ id })),
                     review: [],
+                    update: nodeUpdates,
                 };
             const nodeTorchSpec = pickTorchSpec(manifests, decisions, result.warnings, device);
             const r = await log.step('install custom nodes', () => withBusySync('Installing custom nodes', () => nodes.installCustomNodes(io, {
@@ -772,10 +776,12 @@ async function runInstallation(args) {
         // the dependency gate of the platform's ComfyUI ran BEFORE the clone and
         // could not see it, so it runs again (overlay install + restart, 0.2.13).
         let nodeDepsGate = null;
-        const freshNodes = (result.results.custom_nodes || []).filter((x) => x.status === 'installed' && x.origin === 'installed');
+        // 0.2.15: an UPDATED node (new code, same classes) needs the restart too
+        const freshNodes = (result.results.custom_nodes || []).filter((x) => x.status === 'installed' && (x.origin === 'installed' || x.origin === 'updated'));
+        const updatedNodes = freshNodes.filter((x) => x.origin === 'updated').map((x) => x.directory);
         if (!runtimeFatal && foreignComfy && freshNodes.length > 0 && options.platformNodeDeps) {
             log.info(`checking the Python dependencies of the installed node(s): ${freshNodes.map((x) => x.directory).join(', ')}`);
-            nodeDepsGate = await options.platformNodeDeps(comfyOwner);
+            nodeDepsGate = await options.platformNodeDeps(comfyOwner, { codeChanged: updatedNodes });
             Object.assign(st.installer_options, nodeDepsGate.record);
             for (const e of nodeDepsGate.ownedServices || []) state.addOwnedComponent(st, 'services', e);
             result.results.node_deps_overrides = nodeDepsGate.overrides;

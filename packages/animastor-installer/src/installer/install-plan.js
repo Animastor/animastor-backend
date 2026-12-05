@@ -255,6 +255,10 @@ function buildArtifactStep({ id, title, report, kinds, decisionKey, decisions, m
         kind: 'prompt',
         missing: missing.map((e) => ({ id: e.id, label: entryLabel(e) })),
         review: review.map((e) => ({ id: e.id, label: entryLabel(e), reason: e.reason || e.status, notes: e.notes || [] })),
+        // 0.2.15: installer-copied nodes behind the manifest pin — updated
+        // without a question (the engine runs them even when the step is a noop)
+        update: report.entries.filter((e) => kinds.includes(e.kind) && e.action === 'update')
+            .map((e) => ({ id: e.id, label: entryLabel(e), from: e.found ? e.found.commit : null, to: e.expected || null })),
         ...(stepExtra || {}),
     };
     if (missing.length === 0) {
@@ -730,6 +734,7 @@ function renderPlanText(plan, report, { questions = true, header = true } = {}) 
     const actions = toInstall.filter((e) => !declined.has(e.id)).map(actionLine);
     for (const e of report.entries) {
         if (e.action === 'configure') actions.push(`Configure ${entryLabel(e)} (.env)`);
+        if (e.action === 'update') actions.push(`Update ${entryLabel(e)}: ${String((e.found && e.found.commit) || '?').slice(0, 7)} → ${String(e.expected || '?').slice(0, 7)}`);
     }
     if (actions.length > 0) {
         lines.push('Actions:');

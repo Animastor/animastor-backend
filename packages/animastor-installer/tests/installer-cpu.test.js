@@ -1613,7 +1613,7 @@ collectAsync('25. engine: re-run heals a present-but-broken node (deps retry + m
             '/tmp/comfy/custom_nodes/qwen3-tts/requirements.txt': 'soundfile\nfunasr\n',
             '/tmp/comfy/custom_nodes/animastor-voice-ref/__init__.py': '# node',
             '/tmp/comfy/custom_nodes/animastor-voice-ref/requirements.txt': 'faster-whisper==1.2.1\n',
-            '/tmp/comfy/custom_nodes/animastor-voice-ref/.animastor-source.json': JSON.stringify({ repository: 'https://github.com/Animastor/animastor-worker', commit: '6a88ad960e47df9fa6e76e4cce5308d9590297c3', subdirectory: 'comfyui-nodes/animastor-voice-ref' }),
+            '/tmp/comfy/custom_nodes/animastor-voice-ref/.animastor-source.json': JSON.stringify({ repository: 'https://github.com/Animastor/animastor-worker', commit: require('../ai/install-manifests/audio/qwen-tts.json').dependencies.find((d) => d.id === 'custom-node:animastor-voice-ref').install.source.commit /* the manifest pin */, subdirectory: 'comfyui-nodes/animastor-voice-ref' }),
             '/tmp/comfy/models/whisper/faster-whisper-small/config.json': 'm',
             '/tmp/comfy/models/whisper/faster-whisper-small/model.bin': 'm',
             '/tmp/comfy/models/whisper/faster-whisper-small/tokenizer.json': 'm',
