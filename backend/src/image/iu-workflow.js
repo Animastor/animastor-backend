@@ -66,6 +66,19 @@ async function getSceneDuration(buildId, bookId, chapterId, sceneId) {
         if (result.rows.length > 0 && result.rows[0].duration_sec > 0) return result.rows[0].duration_sec;
     } catch {}
 
+    // Priority 5: estimate from the scene text — no audio of any kind yet (no
+    // file, no placeholder: GET /book no longer creates placeholders since
+    // 37fd376). The players play such a scene as a placeholder on the
+    // storyboard timeline (animastor-docs PLAYER_STATE_MACHINE_DESIGN.md
+    // §«Сцена без готового аудио»); without this every unit got a flat 1 s.
+    // Same heuristic as the placeholder audio length
+    // (placeholder-audio.estimateDurationFromSceneText → estimateSpeechDurationSec).
+    try {
+        const placeholderAudio = require('../services/placeholder-audio');
+        const estimated = await placeholderAudio.estimateDurationFromSceneText(bookId, chapterId, sceneId);
+        if (estimated > 0) return estimated;
+    } catch {}
+
     return 0;
 }
 
