@@ -44,7 +44,7 @@ const KNOWN_KEYS = Object.freeze({
     provenance: ['appearance', 'clothes', 'video_tokens'],
     provenanceEntry: ['origin', 'basis', 'quote', 'chapter_id', 'scene_id', 'unit_id', 'source_offset', 'confidence'],
     voice: ['timbre', 'manner', 'timbre_source', 'reference'],
-    reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256'],
+    reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override'],
     profile: ['baseline', 'quirks', 'reactions'],
     look: ['id', 'label', 'fields', 'image_ref', 'notes', 'evidence'],
     imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note'],
@@ -261,6 +261,9 @@ function checkVoiceReference(report, ref, heroId) {
     if (hasOwn(ref, 'source_timbre_sha256') && (typeof ref.source_timbre_sha256 !== 'string' || !SHA256_RE.test(ref.source_timbre_sha256))) {
         report.schema(`${path}.source_timbre_sha256`, 'must be 64 lowercase hex characters');
     }
+    // a person pinned a candidate that failed the transcript check («Использовать
+    // всё равно», owner's decision 05.12): verification stays "passed", the flag says why
+    if (hasOwn(ref, 'verification_override')) checkBoolean(report, ref.verification_override, `${path}.verification_override`);
     warnUnknownKeys(report, ref, KNOWN_KEYS.reference, path);
 }
 

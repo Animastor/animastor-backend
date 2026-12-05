@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.1 (2026-12-05, unpublished)
+
+Voice reference pinned past a failed transcript check (animastor-docs
+`architecture/VOICE_REFERENCES.md` §5.4, owner's decision 05.12).
+
+- `voice.reference.verification_override` (boolean, stored only when `true`):
+  the automatic check failed and a person pinned the candidate explicitly
+  («Использовать всё равно», `POST …/voice/reference {override: true}`).
+  `verification` stays `passed`, so `isReferenceVerified` is unchanged.
+- Voice port: `referenceProblem` rejects a non-boolean flag;
+  `normaliseReference` / `setCharacterVoiceReference` / `getCharacterVoice`
+  keep it (0.8.0 dropped it silently).
+- Character validator and `animastor.character/1` schema: a known key of
+  `voice.reference` (no `unknown_key` warning), checked as a boolean.
+
 ## 0.8.0 (2026-12-01, unpublished)
 
 A passport is the hero's permanent look (animastor-docs
