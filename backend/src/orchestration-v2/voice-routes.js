@@ -15,7 +15,10 @@
 //                                  — explicit command
 //   DELETE /candidates/:name      delete a candidate (not the pinned one)
 //   GET    /file/:name            the candidate's audio (player)
-//   POST   /reference             {name, locked: true, ref_text?}  pin (select + lock)
+//   POST   /reference             {name, locked: true, ref_text?, override?}  pin (select + lock);
+//                                  a candidate that failed only on the transcript is pinned
+//                                  with override: true («Использовать всё равно»), without it
+//                                  409 candidate_not_verified {overridable}
 //   DELETE /reference             unpin (the candidate file stays)
 //
 // `name` is the candidate's file name inside build_<book>/voices/<hero>/ —
@@ -41,7 +44,7 @@
 const fs = require('fs');
 const voicePort = require('@animastor/vbook-runtime/voice');
 const { isCanonicalHeroId, findHero } = require('@animastor/vbook-runtime/heroes.cjs');
-const { VoiceReferenceError, phraseForVoice, MIN_DURATION_SEC, MAX_DURATION_SEC } = require('../audio/voice-references');
+const { VoiceReferenceError, phraseForVoice, transcriptDiff, isOverridable, MIN_DURATION_SEC, MAX_DURATION_SEC } = require('../audio/voice-references');
 const { singleUpload } = require('../middleware/input-guard');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -189,6 +192,17 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             duration_ms: typeof c.duration_sec === 'number' ? Math.round(c.duration_sec * 1000) : null,
             created_at: c.created_at || null,
             pinned: !!pinnedId && c.candidate_id === pinnedId,
+            // the transcript check (VOICE_REFERENCES.md §5.2): what Whisper heard,
+            // CER against the threshold, word diff for highlighting
+            asr_transcript: typeof c.asr_transcript === 'string' ? c.asr_transcript : null,
+            transcript_cer: typeof c.transcript_cer === 'number' ? c.transcript_cer : null,
+            transcript_cer_max: typeof c.transcript_cer_max === 'number' ? c.transcript_cer_max : null,
+            comparison_policy_version: Number.isInteger(c.comparison_policy_version) ? c.comparison_policy_version : null,
+            transcript_diff: c.source === 'designed' && c.status === 'ready' && typeof c.asr_transcript === 'string'
+                ? transcriptDiff(c.ref_text, c.asr_transcript) : null,
+            // «Использовать всё равно» is offered only where POST /reference {override: true} accepts it
+            overridable: isOverridable(c),
+            verification_override: c.verification_override === true,
         };
         if (c.error) item.error = c.error;
         if (c.error_class) item.error_class = c.error_class;
@@ -213,6 +227,10 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
                 pending: candidates.some((c) => c.status === 'pending'),
                 reference_status: st.status,
                 reference_outdated: voicePort.isReferenceOutdated(v),
+                // the pinned reference was accepted by a person past a failed check
+                // (from the candidate metadata — the hero file keeps it only with
+                // vbook-runtime ≥ 0.8.1)
+                reference_verification_override: !!pinnedId && candidates.some((c) => c.pinned && c.verification_override),
                 design_description: voicePort.voiceDesignDescription(v),
                 phrase,
                 duration_bounds_sec: [MIN_DURATION_SEC, MAX_DURATION_SEC],
@@ -309,14 +327,18 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             if (body.ref_text !== undefined && body.ref_text !== null && typeof body.ref_text !== 'string') {
                 throw new VoiceReferenceError('bad_request', 400, 'ref_text must be a string');
             }
+            if (body.override !== undefined && body.override !== null && typeof body.override !== 'boolean') {
+                throw new VoiceReferenceError('bad_request', 400, 'override must be a boolean');
+            }
             const { bookId, heroId, book } = loadHero(req);
             await requireV2(bookId);
             let reference = null;
+            let overridden = false;
             // point write of this hero: the candidate is checked against the
             // file on disk inside the same synchronous step as the write
             const written = editorModel.heroes(bookId).update(heroId, (hero) => {
                 const one = { manifest: book.manifest, book: book.book, heroes: [hero] };
-                refs().selectCandidate(one, heroId, candId, { refText: body.ref_text });
+                overridden = refs().selectCandidate(one, heroId, candId, { refText: body.ref_text, override: body.override === true }).override;
                 // only a designed reference comes from the timbre text, so only
                 // it remembers the timbre (owner's decision 18.11, step 5)
                 if (hero.voice.reference.source === 'designed') {
@@ -328,8 +350,8 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
                 return hero;
             });
             if (!written) throw new VoiceReferenceError('hero_not_found', 404, `hero ${heroId} not found`);
-            log(`[VOICE-REF] ${bookId}/${heroId}: pinned ${candId} sha=${reference.sha256.slice(0, 12)} source=${reference.source}`);
-            return res.json({ saved: true, book_id: bookId, hero_id: heroId, reference });
+            log(`[VOICE-REF] ${bookId}/${heroId}: pinned ${candId} sha=${reference.sha256.slice(0, 12)} source=${reference.source}${overridden ? ' VERIFICATION OVERRIDE (person)' : ''}`);
+            return res.json({ saved: true, book_id: bookId, hero_id: heroId, reference, verification_override: overridden });
         } catch (err) { return sendError(res, err, 'pin'); }
     });
 

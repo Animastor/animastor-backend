@@ -36,20 +36,73 @@ function v4Book(base, voices) {
 }
 const voiceOf = (book, id) => book.heroes.find((h) => h.id === id).voice;
 
-describe('voice references — strict transcript comparison (policy v1)', () => {
+// The two narrator candidates of 2026-12-05 (book ba_1796217350210, Whisper
+// small CPU int8) that policy 1 rejected and the owner heard as exact.
+const REAL_NARRATIVE = PHRASES.ru.narrative.text;
+const REAL_ASR = Object.freeze({
+    cmxad53h68818c01: 'Вечер опускался на город, медленно и тихо, в окнах зажигался тёплый свет, по мостовой шли редкие прохожие, а где-то вдали звучала не громкая музыка.',
+    cmxad53h70c08a02: 'В вечер опускался на город медленно и тихо, в окнах зажигался теплый свет, по мостовой шли редкие прохожие, а где-то вдали звучала не громкая музыка.',
+});
+
+describe('voice references — transcript comparison (policy 2: CER after normalisation)', () => {
     it('normalises NFC, case, ё→е, punctuation, whitespace', () => {
         expect(vr.normaliseTranscript('  Ёлка, «зелёная»!\n Да…  ')).to.equal('елка зеленая да');
         expect(vr.normaliseTranscript('STRASSE straße')).to.equal('strasse strasse');
-        expect(vr.normaliseTranscript('é')).to.equal(vr.normaliseTranscript('é'));   // NFD vs NFC
+        expect(vr.normaliseTranscript('é')).to.equal(vr.normaliseTranscript('é'));   // NFD vs NFC
     });
-    it('is strict: one different / missing / extra word fails', () => {
+    it('policy 2, threshold 0.05; the result carries cer, max_cer, policy_version', () => {
+        expect(vr.COMPARISON_POLICY_VERSION).to.equal(2);
+        expect(vr.TRANSCRIPT_CER_MAX).to.equal(0.05);
         const p = PHRASES.ru.conversational.text;
-        expect(vr.compareTranscript(p, p.toUpperCase()).passed).to.equal(true);
-        expect(vr.compareTranscript(p, p.replace('окна', 'двери')).passed).to.equal(false);
-        expect(vr.compareTranscript(p, p.split(' ').slice(1).join(' ')).passed).to.equal(false);
-        expect(vr.compareTranscript(p, `${p} да`).passed).to.equal(false);
-        expect(vr.compareTranscript('', '').passed).to.equal(false);
-        expect(vr.compareTranscript(p, p).policy_version).to.equal(vr.COMPARISON_POLICY_VERSION);
+        expect(vr.compareTranscript(p, p.toUpperCase())).to.include({ passed: true, cer: 0, max_cer: 0.05, policy_version: 2 });
+    });
+    it('the two real candidates of 05.12 pass (CER 0.007 and 0.0211); policy 1 rejected both', () => {
+        const a = vr.compareTranscript(REAL_NARRATIVE, REAL_ASR.cmxad53h68818c01);
+        const b = vr.compareTranscript(REAL_NARRATIVE, REAL_ASR.cmxad53h70c08a02);
+        expect(a).to.include({ passed: true, cer: 0.007 });
+        expect(b).to.include({ passed: true, cer: 0.0211 });
+        expect(a.expected_normalised).to.not.equal(a.actual_normalised);
+        expect(b.expected_normalised).to.not.equal(b.actual_normalised);
+    });
+    it('a lost word / clause, an empty or absent transcript fail', () => {
+        const p = REAL_NARRATIVE;
+        expect(vr.compareTranscript(p, p.replace('негромкая ', ''))).to.include({ passed: false, cer: 0.0704 });
+        expect(vr.compareTranscript(p, p.replace(', а где-то вдали звучала негромкая музыка', '')).passed).to.equal(false);
+        const q = PHRASES.ru.conversational.text;
+        expect(vr.compareTranscript(q, q.replace('спокойно ', '')).passed).to.equal(false);
+        expect(vr.compareTranscript(q, `${q} ${q}`).passed).to.equal(false);
+        expect(vr.compareTranscript(q, '').passed).to.equal(false);
+        expect(vr.compareTranscript(q, null)).to.include({ passed: false, cer: 1 });
+        expect(vr.compareTranscript('', '')).to.include({ passed: false, cer: null });
+    });
+    it('the threshold is a parameter of the one core (future auto-reference): maxCer 0 = policy 1 equality', () => {
+        expect(vr.compareTranscript(REAL_NARRATIVE, REAL_ASR.cmxad53h68818c01, { maxCer: 0 }).passed).to.equal(false);
+        expect(vr.compareTranscript(REAL_NARRATIVE, REAL_NARRATIVE.toLowerCase(), { maxCer: 0 }).passed).to.equal(true);
+    });
+    it('transcriptDiff: word diff after normalisation, original spelling kept', () => {
+        expect(vr.transcriptDiff(REAL_NARRATIVE, REAL_ASR.cmxad53h70c08a02).filter((d) => d.op !== 'equal')).to.deep.equal([
+            { op: 'insert', text: 'В' }, { op: 'insert', text: 'не громкая' }, { op: 'delete', text: 'негромкая' },
+        ]);
+        const d = vr.transcriptDiff(REAL_NARRATIVE, REAL_ASR.cmxad53h68818c01);
+        // ё/е, case, commas are not differences; equal runs are merged
+        expect(d.map((x) => x.op)).to.deep.equal(['equal', 'insert', 'delete', 'equal']);
+        expect(d[0].text.startsWith('Вечер опускался на город, медленно')).to.equal(true);
+        expect(d[3]).to.deep.equal({ op: 'equal', text: 'музыка.' });
+        expect(vr.transcriptDiff('где-то там', 'Где-то, там')).to.deep.equal([{ op: 'equal', text: 'Где-то, там' }]);
+        // a split word is shown as it was heard (the CER of a split is one space)
+        expect(vr.transcriptDiff('где-то там', 'где то там').map((x) => x.op)).to.deep.equal(['insert', 'delete', 'equal']);
+        expect(vr.transcriptDiff('a b', '')).to.deep.equal([{ op: 'delete', text: 'a b' }]);
+    });
+    it('isOverridable: ready designed, failed only on the transcript', () => {
+        const base = { status: 'ready', source: 'designed', verification: 'failed' };
+        expect(vr.isOverridable({ ...base, verification_problems: ['transcript_mismatch'] })).to.equal(true);
+        expect(vr.isOverridable({ ...base, verification_problems: ['no_transcript', 'transcript_mismatch'] })).to.equal(true);
+        expect(vr.isOverridable({ ...base, verification_problems: ['transcript_mismatch', 'too_short'] })).to.equal(false);
+        expect(vr.isOverridable({ ...base, verification_problems: ['format'] })).to.equal(false);
+        expect(vr.isOverridable({ ...base, verification_problems: [] })).to.equal(false);
+        expect(vr.isOverridable({ ...base, verification: 'passed', verification_problems: [] })).to.equal(false);
+        expect(vr.isOverridable({ ...base, status: 'pending', verification_problems: ['transcript_mismatch'] })).to.equal(false);
+        expect(vr.isOverridable({ ...base, source: 'uploaded', verification_problems: ['transcript_mismatch'] })).to.equal(false);
     });
     it('template phrases: ru / en / de, both styles, no digits', () => {
         for (const lang of ['ru', 'en', 'de']) {
@@ -130,8 +183,93 @@ describe('voice references — WAV, paths, sha256, status', () => {
         expect(good).to.include({ verification: 'passed', transcript_match: true, seed: good.seed, phrase_version: 1 });
         expect(good.words).to.have.length(1);
         expect(() => svc.selectCandidate(book, 'anna', units[0].unit_key)).to.throw().with.property('code', 'candidate_not_verified');
-        const ref = svc.selectCandidate(book, 'anna', units[1].unit_key);
+        const { reference: ref, override } = svc.selectCandidate(book, 'anna', units[1].unit_key);
+        expect(override).to.equal(false);
         expect(ref).to.include({ ref_text: phrase, locked: true, verification: 'passed', source: 'designed', sha256: good.sha256 });
+    });
+
+    // policy 1 metadata exactly as the node 1.1.0 + backend wrote it on 05.12
+    function writeV1Candidate(svc, voiceId, candId, extra = {}) {
+        const wav = toneWav(15);
+        const p = svc.paths.candidateWav('build_b', voiceId, candId);
+        fs.mkdirSync(path.dirname(p), { recursive: true });
+        fs.writeFileSync(p, wav);
+        const meta = {
+            candidate_id: candId, character_id: voiceId, book_id: 'b', source: 'designed', status: 'ready',
+            created_at: '2026-12-05T12:02:41.755Z', model: 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign', seed: 142604444477409,
+            language: 'Russian', phrase_id: 'ru-narrative-1', phrase_version: 1, ref_text: REAL_NARRATIVE,
+            comparison_policy_version: 1, file: `voices/${voiceId}/${candId}.wav`, sha256: vr.sha256(wav), bytes: wav.length,
+            duration_sec: 15, asr_transcript: REAL_ASR[candId] || REAL_ASR.cmxad53h68818c01,
+            verification_model: 'faster-whisper-small', transcript_match: false,
+            verification: 'failed', verification_problems: ['transcript_mismatch'], ...extra,
+        };
+        fs.writeFileSync(svc.paths.candidateJson('build_b', voiceId, candId), JSON.stringify(meta));
+        return meta;
+    }
+
+    it('recheck: candidates checked by policy 1 are compared again (no synthesis) and become usable', () => {
+        const logs = [];
+        const svc = vr.createVoiceReferences({ outputDir: out, log: (l) => logs.push(l) });
+        const book = v4Book({ manifest: { build_id: 'build_b' }, book: { language: 'ru' } }, { narrator: { timbre: 'Deep.' } });
+        writeV1Candidate(svc, 'narrator', 'cmxad53h68818c01');
+        writeV1Candidate(svc, 'narrator', 'cmxad53h70c08a02', { created_at: '2026-12-05T12:02:41.756Z' });
+        // a policy-1 candidate that also is too short stays failed (only the transcript part is rechecked)
+        writeV1Candidate(svc, 'narrator', 'cshort', { created_at: '2026-12-05T12:02:41.757Z', duration_sec: 2, verification_problems: ['too_short', 'transcript_mismatch'] });
+        const list = svc.listCandidates(book, 'narrator');
+        const by = Object.fromEntries(list.map((c) => [c.candidate_id, c]));
+        expect(by.cmxad53h68818c01).to.include({ verification: 'passed', transcript_match: true, transcript_cer: 0.007, transcript_cer_max: 0.05, comparison_policy_version: 2, rechecked_from_policy_version: 1 });
+        expect(by.cmxad53h70c08a02).to.include({ verification: 'passed', transcript_cer: 0.0211, comparison_policy_version: 2 });
+        expect(by.cmxad53h70c08a02.verification_problems).to.deep.equal([]);
+        expect(by.cshort.verification).to.equal('failed');
+        expect(by.cshort.verification_problems).to.deep.equal(['too_short']);
+        // written to disk once: the next read does not recheck again
+        const disk = JSON.parse(fs.readFileSync(svc.paths.candidateJson('build_b', 'narrator', 'cmxad53h68818c01'), 'utf8'));
+        expect(disk).to.include({ comparison_policy_version: 2, verification: 'passed', rechecked_from_policy_version: 1 });
+        expect(disk.rechecked_at).to.be.a('string');
+        const n = logs.filter((l) => l.includes('recheck')).length;
+        expect(n).to.equal(3);
+        svc.listCandidates(book, 'narrator');
+        expect(logs.filter((l) => l.includes('recheck')).length).to.equal(n);
+        // pinning now works without any override
+        const { reference, override } = svc.selectCandidate(book, 'narrator', 'cmxad53h68818c01');
+        expect(override).to.equal(false);
+        expect(reference).to.include({ verification: 'passed', candidate_id: 'cmxad53h68818c01', ref_text: REAL_NARRATIVE });
+        // the pin path rechecks too (a candidate never listed since the upgrade)
+        delete voiceOf(book, 'narrator').reference;
+        writeV1Candidate(svc, 'narrator', 'cfresh');
+        expect(svc.selectCandidate(book, 'narrator', 'cfresh').override).to.equal(false);
+    });
+
+    it('override: 409 without the flag, explicit override pins a transcript-only failure; format / duration never', () => {
+        const svc = vr.createVoiceReferences({ outputDir: out });
+        const book = v4Book({ manifest: { build_id: 'build_b' }, book: { language: 'ru' } }, { narrator: { timbre: 'Deep.' } });
+        const lost = REAL_NARRATIVE.replace(', а где-то вдали звучала негромкая музыка', '');
+        writeV1Candidate(svc, 'narrator', 'cbad', { comparison_policy_version: 2, asr_transcript: lost });
+        writeV1Candidate(svc, 'narrator', 'clong', { comparison_policy_version: 2, verification_problems: ['too_long', 'transcript_mismatch'] });
+        expect(() => svc.selectCandidate(book, 'narrator', 'cbad')).to.throw().that.satisfies((e) =>
+            e.status === 409 && e.code === 'candidate_not_verified' && e.details.overridable === true);
+        expect(() => svc.selectCandidate(book, 'narrator', 'cbad', { override: 'true' })).to.throw().with.property('code', 'candidate_not_verified');
+        expect(voiceOf(book, 'narrator')).to.not.have.property('reference');
+        expect(() => svc.selectCandidate(book, 'narrator', 'clong', { override: true })).to.throw().that.satisfies((e) =>
+            e.status === 409 && e.code === 'candidate_not_overridable' && e.details.overridable === false);
+        const { reference, override } = svc.selectCandidate(book, 'narrator', 'cbad', { override: true });
+        expect(override).to.equal(true);
+        expect(reference).to.include({ verification: 'passed', locked: true, candidate_id: 'cbad', ref_text: REAL_NARRATIVE });
+        expect(svc.referenceStatus(book, 'narrator').status).to.equal('ok');
+        const meta = JSON.parse(fs.readFileSync(svc.paths.candidateJson('build_b', 'narrator', 'cbad'), 'utf8'));
+        expect(meta).to.include({ verification: 'failed', verification_override: true });
+        expect(meta.verification_override_problems).to.deep.equal(['transcript_mismatch']);
+        expect(meta.verification_override_at).to.be.a('string');
+        // the hero file keeps the flag only with a runtime that knows it (≥ 0.8.1);
+        // never an unknown key in any version
+        const port = require('@animastor/vbook-runtime/voice');
+        const probe = v4Book({}, { narrator: {} });
+        port.setCharacterVoiceReference(probe, 'narrator', { ...voiceOf(book, 'narrator').reference, verification_override: true });
+        const portKeepsFlag = voiceOf(probe, 'narrator').reference.verification_override === true;
+        const raw = voiceOf(book, 'narrator').reference;
+        if (portKeepsFlag) expect(raw.verification_override).to.equal(true);
+        else expect(raw).to.not.have.property('verification_override');
+        expect(port.isReferenceVerified(raw)).to.equal(true);
     });
 
     it('uploaded sample: stored under uploads/, transcribe job with input file, ref_text = ASR proposal or the user text', () => {
@@ -150,7 +288,7 @@ describe('voice references — WAV, paths, sha256, status', () => {
         fs.writeFileSync(p, withInfo(toneWav(6), { asr_transcript: 'Слова из образца.' }));
         const c = svc.onCandidatePlaced({ book_id: 'b', build_id: 'build_b', scene_id: 'anna', unit_key: scope.candidate_id, job_id: 'j' }, p);
         expect(c).to.include({ source: 'uploaded', ref_text: 'Слова из образца.', ref_text_source: 'asr', verification: 'passed' });
-        const ref = svc.selectCandidate(book, 'anna', scope.candidate_id, { refText: 'Слова из образца, исправленные.' });
+        const { reference: ref } = svc.selectCandidate(book, 'anna', scope.candidate_id, { refText: 'Слова из образца, исправленные.' });
         expect(ref).to.include({ source: 'uploaded', ref_text: 'Слова из образца, исправленные.', seed: null, model: null });
     });
 

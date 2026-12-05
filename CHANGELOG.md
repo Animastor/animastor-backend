@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-05 — референсы голоса: сверка по CER, «Использовать всё равно», пересчёт (ветка `feat/voice-ref-cer-override`)
+
+Факт: два кандидата диктора (книга `ba_1796217350210`, Whisper small CPU int8) отбракованы
+`transcript_mismatch`, владелец прослушал — текст точный. Расхождения: «не громкая» вместо «негромкая»
+(в обоих), лишнее «В» в начале одного; CER 0.007 и 0.021. Нормативно — `animastor-docs`
+`architecture/VOICE_REFERENCES.md` §5.2, §5.4; отчёт `reports/2026-12-05/voice-ref-mismatch-override.md`.
+
+- `audio/voice-references.js`: `COMPARISON_POLICY_VERSION` 2 — совпадение = CER после нормализации
+  ≤ `TRANSCRIPT_CER_MAX` 0.05 (было: равенство). Одно ядро `compareTranscript(expected, actual, {maxCer})`
+  для ручных кандидатов, пересчёта и будущего автореференса; `transcriptDiff` — пословный diff для UI.
+  В метаданных кандидата — `transcript_cer`, `transcript_cer_max`, `comparison_policy_version`.
+- Пересчёт без синтеза: готовый designed-кандидат со старой политикой сверяется заново из сохранённых
+  `ref_text` + `asr_transcript` при чтении списка и перед закреплением (`rechecked_from_policy_version`,
+  `rechecked_at`); прочие проблемы (format, длительность) сохраняются.
+- `POST …/voice/reference {override: true}` — закрепить кандидата, не прошедшего только сверку текста
+  (`transcript_mismatch` / `no_transcript`); без флага — 409 `candidate_not_verified` (+ `overridable`),
+  формат и длительность — 409 `candidate_not_overridable`. Override пишется в метаданные кандидата
+  (`verification_override*`) и передаётся порту как `reference.verification_override` (vbook-runtime 0.8.0
+  его отбрасывает, ≥ 0.8.1 хранит). Ответ пина — `verification_override`.
+- `GET …/voice/candidates`: у кандидата `asr_transcript`, `transcript_cer`, `transcript_cer_max`,
+  `comparison_policy_version`, `transcript_diff`, `overridable`, `verification_override`; в ответе —
+  `reference_verification_override`.
+
 ## 2026-12-05 — референсы голоса: faster-whisper на CPU, установщик 0.2.15, сбой кандидата (ветка `fix/installer-0215-voice-ref`)
 
 Факт: на V100 (sm_70) CUDA-путь faster-whisper в ноде `animastor-voice-ref` ронял весь ComfyUI
