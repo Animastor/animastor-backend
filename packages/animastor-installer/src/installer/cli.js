@@ -1036,6 +1036,7 @@ async function cmdBoot(flags, { io = createRealIo(), spawn = require('child_proc
             hubUrl: resolveHubUrl(flags),
             manifests: recordedManifests(io, flags),
             boot: true,
+            nodeBin: execPath,
             // the platform's startup script waits for this process: a
             // blackholed network must not stall it for the doctor timeout
             timeoutMs: 8000,
@@ -1116,21 +1117,33 @@ function recordedManifests(io, flags) {
  */
 async function preflightSelfUpdateFromHub(io, {
     flags = {}, statePath = null, workerDir = null, hubUrl = null, manifests = [], logger = null,
-    boot = false, timeoutMs = undefined,
+    boot = false, timeoutMs = undefined, nodeBin = process.execPath,
 } = {}) {
     const skip = (reason) => ({ status: 'skipped', reason, notes: [], hub: null, decision: null, cliPath: null, version: null });
     if (flags['no-self-update']) return skip('--no-self-update');
     if (process.env[hubSelfUpdateMod.SELF_UPDATE_ENV]) return skip(`already updated in this run (${hubSelfUpdateMod.SELF_UPDATE_ENV})`);
-    const res = await hubSelfUpdateMod.hubSelfUpdate(io, {
-        hubUrl,
-        ownVersion: ownVersion(),
-        bundleVersion: workerDir ? workerMod.readPkgVersion(io, workerDir) : null,
-        manifests,
-        statePath,
-        persistentDir: persistentInstallerDir(flags),
-        nodeBin,
-        timeoutMs,
-    });
+    let res;
+    try {
+        res = await hubSelfUpdateMod.hubSelfUpdate(io, {
+            hubUrl,
+            ownVersion: ownVersion(),
+            bundleVersion: workerDir ? workerMod.readPkgVersion(io, workerDir) : null,
+            manifests,
+            statePath,
+            persistentDir: persistentInstallerDir(flags),
+            nodeBin: nodeBin || process.execPath,
+            timeoutMs,
+        });
+    } catch (err) {
+        // Installer 0.2.17 — the self-update is advisory: ANY error in it
+        // (0.2.16 on 05.12: a ReferenceError here killed every doctor/boot)
+        // leaves the run on the local version with a warning.
+        const reason = (err && err.message) || String(err);
+        res = {
+            status: 'failed', reason, hub: null, decision: null, cliPath: null, version: null, manifest_revision: null,
+            notes: [{ level: 'warn', text: `hub self-update failed: ${reason} — continuing with the local installer ${ownVersion() || 'unknown'}` }],
+        };
+    }
     // The boot path writes its own log lines (its stdout is bootstrap.log);
     // with a logger the lines go through the run's renderer.
     for (const n of res.notes || []) {
@@ -1342,8 +1355,11 @@ function createScreen() {
     });
 }
 
-async function cmdInstall(flags, { doctor = false } = {}) {
-    const realIo = createRealIo();
+async function cmdInstall(flags, { doctor = false, io: injectedIo = null, reexec = reexecCli, stopAfterHubPreflight = false } = {}) {
+    // io / reexec / stopAfterHubPreflight: test seams (0.2.17) — the doctor
+    // path up to and including the hub self-update runs for real against a
+    // fake hub; nothing else of the run is reached when stopping there.
+    const realIo = injectedIo || createRealIo();
     // doctor = the same idempotent install for the RECORDED installation:
     // profiles come from install-state.json unless given explicitly. The
     // recorded MODE is not applied: the mode follows the machine (see
@@ -1392,16 +1408,21 @@ async function cmdInstall(flags, { doctor = false } = {}) {
     // adopted and this command line is re-executed in that version; offline,
     // the local version runs and the result says so (live 05.12: doctor on a
     // node ran 0.2.14 while the hub served 0.2.15 — nothing was updated).
+    // The node binary of this run: the hub preflight, the tools preflight and
+    // the worker get the same one (0.2.17).
+    const runNodeBin = (probeMod.pickNodeBinary(realIo) || {}).bin || null;
     if (doctor && !dryRun) {
         const selfUpdate = await preflightSelfUpdateFromHub(realIo, {
             flags, statePath, workerDir, hubUrl, manifests: loadedManifests, logger, boot,
+            nodeBin: runNodeBin || process.execPath,
         });
         if (selfUpdate.status === 'updated' && selfUpdate.cliPath) {
             // The code of this process is already loaded: the adopted version
             // must run the command.
-            await reexecCli({ cliPath: selfUpdate.cliPath });
-            return;
+            await reexec({ cliPath: selfUpdate.cliPath });
+            return { hubPreflight: selfUpdate, reexec: true };
         }
+        if (stopAfterHubPreflight) return { hubPreflight: selfUpdate, reexec: false };
     }
 
     const hubVersion = doctor
@@ -1426,7 +1447,7 @@ async function cmdInstall(flags, { doctor = false } = {}) {
     // Tools + bundle of THIS version before anything can stop the run (0.2.5).
     const preflight = await preflightSelfUpdate(realIo, {
         flags, statePath, root, workerDir, hubUrl, repoRoot, manifests: loadedManifests, logger, dryRun,
-        nodeBin: (probeMod.pickNodeBinary(realIo) || {}).bin || null,
+        nodeBin: runNodeBin,
     });
     const withPre = (res) => ({ ...res, preflight });
 
@@ -2463,8 +2484,8 @@ async function cmdLogs(flags) {
     });
 }
 
-async function cmdDoctor(flags) {
-    return cmdInstall(flags, { doctor: true });
+async function cmdDoctor(flags, deps = {}) {
+    return cmdInstall(flags, { ...deps, doctor: true });
 }
 
 // ---------------------------------------------------------------------------

@@ -338,7 +338,7 @@ describe('0.2.16 H6 wiring in cmdInstall/cmdBoot', () => {
             const at = body.indexOf(marker);
             assert.ok(at > hubAt, `${marker} comes after the hub preflight`);
         }
-        const reexecAt = body.indexOf('await reexecCli({ cliPath: selfUpdate.cliPath');
+        const reexecAt = body.indexOf('await reexec({ cliPath: selfUpdate.cliPath');
         assert.ok(reexecAt > hubAt, 'the adopted version runs the command line');
         const guard = body.slice(Math.max(0, hubAt - 200), hubAt + 60);
         assert.ok(/doctor && !dryRun/.test(guard), guard);
@@ -404,7 +404,7 @@ describe('0.2.16 H7 no loop, opt-out', () => {
         assert.strictEqual(parsed.flags['no-self-update'], true);
     });
 
-    it('H7c: the version is 0.2.16', () => {
-        assert.strictEqual(pkg.version, '0.2.16');
+    it('H7c: the version is 0.2.17 (hotfix of 0.2.16)', () => {
+        assert.strictEqual(pkg.version, '0.2.17');
     });
 });
