@@ -425,6 +425,8 @@ describe('C13: golden fixtures (extraction baseline)', () => {
             'no-explicit-chapters-ru',
             'russian-titled-body',
             'english-chapters-en',
+            'parts-ru',
+            'number-forms-ru',
         ]);
     });
 
