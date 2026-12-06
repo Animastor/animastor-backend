@@ -19,7 +19,7 @@ const crypto = require('crypto');
 
 const {
     GenError, withTx, isUuid, notifyProgress, verifyUploadToken, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS, isAutoVoiceUnit,
 } = require('./util');
 const { checkLane } = require('./ports');
 const { msBetween } = require('./log');
@@ -97,10 +97,19 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         let job = null;
         let out = null;
         const r = await withTx(pool, async (client) => {
+            // lock order of acceptance / cancel: the linked commands first, then the job
+            const cmds = (await client.query(
+                `SELECT c.* FROM gen_commands c JOIN gen_command_jobs l ON l.command_id = c.command_id
+                 WHERE l.job_id = $1 ORDER BY c.created_at, c.command_id FOR SHARE OF c`, [jobId])).rows;
             job = (await client.query('SELECT * FROM gen_jobs WHERE job_id = $1 FOR UPDATE', [jobId])).rows[0];
             if (!job) return { status: 404, code: 'not_found' };
             if (job.status !== 'running' || job.attempt !== attempt) return { status: 409, code: 'stale_attempt' };
             out = await failAttemptTx(client, job, cls, why);
+            // 2.1.0: an auto voice reference failed for good — the waiting audio is re-planned
+            // now (next candidate, or the scenes skipped with a reason), in this transaction
+            if (out.status === 'failed' && isAutoVoiceUnit(job)) {
+                out.stage_jobs_created = await transitions(client, cmds, { ...job, status: 'failed' });
+            }
             return { status: 200, job_status: out.status, retry: out.retry };
         });
         // О3, after commit: `error` for every failed attempt, `requeue` when it goes back to the queue
@@ -326,6 +335,49 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
     }
 
     /**
+     * 2.1.0 — the voice stage (AUTO_VOICE_REFERENCE.md): an auto voice_reference job is
+     * finished (accepted — the host has pinned the reference or not in onArtifactPlaced —
+     * or failed for good). Every active command waiting for it (linked, not a
+     * voice_reference command, with the audio layer enabled) re-plans ITS audio scope on
+     * this transaction with ctx.afterVoice = the voice: the host returns the chunks of the
+     * scenes that can be voiced now, the next candidate of the series, and the scenes
+     * skipped with a reason. Each command is planned on its own scope; the live-job unique
+     * index joins what two commands both plan. A planner error is logged, never thrown:
+     * it would roll back the acceptance / failure of the job.
+     */
+    async function voiceStage(client, active, job) {
+        let created = 0;
+        for (const c of active) {
+            if (c.kind === 'voice_reference' || !c.layers.includes('audio')) continue;
+            if (!(await ports.isLayerEnabled(c.book_id, 'audio'))) continue;
+            let plan;
+            try {
+                await client.query('SAVEPOINT voice_stage');
+                plan = normalisePlan(await ports.planUnits(
+                    { bookId: c.book_id, workspaceId: c.workspace_id, userId: c.user_id },
+                    c.scope, 'audio', { db: client, kind: c.kind, afterVoice: job.scene_id }), 'audio');
+                await client.query('RELEASE SAVEPOINT voice_stage');
+            } catch (err) {
+                await client.query('ROLLBACK TO SAVEPOINT voice_stage');
+                genLog.event('error', {
+                    book_id: job.book_id, command_id: c.command_id, job_id: job.job_id, kind: job.kind, unit_key: job.unit_key,
+                    code: 'voice_stage_plan_failed', error: String((err && err.message) || err).slice(0, 300),
+                });
+                continue;
+            }
+            const units = plan.units.filter((u) => u && (u.kind === 'audio_chunk' || isAutoVoiceUnit(u))
+                && typeof u.chapter_id === 'string' && u.chapter_id && typeof u.scene_id === 'string' && u.scene_id
+                && typeof u.unit_key === 'string' && u.unit_key && typeof u.build_id === 'string' && u.build_id
+                && u.input && typeof u.input === 'object')
+                .map((u) => ({ ...u, input: { ...u.input, scene_hash: u.scene_hash ?? u.input.scene_hash ?? null } }));
+            created += await insertStageJobs(client, [c], units);
+            if (plan.waits.length) await linkSceneLive(client, [c.command_id], c.book_id, plan.waits, ['voice_reference']);
+            if (plan.skipped.length) await recordSkips(client, [c.command_id], plan.skipped);
+        }
+        return created;
+    }
+
+    /**
      * §6.3: a next stage is created only if at least one command linked to the finished job is
      * active, has the layer and the layer is enabled; the new job is linked to all such commands.
      *   audio_chunk (last of the scene) → audio_merge  — commands with audio, and (1.3.0) video
@@ -334,6 +386,8 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
      *   audio_merge                     → video stage   — commands with video (1.3.0)
      *   video_group (last of the plan)  → video_merge   — by input.merge_parts (1.3.0) or, without
      *                                                    it, every linked group of the scene
+     *   voice_reference auto-…          → voice stage   — audio commands waiting for the voice (2.1.0);
+     *                                                    also on the final failure (failAttempt)
      */
     async function transitions(client, cmds, job) {
         const active = cmds.filter((c) => c.status === 'active');
@@ -352,6 +406,7 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         });
         const sceneUnit = (kind, input) => ({ chapter_id: job.chapter_id, scene_id: job.scene_id, kind, unit_key: 'scene', build_id: job.build_id, input });
 
+        if (isAutoVoiceUnit(job)) return voiceStage(client, active, job);   // 2.1.0
         if (job.kind === 'audio_chunk') {
             const q = await pick(['audio', 'video'], 'audio');
             if (!q.length) return 0;

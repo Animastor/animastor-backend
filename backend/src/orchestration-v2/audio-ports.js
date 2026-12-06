@@ -5,8 +5,9 @@
 // logic is copied here:
 //   planUnits     ← vbook-runtime collectScenes + audio/segments.buildSegments
 //                   + audio/generation.buildMergedDialogueWorkflow / buildSegmentWorkflow;
-//                   every voice the scope needs must have a locked reference
-//                   (audio/voice-references.requireReferences → 409 voice_reference_required)
+//                   every voice the scope needs has a locked reference, or the command makes
+//                   one first (AUTO_VOICE_REFERENCE.md: auto voice_reference units; the scenes
+//                   of that voice follow in the core's voice stage, ctx.afterVoice)
 //   inputFiles    ← the voice references of the chunk (VOICE_REFERENCES.md)
 //   buildPayload  ← the workflow snapshot taken by planUnits (input.workflow_json)
 //   artifactPath  ← @animastor/generation artifactNaming + audio/helpers.getOutputPath
@@ -31,6 +32,7 @@ function collectUnits(book) {
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { VoiceReferenceError, AUTO_SERIES_PER_DAY } = require('../audio/voice-references');
 
 function deps(overrides = {}) {
     return {
@@ -51,6 +53,8 @@ function deps(overrides = {}) {
         artifactNaming: overrides.artifactNaming || require('@animastor/generation').artifactNaming,
         // VOICE_REFERENCES.md: locked voice references → worker input files
         voiceRefs: overrides.voiceRefs || null,
+        // AUTO_VOICE_REFERENCE.md: the VoiceDesign workflow of an auto candidate
+        provider: overrides.provider || require('@animastor/generation').comfyuiProvider,
     };
 }
 
@@ -120,27 +124,129 @@ function createAudioPorts(opts = {}) {
         }));
     }
 
-    async function planUnits(bookRef, scope, layer) {
+    /**
+     * The audio plan of a scope (AUTO_VOICE_REFERENCE.md, owner's decisions 06.12).
+     * Every voice the scope needs is classified (voiceRefs.classifyVoice):
+     *   ok     → its scenes are planned now;
+     *   auto   → no reference: the command makes one — an auto voice_reference unit
+     *            (`auto-<series>-<n>`), or joins the live one (waits: chapter '_voices');
+     *            the scenes of the voice are planned by the core's voice stage after the
+     *            auto job (ctx.afterVoice);
+     *   broken → 409 voice_reference_required {character_ids, reasons} (В6).
+     * At creation a voice whose series are used up (AUTO_SERIES_PER_DAY in 24 h for its
+     * description) → 409 auto_exhausted (В8). In the voice stage (ctx.afterVoice) no new
+     * series starts: the scenes of a voice whose series ended without a pin are skipped
+     * (skipped_voice_auto_failed, В2); the next candidate of a series is planned.
+     * The whole result is {units, waits, skipped} (core ≥ 2.1.0).
+     */
+    async function planUnits(bookRef, scope, layer, ctx = {}) {
         if (layer !== 'audio') return [];
         const loadedBook = d.book.loadBook(bookRef.bookId);
         if (!loadedBook) throw Object.assign(new Error(`book ${bookRef.bookId} not found`), { status: 404 });
         const buildId = loadedBook.manifest?.build_id || 'default';
         if (!d.voiceRefs) throw new Error('audio-ports: deps.voiceRefs is required (voice references)');
+        const after = ctx && typeof ctx.afterVoice === 'string' ? ctx.afterVoice : null;
         const scenes = [];
         const needed = new Set();
         for (const s of d.book.collectScenes(loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             const segList = d.segments.buildSegments(s);
-            for (const id of d.generation.requiredVoiceIds(segList, s, loadedBook)) needed.add(id);
-            scenes.push({ s, segList });
+            const voices = d.generation.requiredVoiceIds(segList, s, loadedBook);
+            if (after && !voices.includes(after)) continue;      // the voice stage: only the scenes of that voice
+            for (const id of voices) needed.add(id);
+            scenes.push({ s, segList, voices });
         }
-        // one 409 voice_reference_required listing EVERY voice the scope needs —
-        // no work is created while a single reference is missing (no fallback)
-        d.voiceRefs.requireReferences(loadedBook, [...needed]);
-        const out = [];
-        for (const { s, segList } of scenes) out.push(...sceneUnits(loadedBook, s, bookRef.bookId, buildId, segList));
-        log(`[ORCH-V2] planUnits ${bookRef.bookId} scope=${scope.level}${scope.level === 'scenes' ? `[${scope.scene_ids.length}]` : ''}${scope.chapter_id ? '/' + scope.chapter_id : ''}${scope.scene_id ? '/' + scope.scene_id : ''}: ${out.length} audio chunk(s)`);
+        if (!ctx || !ctx.db) {
+            // no transaction to read the series from (core < 2.1.0 or a direct call): the 409 of before
+            d.voiceRefs.requireReferences(loadedBook, [...needed]);
+            const out = [];
+            for (const { s, segList } of scenes) out.push(...sceneUnits(loadedBook, s, bookRef.bookId, buildId, segList));
+            return out;
+        }
+
+        // voice id → ok | broken | wait (live auto job) | plan (an auto candidate) | failed (series over)
+        const state = new Map();
+        const broken = {};
+        const exhausted = {};
+        const autoUnits = [];
+        const waits = [];
+        for (const id of needed) {
+            const c = d.voiceRefs.classifyVoice(loadedBook, id);
+            if (c.kind === 'ok') { state.set(id, 'ok'); continue; }
+            if (c.kind === 'broken') { state.set(id, 'broken'); broken[id] = c.status; continue; }
+            const a = await d.voiceRefs.autoState(ctx.db, loadedBook, bookRef.bookId, id);
+            let next = null;
+            if (a.live) {
+                state.set(id, 'wait');
+                waits.push({ chapter_id: d.voiceRefs.VOICES_CHAPTER, scene_id: id });
+                continue;
+            }
+            if (a.next) next = a.next;
+            else if (!after && a.series_in_window < AUTO_SERIES_PER_DAY) next = { series: a.new_series, n: 1 };
+            else if (!after) { state.set(id, 'failed'); exhausted[id] = 'auto_exhausted'; continue; }
+            if (after && !a.next) { state.set(id, 'failed'); continue; }
+            const u = next && d.voiceRefs.planAutoCandidate(loadedBook, bookRef.bookId, id, next, d.provider);
+            if (!u) { state.set(id, 'failed'); continue; }
+            autoUnits.push(u);
+            state.set(id, 'plan');
+        }
+        if (!after) {
+            if (Object.keys(broken).length) {
+                const ids = Object.keys(broken);
+                throw new VoiceReferenceError('voice_reference_required', 409,
+                    `voice reference unusable for: ${ids.join(', ')}`, { character_ids: ids, reasons: broken });
+            }
+            if (Object.keys(exhausted).length) {
+                const ids = Object.keys(exhausted);
+                throw new VoiceReferenceError('auto_exhausted', 409,
+                    `automatic voice reference failed ${AUTO_SERIES_PER_DAY} times today for: ${ids.join(', ')} — pin a voice in the hero card or press «Создать заново»`,
+                    { character_ids: ids, reasons: exhausted, series_per_day: AUTO_SERIES_PER_DAY });
+            }
+        }
+        const out = { units: [], waits, skipped: [] };
+        let waiting = 0;
+        for (const { s, segList, voices } of scenes) {
+            const st = voices.map((v) => state.get(v));
+            if (st.every((x) => x === 'ok')) { out.units.push(...sceneUnits(loadedBook, s, bookRef.bookId, buildId, segList)); continue; }
+            if (st.includes('broken')) { out.skipped.push({ chapter_id: s.chapter_id, scene_id: s.scene_id, reason: d.voiceRefs.SKIP_REFERENCE_BROKEN }); continue; }
+            if (st.includes('failed')) { out.skipped.push({ chapter_id: s.chapter_id, scene_id: s.scene_id, reason: d.voiceRefs.SKIP_AUTO_FAILED }); continue; }
+            waiting += 1;                                         // planned by the voice stage
+        }
+        out.units.push(...autoUnits);
+        const chunks = out.units.length - autoUnits.length;
+        log(`[ORCH-V2] planUnits ${bookRef.bookId} scope=${scope.level}${scope.level === 'scenes' ? `[${scope.scene_ids.length}]` : ''}${scope.chapter_id ? '/' + scope.chapter_id : ''}${scope.scene_id ? '/' + scope.scene_id : ''}${after ? ` after voice ${after}` : ''}: ${chunks} audio chunk(s)${autoUnits.length ? `, auto voice ${autoUnits.map((u) => `${u.scene_id}/${u.unit_key}`).join(' ')}` : ''}${waits.length ? `, joins ${waits.map((w) => w.scene_id).join(' ')}` : ''}${waiting ? `, ${waiting} scene(s) wait for a voice` : ''}${out.skipped.length ? `, ${out.skipped.length} skipped` : ''}`);
         return out;
+    }
+
+    /**
+     * AUTO_VOICE_REFERENCE.md §7 (owner's decision В9) — computed on read, nothing stored:
+     * the scenes that use `voiceId` and have READY audio of this build whose scene_hash is
+     * not the hash of the current content (another reference, timbre, text …). Such a scene
+     * would be voiced again by «missing»; the card offers «Перегенерировать N сцен»
+     * (audio, plus video when that scene's video is ready). A scene whose current hash
+     * cannot be computed (another voice has no usable reference) is not listed.
+     */
+    async function staleScenes(db, bookId, voiceId) {
+        const loadedBook = d.book.loadBook(bookId);
+        if (!loadedBook) throw Object.assign(new Error(`book ${bookId} not found`), { status: 404 });
+        const buildId = loadedBook.manifest?.build_id || 'default';
+        const rows = (await db.query(
+            `SELECT chapter_id, scene_id, asset_type, scene_hash FROM scene_assets
+             WHERE book_id = $1 AND build_id = $2 AND status = 'ready' AND asset_type IN ('audio', 'video')`, [bookId, buildId])).rows;
+        const key = (c, sc) => `${c}\u0000${sc}`;
+        const audio = new Map(rows.filter((r) => r.asset_type === 'audio').map((r) => [key(r.chapter_id, r.scene_id), r.scene_hash]));
+        const video = new Set(rows.filter((r) => r.asset_type === 'video').map((r) => key(r.chapter_id, r.scene_id)));
+        const scenes = [];
+        for (const s of d.book.collectScenes(loadedBook)) {
+            if (!s.chapter_id || !s.scene_id || !audio.has(key(s.chapter_id, s.scene_id))) continue;
+            const segList = d.segments.buildSegments(s);
+            if (!d.generation.requiredVoiceIds(segList, s, loadedBook).includes(voiceId)) continue;
+            let current = null;
+            try { const u = sceneUnits(loadedBook, s, bookId, buildId, segList); current = u.length ? u[0].scene_hash : null; } catch (_) { current = null; }
+            if (!current || current === audio.get(key(s.chapter_id, s.scene_id))) continue;
+            scenes.push({ chapter_id: s.chapter_id, scene_id: s.scene_id, video_ready: video.has(key(s.chapter_id, s.scene_id)) });
+        }
+        return { book_id: bookId, hero_id: voiceId, count: scenes.length, scenes };
     }
 
     async function buildPayload(job) {
@@ -237,7 +343,7 @@ function createAudioPorts(opts = {}) {
         return (job.input && Array.isArray(job.input.input_files)) ? job.input.input_files : [];
     }
 
-    return { planUnits, buildPayload, artifactPath, runLocal, onArtifactPlaced, inputFiles, _sceneUnits: sceneUnits };
+    return { planUnits, buildPayload, artifactPath, runLocal, onArtifactPlaced, inputFiles, staleScenes, _sceneUnits: sceneUnits };
 }
 
 module.exports = { createAudioPorts, inScope };

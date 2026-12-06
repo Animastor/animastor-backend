@@ -25,7 +25,8 @@ const DOCS_SCHEMAS = path.join(DOCS_ROOT, 'architecture', 'schemas');
 const PINNED = {
     // + passport.provenance (imagined passports, VBOOK_FORMAT_V4 §4/§4b, 29.11)
     // + voice.reference.verification_override (VOICE_REFERENCES §5.4, 05.12)
-    'animastor.character-1.schema.json': '26920e6eb2a91fc68caebe2696ec643b7fe5325c865c1065d4c7972fbd443a37',
+    // + voice.reference.origin / verdict (AUTO_VOICE_REFERENCE, 06.12)
+    'animastor.character-1.schema.json': '6366017b23f4111da1613c6be2dd08ff4db5d42c63f198015ef840c08f9d9fb0',
     'examples/narrator.json': '23e83d39207fe5a07fecfbfa85dfb03eaf7a93fcf9e4fcd0a2d85fa658529215',
     'examples/shop_women.json': '639b44d4b817745305de157b3998393ddd2605a3bc751a6a5b8743e20afcc5de',
     'examples/yura.json': 'fd21db3499040caf17b83374e7878938f812dfdd8312fb9d74709e92995f697f',

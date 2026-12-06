@@ -72,6 +72,9 @@ function deps(overrides = {}) {
         artifactNaming: overrides.artifactNaming || require('@animastor/generation').artifactNaming,
         fps: overrides.fps || parseInt(process.env.VIDEO_FPS || '24', 10),
         query: overrides.query || null,                 // fallback db when the core passes no ctx.db
+        // the voices of a scene (AUTO_VOICE_REFERENCE.md: a scene waits for an auto reference)
+        segments: overrides.segments || require('../audio/segments'),
+        generation: overrides.generation || require('../audio/generation'),
     };
 }
 
@@ -92,6 +95,17 @@ function createVideoPorts(opts = {}) {
             .filter((u) => u && u.id != null && SAFE_UNIT_ID.test(String(u.id)));
     }
 
+    /** Is an auto voice reference of a voice of this scene being made (live voice_reference job)? */
+    async function voiceInWork(db, bookId, loadedBook, sceneData) {
+        let voices = [];
+        try { voices = d.generation.requiredVoiceIds(d.segments.buildSegments(sceneData), sceneData, loadedBook); } catch (_) { voices = []; }
+        if (!voices.length) return false;
+        const r = await db.query(
+            `SELECT 1 FROM gen_jobs WHERE book_id = $1 AND chapter_id = '_voices' AND kind = 'voice_reference'
+               AND scene_id = ANY($2::text[]) AND status IN ('queued','running') LIMIT 1`, [bookId, voices]);
+        return r.rowCount > 0;
+    }
+
     /**
      * Decide one scene: {groups:[unit…]} | {wait:true} | {skip:'skipped_*'}.
      * Read-only on db (the caller's transaction).
@@ -106,7 +120,7 @@ function createVideoPorts(opts = {}) {
             `SELECT kind, unit_key, input->>'scene_hash' AS scene_hash FROM gen_jobs
              WHERE book_id = $1 AND chapter_id = $2 AND scene_id = $3 AND status IN ('queued','running')`,
             [bookId, ch, sc])).rows;
-        const audioLive = live.some((j) => j.kind === 'audio_chunk' || j.kind === 'audio_merge');
+        let audioLive = live.some((j) => j.kind === 'audio_chunk' || j.kind === 'audio_merge');
         const liveIU = new Set(live.filter((j) => j.kind === 'iu_image').map((j) => j.unit_key));
 
         const assets = (await db.query(
@@ -118,6 +132,10 @@ function createVideoPorts(opts = {}) {
         const parts = image && image.metadata && typeof image.metadata.gen_parts === 'object' && image.metadata.gen_parts ? image.metadata.gen_parts : {};
         const audioReady = !!(audio && audio.status === 'ready' && audio.path && fs.existsSync(audio.path)
             && !d.marker.isPlaceholderAudioFile(audio.path));
+
+        // AUTO_VOICE_REFERENCE.md: the audio of the scene waits for an auto voice reference
+        // (a live voice_reference job of one of its voices) → audio in work, not missing
+        if (!audioLive && !audioReady && await voiceInWork(db, bookId, loadedBook, sceneData)) audioLive = true;
 
         // which IUs the video needs: those with own audio; while audio is in work — all of them
         let needed = units;

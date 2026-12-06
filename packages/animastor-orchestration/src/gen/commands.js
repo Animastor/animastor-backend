@@ -14,7 +14,7 @@ const NOOP_LOG = Object.freeze({ event() {} });
 
 const {
     GenError, withTx, requireUuid, requireText, isUuid, notifyProgress, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit,
 } = require('./util');
 const { checkLane } = require('./ports');
 const {
@@ -68,8 +68,11 @@ function unitFitsLayer(kind, layer) {
 }
 
 function checkUnit(u, layer, commandKind = 'regenerate') {
-    // a voice_reference command plans voice_reference units only, and no other command does
-    const kindOk = u && ((commandKind === 'voice_reference') === (u.kind === 'voice_reference'));
+    // a voice_reference command plans voice_reference units only; another command plans
+    // voice_reference units only as an auto reference of its audio (2.1.0, unit_key auto-…)
+    const kindOk = u && (commandKind === 'voice_reference'
+        ? u.kind === 'voice_reference'
+        : (u.kind !== 'voice_reference' || (layer === 'audio' && isAutoVoiceUnit(u))));
     const ok = u && typeof u === 'object' && kindOk
         && FIRST_STAGE_KINDS.includes(u.kind) && unitFitsLayer(u.kind, layer)
         && typeof u.chapter_id === 'string' && u.chapter_id
@@ -315,31 +318,41 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
             };
 
             const nonVideo = [];
+            // 2.1.0: audio may return the object form too — its skips are recorded like video's,
+            // its waits name live auto voice jobs (chapter '_voices', scene = voice) the command joins
+            let skips = [];
+            const voiceWaits = [];
             for (const layer of effective.filter((l) => l !== 'video')) {
                 const plan = normalisePlan(await ports.planUnits(bookRef, scope, layer, planCtx), layer);
                 nonVideo.push(...takeUnits(plan.units, layer));
+                skips = skips.concat(plan.skipped);
+                if (layer === 'audio') voiceWaits.push(...plan.waits);
             }
             await place(nonVideo);
+            // joined = links to live jobs another command created (our own jobs are not «joined»)
+            const foreign = async () => (await client.query(
+                `SELECT count(*)::int AS n FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
+                 WHERE l.command_id = $1 AND j.command_id <> $1`, [cmd.command_id])).rows[0].n;
+            if (voiceWaits.length) {
+                const before = await foreign();
+                await linkSceneLive(client, [cmd.command_id], bookId, voiceWaits, ['voice_reference']);
+                joined += (await foreign()) - before;
+            }
 
             // 1.3.0 — video (§6.5, §13 п.11): the planner decides per scene: groups now /
             // wait for live images or audio (the command joins those jobs; the groups come
             // from the transition of their acceptance) / skip with a reason.
-            let skips = [];
             if (effective.includes('video')) {
                 const plan = normalisePlan(await ports.planUnits(bookRef, scope, 'video', planCtx), 'video');
                 await place(takeUnits(plan.units, 'video'));
                 if (plan.waits.length) {
-                    // joined = links to live jobs another command created (our own image / audio jobs are not «joined»)
-                    const foreign = async () => (await client.query(
-                        `SELECT count(*)::int AS n FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
-                         WHERE l.command_id = $1 AND j.command_id <> $1`, [cmd.command_id])).rows[0].n;
                     const before = await foreign();
                     await linkSceneLive(client, [cmd.command_id], bookId, plan.waits);
                     joined += (await foreign()) - before;
                 }
-                skips = plan.skipped;
-                await recordSkips(client, [cmd.command_id], skips);
+                skips = skips.concat(plan.skipped);
             }
+            await recordSkips(client, [cmd.command_id], skips);
             const summary = { jobs_created: created, joined, skipped_ready: skipped, ...skipSummary(skips) };
             await client.query('UPDATE gen_commands SET summary = $2::jsonb WHERE command_id = $1', [cmd.command_id, JSON.stringify(summary)]);
             await notifyProgress(client, bookId, cmd.command_id);

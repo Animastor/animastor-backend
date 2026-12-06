@@ -33,6 +33,9 @@ const REFERENCE_SOURCES = Object.freeze(['designed', 'uploaded']);
 // (owner's decision В1, 14.11; the hero-file schema states the same).
 const VERIFICATION_STATES = Object.freeze(['passed', 'failed']);
 const UPLOADED_VERIFICATION_STATES = Object.freeze(['passed', 'failed', 'user']);
+// 0.9.0 — auto reference (AUTO_VOICE_REFERENCE.md): who pinned it and with which verdict
+const REFERENCE_ORIGINS = Object.freeze(['auto']);
+const REFERENCE_VERDICTS = Object.freeze(['approved', 'review']);
 const REFERENCE_FILE_RE = /^voices\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128}\.wav$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
@@ -101,6 +104,13 @@ function referenceProblem(ref) {
     if (ref.verification_override !== undefined && ref.verification_override !== null && typeof ref.verification_override !== 'boolean') {
         return 'reference.verification_override must be boolean';
     }
+    // 0.9.0 — auto reference (animastor-docs AUTO_VOICE_REFERENCE.md, owner's decision 06.12)
+    if (ref.origin !== undefined && ref.origin !== null && !REFERENCE_ORIGINS.includes(ref.origin)) {
+        return `reference.origin must be ${REFERENCE_ORIGINS.join('|')}`;
+    }
+    if (ref.verdict !== undefined && ref.verdict !== null && !REFERENCE_VERDICTS.includes(ref.verdict)) {
+        return `reference.verdict must be ${REFERENCE_VERDICTS.join('|')}`;
+    }
     return null;
 }
 
@@ -122,6 +132,11 @@ function normaliseReference(ref) {
     // the automatic check failed and a person accepted the voice (owner's
     // decision 05.12); stored only when true
     if (ref.verification_override === true) out.verification_override = true;
+    // 0.9.0: created by the backend on its own (the audio command found no
+    // reference) and the verdict of the check it was pinned with; stored only
+    // when set — a reference pinned by a person has neither
+    if (ref.origin === 'auto') out.origin = 'auto';
+    if (REFERENCE_VERDICTS.includes(ref.verdict)) out.verdict = ref.verdict;
     return out;
 }
 
@@ -616,6 +631,8 @@ module.exports = {
     NARRATOR_ID,
     TIMBRE_SOURCES,
     REFERENCE_SOURCES,
+    REFERENCE_ORIGINS,
+    REFERENCE_VERDICTS,
     CLEANUP_RULES_VERSION,
     getCharacterVoice,
     listVoiceIds,

@@ -164,7 +164,7 @@ describe('legacy orchestration removed (ORCHESTRATION_V2 этап 4)', function 
         const pkg = path.join(PACKAGES, 'animastor-orchestration');
         expect(fs.existsSync(path.join(pkg, 'src', 'legacy'))).to.equal(false);
         expect(Object.keys(require(path.join(pkg, 'src', 'index.js')))).to.deep.equal(['gen']);
-        expect(require(path.join(pkg, 'package.json')).version).to.equal('2.0.0');
+        expect(require(path.join(pkg, 'package.json')).version).to.match(/^2\./);   // 2.x (2.1.0: auto voice reference)
     });
 
     it('no code names a Redis family the purge script deletes (except SHARED_KEEP)', () => {
