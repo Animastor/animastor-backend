@@ -458,6 +458,81 @@ function applyKeywordTemplate(merged, sourceText) {
 
 // ── Number extraction ────────────────────────────────────────────
 
+// Number as WRITTEN in the book (v5 `number_text`, VBOOK_FORMAT_V5 §4.2/§7).
+// Arabic ("3"), Roman ("III") or number words ru/en ("первая", "Первая",
+// "двадцать первая", "one", "Twenty-One", "first"). The text is returned
+// verbatim (original case); it is never translated or converted.
+const RU_ORDINAL_STEM = '(?:перв|втор|трет|четв[её]рт|пят|шест|седьм|восьм|девят|десят|' +
+    'одиннадцат|двенадцат|тринадцат|четырнадцат|пятнадцат|шестнадцат|семнадцат|' +
+    'восемнадцат|девятнадцат|двадцат|тридцат|сороков|пятидесят|шестидесят|' +
+    'семидесят|восьмидесят|девяност|сот)';
+const RU_ORDINAL_RE = new RegExp('^' + RU_ORDINAL_STEM + '(?:ая|ый|ой|ое|ий|ья|ье|ей|ого|его|ую|ью|ым|ом)$', 'i');
+const RU_CARDINAL_RE = /^(?:один|одна|одно|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|одиннадцать|двенадцать|тринадцать|четырнадцать|пятнадцать|шестнадцать|семнадцать|восемнадцать|девятнадцать|двадцать|тридцать|сорок|пятьдесят|шестьдесят|семьдесят|восемьдесят|девяносто|сто)$/i;
+const EN_NUMBER_RE = /^(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth|fortieth|fiftieth|sixtieth|seventieth|eightieth|ninetieth|hundredth|last|final)$/i;
+const ROMAN_VALID_RE = /^M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/i;
+const NUMBER_BOUNDARY_RE = /^(?:$|[\s.:;,)\]\u2014\u2013\u2012-])/;
+const NUMBER_SEPARATOR_RE = /^[\s.:;,)\]\u2014\u2013\u2012-]+/;
+
+function isNumberWord(w) {
+    return RU_ORDINAL_RE.test(w) || RU_CARDINAL_RE.test(w) || EN_NUMBER_RE.test(w);
+}
+
+/**
+ * Split the text after a structural keyword ("1. Земля", "первая", "III —
+ * Пилат", "One: The Boy") into { numberText, title }. numberText is the
+ * number exactly as written, or null when the header carries no number
+ * ("Глава без номера", prologue rest). title is the rest after the number
+ * and its separator, or null.
+ * @param {string} rest
+ * @param {{ words?: boolean }} [opts]  words:false — digits/Roman only
+ *        (used for lines WITHOUT a structural keyword).
+ */
+function parseHeaderNumber(rest, opts = {}) {
+    const s = String(rest || '').trim();
+    if (!s) return { numberText: null, title: null };
+    let len = 0;
+    const digits = /^\d{1,4}/.exec(s);
+    if (digits && NUMBER_BOUNDARY_RE.test(s.slice(digits[0].length))) {
+        len = digits[0].length;
+    }
+    if (!len) {
+        const roman = /^[IVXLCDM]+/i.exec(s);
+        if (roman && ROMAN_VALID_RE.test(roman[0]) && NUMBER_BOUNDARY_RE.test(s.slice(roman[0].length))) {
+            len = roman[0].length;
+        }
+    }
+    if (!len && opts.words !== false) {
+        // Up to 3 number words in a row: "двадцать первая", "Twenty-One".
+        const wordRe = /^([A-Za-zА-Яа-яЁё]+)([\s-]*)/;
+        let pos = 0;
+        for (let n = 0; n < 3; n++) {
+            const m = wordRe.exec(s.slice(pos));
+            if (!m || !isNumberWord(m[1])) break;
+            len = pos + m[1].length;
+            pos += m[0].length;
+            if (!m[2]) break;
+        }
+        if (len && !NUMBER_BOUNDARY_RE.test(s.slice(len))) len = 0;
+    }
+    if (!len) return { numberText: null, title: s };
+    const title = s.slice(len).replace(NUMBER_SEPARATOR_RE, '').trim();
+    return { numberText: s.slice(0, len), title: title || null };
+}
+
+/**
+ * True when a candidate line is itself a structural header — a keyword line
+ * that starts a NEW chapter/part ("Глава 3", "ЧАСТЬ ПЕРВАЯ", "Пролог"),
+ * never the title line of the header above it. A chapter/part keyword line
+ * counts only with a number or alone ("Часть меня" under "Глава 1" stays a
+ * title); prologue/epilogue/introduction/afterword/appendix lines always count.
+ */
+function isStructuralHeaderLine(c) {
+    if (!c || !c.keyword) return false;
+    if (c.keyword !== 'chapter' && c.keyword !== 'part') return true;
+    const rest = String(c.keywordRest || '').trim();
+    return !rest || parseHeaderNumber(rest).numberText != null;
+}
+
 function extractNumber(text) {
     const m = /^\s*(\d{1,3})\s*[.)]?\s*/.exec(text);
     if (m) return parseInt(m[1], 10);
@@ -623,7 +698,11 @@ function buildDeterministicMap(sourceText) {
     const merged = [];
     for (const b of boundaries) {
         const prev = merged[merged.length - 1];
+        // A structural header line ("Глава 3" right under "Часть первая") is
+        // never a continuation: absorbing it as the part's title dropped the
+        // whole chapter together with the decorative part segment (v5 step 1).
         const isContinuation = prev && !prev.titleLine &&
+            !isStructuralHeaderLine(b) &&
             b.lineIndex - prev.lineIndex <= 3 &&
             b.blankLinesBefore <= 2 &&
             b.length >= 2 && b.length <= 60 &&
@@ -662,16 +741,18 @@ function buildDeterministicMap(sourceText) {
         if (!segType) segType = 'chapter';
 
         let titleText = null;
+        let numberText = null;
         if (segType === 'chapter' || segType === 'part') {
-            // "Глава 1. Земля" → number 1, title "Земля"
-            const rest = b.keywordRest != null ? b.keywordRest : b.text;
-            const num = extractNumber(rest) || (b.numbered || b.romanNumeral ? extractNumber(b.text) : null);
-            if (num != null) {
-                // Strip the number from the rest to find the title.
-                titleText = rest.replace(/^\d{1,3}\s*[.)]?\s*/, '').replace(/^[.:]?\s*/, '').trim() || null;
-            } else {
-                titleText = rest || null;
-            }
+            // "Глава 1. Земля" → number_text "1", title "Земля";
+            // "Глава первая. Земля" / "Глава III. Земля" → "первая" / "III".
+            // A line without a keyword ("1. Земля", "III") — digits/Roman only.
+            const hasKeyword = b.keywordRest != null;
+            const rest = hasKeyword ? b.keywordRest : b.text;
+            const parsed = (hasKeyword || b.numbered || b.romanNumeral)
+                ? parseHeaderNumber(rest, { words: hasKeyword })
+                : { numberText: null, title: rest || null };
+            numberText = parsed.numberText;
+            titleText = numberText != null ? parsed.title : (rest || null);
         } else {
             // prologue / epilogue / introduction / afterword / appendix
             titleText = b.keywordRest || null;
@@ -690,6 +771,7 @@ function buildDeterministicMap(sourceText) {
             label: b.keywordWord || null,
             title: titleText || null,
             number,
+            numberText,
             headerLine: b.text,
             lineIndex: b.lineIndex,
             source: 'detect',
@@ -706,6 +788,7 @@ function buildDeterministicMap(sourceText) {
             label: null,
             title: null,
             number: null,
+            numberText: null,
             headerLine: null,
             startOffset: headEndOffset,
             endOffset: firstBoundaryOffset,
@@ -722,6 +805,7 @@ function buildDeterministicMap(sourceText) {
             label: info.label,
             title: info.title,
             number: info.number,
+            numberText: info.numberText,
             headerLine: info.headerLine,
             startOffset: boundaries[i].startOffset,
             endOffset,
@@ -736,6 +820,7 @@ function buildDeterministicMap(sourceText) {
             label: null,
             title: null,
             number: null,
+            numberText: null,
             headerLine: null,
             startOffset: headEndOffset,
             endOffset: sourceText.length,
@@ -756,10 +841,8 @@ function buildDeterministicMap(sourceText) {
 
     const hasPrologue = clean.some(s => s.type === 'prologue');
     const hasEpilogue = clean.some(s => s.type === 'epilogue');
-    const parts = segmentInfos.filter(s => s.type === 'part').map((s, i) => ({
-        name: s.title || s.headerLine || `Часть ${i + 1}`,
-        order: i + 1,
-    }));
+    const partSegs = segments.filter(s => s.type === 'part');
+    const parts = buildParts(partSegs, clean);
 
     return {
         title,
@@ -772,16 +855,59 @@ function buildDeterministicMap(sourceText) {
     };
 }
 
+// ── Parts (v5 step 1) ────────────────────────────────────────────
+
+/**
+ * Part headers → structure.parts[]. Part segments are decorative (dropped
+ * from the reading segments); the part keeps its position instead:
+ *   name                — the full part line as written ("Часть первая");
+ *   label / number_text / title / header_line — as in the book;
+ *   start_offset        — offset of the part line in the source text (same
+ *                         system as segment offsets);
+ *   first_segment_index — index (in `segments`) of the first segment of the
+ *                         part, null when no segment follows before the next
+ *                         part.
+ * Shared by buildDeterministicMap and the AI merge.
+ * @param {object[]} partSegs  part segments in reading order
+ * @param {object[]} segments  final (clean) segments
+ */
+function buildParts(partSegs, segments) {
+    const ordered = [...partSegs].sort((a, b) => a.startOffset - b.startOffset);
+    return ordered.map((p, i) => {
+        const next = ordered[i + 1];
+        const limit = next ? next.startOffset : Infinity;
+        const idx = segments.findIndex(s => s.startOffset > p.startOffset && s.startOffset < limit);
+        const headerLine = p.headerLine || null;
+        return {
+            name: headerLine || p.title || `Часть ${i + 1}`,
+            order: i + 1,
+            label: p.label || null,
+            number_text: p.numberText != null ? p.numberText : null,
+            title: p.title || null,
+            header_line: headerLine,
+            start_offset: Number.isInteger(p.startOffset) ? p.startOffset : null,
+            first_segment_index: idx >= 0 ? idx : null,
+        };
+    });
+}
+
 // ── Compatibility helpers ────────────────────────────────────────
 
 /**
- * Convert a chapter map into the legacy AI structure.chapters shape
- * ({ type, number, title, header_line }), aligned by index with segments.
+ * Convert a chapter map into the AI structure.chapters shape
+ * ({ type, number, number_text, title, label, header_line }), aligned by
+ * index with segments.
+ *   number      — reading-order counter (unchanged; v4 draws it on the title card);
+ *   number_text — the number as written in the book ("3", "III", "первая"),
+ *                 null without a number (prologue, epilogue, unnumbered chapter).
+ * body/poem stay body/poem (v5 step 1; VBOOK_FORMAT_V5 §1 п.8) — they are
+ * no longer collapsed into 'chapter'.
  */
 function mapToStructureChapters(map) {
     return (map.segments || []).map(s => ({
-        type: s.type === 'body' || s.type === 'poem' ? 'chapter' : s.type,
+        type: s.type,
         number: s.number,
+        number_text: s.numberText != null ? s.numberText : null,
         title: s.title,
         label: s.label || null,
         header_line: s.headerLine || '',
@@ -803,6 +929,11 @@ module.exports = {
     // canonical structural segment-type labels (keyword group → segment type);
     // also the C13 contract vocabulary
     TYPE_LABELS,
+    // v5 step 1: number as written + structural-header guard + parts
+    // (shared with the AI merge)
+    parseHeaderNumber,
+    isStructuralHeaderLine,
+    buildParts,
     // internals exposed for tests
     _extractNumber: extractNumber,
     _romanToInt: romanToInt,

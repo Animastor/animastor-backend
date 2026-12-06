@@ -22,6 +22,9 @@ const {
     buildDeterministicMap,
     isAuthorSurnameACharacter,
     looksLikeAuthorName,
+    parseHeaderNumber,
+    isStructuralHeaderLine,
+    buildParts,
 } = require('../structure-detector-deterministic');
 
 // ── Hallucination guard: deterministic sanity checks on LLM output ──
@@ -53,6 +56,17 @@ function sanitizeChapterNumber(n) {
 // number 1) is the parser/LLM echoing the number as the title — NOT a real
 // title. Used by sanitizeStructure and the AI-header-continuation merge so
 // the real (deterministic) title wins over the number echo.
+// number_text from the LLM is kept only when it is written VERBATIM in the
+// anchored line ("Глава первая" → "первая"); anything else is a
+// hallucination and is dropped (the program then parses the line itself).
+function sanitizeNumberText(value, lineText) {
+    if (typeof value !== 'string') return null;
+    const t = value.trim();
+    if (!t || t.length > 40) return null;
+    if (!String(lineText || '').includes(t)) return null;
+    return t;
+}
+
 function isBareNumberTitle(title, number) {
     if (number == null) return false;
     const t = String(title || '').trim();
@@ -145,6 +159,9 @@ function sanitizeStructure(aiResult, candidates, sourceText) {
                     const n = sanitizeChapterNumber(el.number);
                     if (!n) return null;
                     out.number = n;
+                }
+                if (el.number_text !== undefined) {
+                    out.number_text = sanitizeNumberText(el.number_text, cand.text);
                 }
                 if (el.title !== undefined && el.title !== null) {
                     const t = String(el.title).trim();
@@ -241,22 +258,58 @@ function mergeAiDecisions(sourceText, aiResult) {
     author = applyTextField(cleanedAi.author, author, base.author);
 
     // ── Element decisions → boundary overrides ──────────────────
-    // boundaryByLine: lineIndex → { type, title, number, label }
+    // boundaryByLine: lineIndex → { type, title, number, numberText, label,
+    //                               continuable, headerLine, source }
+    // `continuable` — the boundary may absorb a title line below it (the
+    // former "has a label" test; kept separate so `label` stays the word
+    // from the book and is never invented).
     const boundaryByLine = new Map();
+    // Anchor by OFFSET first: chapter numbering restarts in every part, so the
+    // same header text ("Глава 1") may occur several times in a book.
+    const candidateAt = (offset, text) =>
+        candidates.find(c => c.startOffset === offset) ||
+        candidates.find(c => c.text === text) || null;
     for (const s of base.segments) {
         if (!s.headerLine || s.type === 'body' || s.type === 'poem') continue;
-        const cand = candidates.find(c => c.text === s.headerLine);
+        const cand = candidateAt(s.startOffset, s.headerLine);
         if (cand && cand.lineIndex !== undefined) {
             boundaryByLine.set(cand.lineIndex, {
                 type: s.type,
                 title: s.title,
                 number: s.number,
+                numberText: s.numberText != null ? s.numberText : null,
                 label: s.label,
+                continuable: !!s.label,
                 headerLine: s.headerLine,
                 source: s.source,
             });
         }
     }
+    // Deterministic parts are boundaries too (their segments are dropped
+    // below, so the part line never leaks into the previous chapter's text).
+    for (const p of (base.parts || [])) {
+        if (!Number.isInteger(p.start_offset)) continue;
+        const cand = candidates.find(c => c.startOffset === p.start_offset);
+        if (!cand || boundaryByLine.has(cand.lineIndex)) continue;
+        boundaryByLine.set(cand.lineIndex, {
+            type: 'part',
+            title: p.title || null,
+            number: null,
+            numberText: p.number_text != null ? p.number_text : null,
+            label: p.label || null,
+            continuable: !!p.label,
+            headerLine: cand.text,
+            source: 'detect',
+        });
+    }
+
+    // Number as written in the book for a chapter/part line: the LLM's
+    // verbatim number_text, else the deterministic parse of the line.
+    const lineNumberText = (cand) => {
+        const hasKeyword = cand.keywordRest != null;
+        if (!hasKeyword && !cand.numbered && !cand.romanNumeral) return null;
+        return parseHeaderNumber(hasKeyword ? cand.keywordRest : cand.text, { words: hasKeyword }).numberText;
+    };
 
     const rejectLines = new Set();
     for (const el of (cleanedAi.elements || [])) {
@@ -278,14 +331,61 @@ function mergeAiDecisions(sourceText, aiResult) {
         const num = typeof el.number === 'number'
             ? el.number
             : (existing && existing.number != null ? existing.number : null);
+        const numbered = kind === 'chapter' || kind === 'part';
+        const numberText = !numbered ? null
+            : (typeof el.number_text === 'string' && el.number_text) ? el.number_text
+                : (existing && existing.numberText != null) ? existing.numberText
+                    : lineNumberText(cand);
         boundaryByLine.set(cand.lineIndex, {
             type: kind,
             title: titleText,
             number: num,
-            label: kind === 'chapter' ? (cand.keywordWord || 'Глава') : (cand.keywordWord || null),
+            numberText,
+            // The structural word as written in the book, or null — never a
+            // made-up "Глава" (v5 step 1).
+            label: cand.keywordWord || null,
+            continuable: kind === 'chapter' || !!cand.keywordWord,
             headerLine: cand.text,
             source: 'ai',
         });
+    }
+
+    // Parts the LLM listed in `parts[]` (name / header_line) but did not
+    // classify as an element: anchor them to their line. Unanchorable names
+    // that still occur in the text are kept without a position.
+    const srcLower = sourceText.toLowerCase();
+    const unanchoredParts = [];
+    for (const p of (Array.isArray(cleanedAi.parts) ? cleanedAi.parts : [])) {
+        if (!p || typeof p !== 'object') continue;
+        const name = String(p.header_line || p.name || '').trim();
+        if (!name || !srcLower.includes(name.toLowerCase())) continue; // must exist in the text
+        const cand = candidates.find(c => c.text.trim().toLowerCase() === name.toLowerCase());
+        if (cand) {
+            const cur = boundaryByLine.get(cand.lineIndex);
+            if (!cur || cur.type !== 'part') {
+                if (cur && cur.source === 'ai') continue; // an explicit element decision wins
+                boundaryByLine.set(cand.lineIndex, {
+                    type: 'part',
+                    title: (typeof p.title === 'string' && p.title.trim()) ? p.title.trim().slice(0, 120) : null,
+                    number: null,
+                    numberText: sanitizeNumberText(p.number_text, cand.text) || lineNumberText(cand),
+                    label: cand.keywordWord || null,
+                    continuable: !!cand.keywordWord,
+                    headerLine: cand.text,
+                    source: 'ai',
+                });
+            }
+        } else {
+            unanchoredParts.push({
+                name,
+                label: null,
+                number_text: null,
+                title: null,
+                header_line: null,
+                start_offset: null,
+                first_segment_index: null,
+            });
+        }
     }
 
     // ── Rebuild segments from boundaries ────────────────────────
@@ -331,7 +431,10 @@ function mergeAiDecisions(sourceText, aiResult) {
             (curCand.allCaps || !curCand.sentencePunctuation) &&
             curCand.followedByLongParagraph &&
             prevCand.headingLikelihood >= 0.55 &&
-            !!prevInfo.label; // previous boundary is keyword-headed (Глава/Пролог/…)
+            !!prevInfo.continuable && // previous boundary is keyword-headed (Глава/Пролог/…)
+            // "Глава 3" right under "Часть первая" is a new chapter, not the
+            // part's title (v5 step 1 — the chapter used to vanish).
+            !isStructuralHeaderLine(curCand);
         if (isHeaderContinuation) {
             const last = rebuilt[rebuilt.length - 1];
             if (last) {
@@ -356,7 +459,7 @@ function mergeAiDecisions(sourceText, aiResult) {
 
         // Adjacent boundary line → continuation title of the previous header
         // (multi-line headers like "Глава 1" + "Земля").
-        if (prevBoundaryLi !== null && li === prevBoundaryLi + 1) {
+        if (prevBoundaryLi !== null && li === prevBoundaryLi + 1 && !isStructuralHeaderLine(curCand)) {
             const last = rebuilt[rebuilt.length - 1];
             if (last && !last.title) last.title = info.title || lineMeta[li].text;
             continue;
@@ -368,7 +471,7 @@ function mergeAiDecisions(sourceText, aiResult) {
             const gapText = sourceText.slice(prevEndOffset, bStart).trim();
             if (gapText.length >= 120) {
                 rebuilt.push({
-                    type: 'body', label: null, title: null, number: null,
+                    type: 'body', label: null, title: null, number: null, numberText: null,
                     headerLine: null, startOffset: prevEndOffset, endOffset: bStart,
                     source: 'detect',
                 });
@@ -380,6 +483,7 @@ function mergeAiDecisions(sourceText, aiResult) {
             label: info.label,
             title: info.title,
             number: info.number,
+            numberText: info.numberText != null ? info.numberText : null,
             headerLine: info.headerLine,
             startOffset: bStart,
             endOffset: sourceText.length,
@@ -431,17 +535,18 @@ function mergeAiDecisions(sourceText, aiResult) {
         }
     }
 
+    // number_text is never renumbered: it is always the book's own number.
     const hasPrologue = cleanSegs.some(s => s.type === 'prologue');
     const hasEpilogue = cleanSegs.some(s => s.type === 'epilogue');
-    const srcLower = sourceText.toLowerCase();
-    const parts = Array.isArray(cleanedAi.parts)
-        ? cleanedAi.parts
-            .filter(p => p && typeof p.name === 'string' && p.name.trim()
-                && srcLower.includes(p.name.trim().toLowerCase())) // must exist in the text
-            .map((p, i) => ({ name: p.name.trim(), order: typeof p.order === 'number' ? p.order : i + 1 }))
-        : partSegs.map((s, i) => ({
-            name: s.title || s.headerLine || `Часть ${i + 1}`, order: i + 1,
-        }));
+    // Parts: every part line that became a boundary (LLM element, LLM parts[]
+    // anchored to a line, or the deterministic part) keeps its position; the
+    // LLM never drops a deterministic part. Unanchored-but-present names follow.
+    const positioned = buildParts(partSegs, cleanSegs);
+    const seen = new Set(positioned.map(p => p.name.toLowerCase()));
+    const parts = [
+        ...positioned,
+        ...unanchoredParts.filter(p => !seen.has(p.name.toLowerCase())),
+    ].map((p, i) => ({ ...p, order: i + 1 }));
 
     return {
         title, author,
