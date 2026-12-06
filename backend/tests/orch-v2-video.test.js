@@ -392,6 +392,20 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         expect((await progress()).find((x) => x.layer === 'video').skipped).to.deep.equal({ skipped_needs_audio: ['sc-2'] });
     });
 
+    it('AUTO_VOICE_REFERENCE: {audio, video} без референса диктора — видео сцены ждёт автореференс как «аудио в работе», не skipped_needs_audio', async () => {
+        const b = books.get(bookId);
+        b.book = { ...(b.book || {}), language: 'ru' };
+        delete b.heroes.find((h) => h.id === 'narrator').voice.reference;
+        await scene('ch-2', 'sc-3', ['image']);
+        await drainImages();
+        const r = await scene('ch-2', 'sc-3', ['audio', 'video']);
+        expect(r.status, JSON.stringify(r.body)).to.equal(200);
+        expect(r.body.summary).to.deep.equal({ jobs_created: 1, joined: 0, skipped_ready: 0 });
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'voice_reference' AND status = 'queued'`, [bookId])).to.equal(1);
+        expect(await count(`SELECT count(*) AS n FROM gen_command_skips l JOIN gen_commands c ON c.command_id = l.command_id WHERE c.book_id = $1`, [bookId])).to.equal(0);
+        await orch().cancel({ bookId });
+    });
+
     it('{video} при готовом аудио: группы по реальным длительностям; новая длина аудио → тайминги пересчитаны, группа грязная (missing делает новую); правка промпта → skipped_image_dirty; IU без gen_parts → skipped_needs_image', async () => {
         await scene('ch-2', 'sc-3', ['image']);
         await drainImages();

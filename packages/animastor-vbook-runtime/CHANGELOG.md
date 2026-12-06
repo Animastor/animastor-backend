@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0 (2026-12-06, unpublished)
+
+Auto voice reference (animastor-docs `architecture/AUTO_VOICE_REFERENCE.md`,
+owner's decisions 06.12): an audio command that finds no reference makes one
+and pins it itself.
+
+- `voice.reference.origin` (`"auto"`, stored only for an auto reference) and
+  `voice.reference.verdict` (`approved | review`, the verdict of the check it
+  was pinned with; `review` → the card shows «прослушайте»).
+- Voice port: `referenceProblem` rejects other values; `normaliseReference` /
+  `setCharacterVoiceReference` / `getCharacterVoice` keep both (0.8.x drops
+  them silently). New exports `REFERENCE_ORIGINS`, `REFERENCE_VERDICTS`.
+- Character validator and `animastor.character/1` schema: known keys of
+  `voice.reference`, checked as enums.
+
 ## 0.8.1 (2026-12-05, unpublished)
 
 Voice reference pinned past a failed transcript check (animastor-docs

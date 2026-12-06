@@ -388,6 +388,8 @@ const orchV2Host = createOrchV2Host({
     book,
     // progress: PG LISTEN gen_progress → in-process SSE hub (no Redis pub/sub, ADR §9)
     outputDir: config.OUTPUT_DIR,
+    // AUTO_VOICE_REFERENCE.md: the hero store pins an auto voice reference (resolved at call time)
+    heroStore: (bookId) => routeDeps.editorModel.heroes(bookId),
     log: utils.log,
 });
 const orchV2 = createV2Routes({

@@ -14,13 +14,14 @@
 const fs = require('fs');
 const path = require('path');
 const { withTx, notifyProgress } = require('./util');
+const { recordSkips } = require('./stage');
 const { msBetween } = require('./log');
 
 const BATCH = 200;
 
 const NOOP_LOG = Object.freeze({ event() {} });
 
-function createSweeper({ pool, accept, outputDir = null, offlineAfterMs = 60_000, incomingMaxAgeMs = 60 * 60_000, logger = null, genLog = NOOP_LOG }) {
+function createSweeper({ pool, accept, ports = null, outputDir = null, offlineAfterMs = 60_000, incomingMaxAgeMs = 60 * 60_000, logger = null, genLog = NOOP_LOG }) {
     const offlineAfterS = Math.max(1, Math.round(offlineAfterMs / 1000));
 
     async function failMany(rows, cls, reason) {
@@ -30,6 +31,45 @@ function createSweeper({ pool, accept, outputDir = null, offlineAfterMs = 60_000
             if (r.status === 200) n += 1;
         }
         return n;
+    }
+
+    /**
+     * 2.1.1 — safety net of the invariant «an audio command does not finish before every
+     * scene of its scope got work or a skip reason»: scenes the host lists for the scope
+     * (optional port scopeScenes) with no audio job of the command, no skip of the command
+     * and no ready audio asset are recorded as skipped_voice_wait_lost and logged.
+     * Not checked when something was cancelled (a stop leaves scenes undone on purpose).
+     */
+    async function lostAudioScenes(client, c, k) {
+        if (!ports || typeof ports.scopeScenes !== 'function') return [];
+        if (c.kind === 'voice_reference' || !c.layers.includes('audio') || k.cancelled > 0) return [];
+        let scenes;
+        try {
+            scenes = await ports.scopeScenes({ bookId: c.book_id, workspaceId: c.workspace_id, userId: c.user_id }, c.scope, 'audio');
+        } catch (err) {
+            genLog.event('error', { book_id: c.book_id, command_id: c.command_id, code: 'scope_scenes_failed' });
+            return [];
+        }
+        const list = (Array.isArray(scenes) ? scenes : [])
+            .filter((s) => s && typeof s.chapter_id === 'string' && typeof s.scene_id === 'string');
+        if (!list.length) return [];
+        const r = await client.query(
+            `SELECT s.ch AS chapter_id, s.sc AS scene_id FROM unnest($2::text[], $3::text[]) AS s(ch, sc)
+             WHERE NOT EXISTS (SELECT 1 FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
+                               WHERE l.command_id = $1 AND j.chapter_id = s.ch AND j.scene_id = s.sc AND j.layer = 'audio')
+               AND NOT EXISTS (SELECT 1 FROM gen_command_skips x
+                               WHERE x.command_id = $1 AND x.chapter_id = s.ch AND x.scene_id = s.sc)
+               AND NOT EXISTS (SELECT 1 FROM scene_assets a
+                               WHERE a.book_id = $4 AND a.chapter_id = s.ch AND a.scene_id = s.sc
+                                 AND a.asset_type = 'audio' AND a.status = 'ready')`,
+            [c.command_id, list.map((s) => s.chapter_id), list.map((s) => s.scene_id), c.book_id]);
+        if (!r.rows.length) return [];
+        const lost = r.rows.map((x) => ({ chapter_id: x.chapter_id, scene_id: x.scene_id, reason: 'skipped_voice_wait_lost' }));
+        await recordSkips(client, [c.command_id], lost);
+        genLog.event('error', {
+            book_id: c.book_id, command_id: c.command_id, code: 'voice_wait_lost', scenes: lost.map((x) => x.scene_id),
+        });
+        return lost;
     }
 
     const NOTHING_LIVE_SQL = `
@@ -52,6 +92,7 @@ function createSweeper({ pool, accept, outputDir = null, offlineAfterMs = 60_000
                             count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
                      FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
                      WHERE l.command_id = $1`, [id])).rows[0];
+                await lostAudioScenes(client, c, k);
                 let status;
                 if (k.failed === 0 && k.cancelled === 0) status = 'done';
                 else if (k.done > 0) status = 'partial';
