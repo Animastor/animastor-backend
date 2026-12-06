@@ -60,7 +60,7 @@ function createOrchestration(o = {}) {
     const accept = createAccept({ pool, ports, uploadSecret: secret, maxUploadBytes: o.maxUploadBytes, genLog });
     const commands = createCommands({ pool, ports, genLog });
     const claim = createClaim({ pool, ports, uploadSecret: secret, accept, sharedLimit: o.sharedLimit ?? null, tokenGraceMs: o.tokenGraceMs, genLog });
-    const sweeper = createSweeper({ pool, accept, outputDir: o.outputDir || null, offlineAfterMs: o.offlineAfterMs, incomingMaxAgeMs: o.incomingMaxAgeMs, logger, genLog });
+    const sweeper = createSweeper({ pool, accept, ports, outputDir: o.outputDir || null, offlineAfterMs: o.offlineAfterMs, incomingMaxAgeMs: o.incomingMaxAgeMs, logger, genLog });
     const progress = createProgress({ pool });
     const local = createLocalRunner({ pool, ports, accept, logger });
 

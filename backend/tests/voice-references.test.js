@@ -697,3 +697,136 @@ describe('voices of a scene (generation.js)', () => {
         expect(generation.voiceIdForSpeaker('anna', { payload: {} }, book)).to.equal('anna');
     });
 });
+
+// AUTO_VOICE_REFERENCE.md (owner's decisions 06.12) — the auto reference of the
+// service: what an audio command does about a voice, the series (from gen_jobs
+// rows, a fake db here), the candidate to pin, the panel line.
+describe('voice references — auto reference (AUTO_VOICE_REFERENCE.md)', () => {
+    let out; let svc; let book;
+    const provider = {
+        WORKFLOW_NAMES: { voiceReference: 'voice_reference' },
+        assembleVoiceReferenceWorkflow: (o) => ({ '71': { inputs: { text: o.phrase, voice_instruction: o.description, seed: o.seed } } }),
+    };
+    const db = (rows) => ({ query: async () => ({ rows }) });
+    const row = (unit_key, status, { ago = 0, desc } = {}) => ({ unit_key, status, created_at: new Date(Date.now() - ago), auto: { description_hash: desc } });
+    beforeEach(() => {
+        out = fs.mkdtempSync(path.join(os.tmpdir(), 'vref-auto-'));
+        svc = vr.createVoiceReferences({ outputDir: out });
+        book = v4Book({ manifest: { build_id: 'build_b' }, book: { language: 'ru' } }, { narrator: { timbre: 'Calm.', manner: 'Slow.' } });
+    });
+    afterEach(() => { fs.rmSync(out, { recursive: true, force: true }); });
+
+    it('classifyVoice: missing → auto; a person\'s outdated reference stays ok; an outdated AUTO one → auto; unusable → broken', () => {
+        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'missing' });
+        const ref = lockReference(book, out, 'narrator');
+        const v = voiceOf(book, 'narrator');
+        v.reference.source_timbre_sha256 = require('@animastor/vbook-runtime/voice').timbreSha256('Old timbre.');
+        expect(svc.classifyVoice(book, 'narrator').kind).to.equal('ok');              // pinned by a person: never replaced
+        v.reference.origin = 'auto';
+        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'auto_outdated' });   // В1
+        v.reference.source_timbre_sha256 = require('@animastor/vbook-runtime/voice').timbreSha256(v.timbre);
+        expect(svc.classifyVoice(book, 'narrator').kind).to.equal('ok');
+        fs.appendFileSync(ref.path, Buffer.from([1]));
+        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'broken', status: 'sha_mismatch' });  // В6
+    });
+
+    it('autoState: no rows → a new series 1; live → join; n=1 finished → continue with n=2; both → exhausted', async () => {
+        const desc = svc.descriptionHash({ id: 'narrator', timbre: 'Calm.', manner: 'Slow.' });
+        expect(await svc.autoState(db([]), book, 'b', 'narrator')).to.deep.equal({ live: null, next: null, exhausted: false, series_in_window: 0, new_series: 1 });
+        expect((await svc.autoState(db([row('auto-1-1', 'running', { desc })]), book, 'b', 'narrator')).live).to.equal('auto-1-1');
+        expect((await svc.autoState(db([row('auto-1-1', 'done', { desc })]), book, 'b', 'narrator')).next).to.deep.equal({ series: 1, n: 2 });
+        // a cancelled candidate is no result: it is made again under its id
+        expect((await svc.autoState(db([row('auto-1-1', 'cancelled', { desc })]), book, 'b', 'narrator')).next).to.deep.equal({ series: 1, n: 1 });
+        const s = await svc.autoState(db([row('auto-1-1', 'done', { desc }), row('auto-1-2', 'failed', { desc })]), book, 'b', 'narrator');
+        expect(s).to.include({ exhausted: true, series_in_window: 1, new_series: 2 });
+        expect(s.next).to.equal(null);
+    });
+
+    it('autoState: series of another description or older than 24 h do not count (В1, В8); a reset starts over', async () => {
+        const desc = svc.descriptionHash({ id: 'narrator', timbre: 'Calm.', manner: 'Slow.' });
+        const day = 24 * 60 * 60 * 1000;
+        const rows = [
+            row('auto-1-1', 'done', { desc, ago: day + 1000 }), row('auto-1-2', 'done', { desc, ago: day + 500 }),
+            row('auto-2-1', 'done', { desc }), row('auto-2-2', 'failed', { desc }),
+            row('auto-3-1', 'done', { desc: 'other' }), row('auto-3-2', 'done', { desc: 'other' }),
+        ];
+        let s = await svc.autoState(db(rows), book, 'b', 'narrator');
+        expect(s).to.include({ exhausted: true, series_in_window: 1, new_series: 4 });
+        // a new timbre → the old series are another description: nothing to continue, nothing counted
+        voiceOf(book, 'narrator').timbre = 'Husky.';
+        s = await svc.autoState(db(rows), book, 'b', 'narrator');
+        expect(s).to.include({ exhausted: false, series_in_window: 0, new_series: 4 });
+        voiceOf(book, 'narrator').timbre = 'Calm.';
+        await new Promise((r) => setTimeout(r, 5));
+        svc.resetAuto(book, 'narrator');
+        s = await svc.autoState(db(rows), book, 'b', 'narrator');
+        expect(s).to.include({ exhausted: false, series_in_window: 0, new_series: 4 });
+        expect(fs.existsSync(path.join(out, 'build_b', 'voices', 'narrator', 'auto-reset.json'))).to.equal(true);
+    });
+
+    it('planAutoCandidate: unit auto-<s>-<n> (VoiceDesign, timbre + manner for the narrator), pending metadata origin auto; a ready candidate is never made again', () => {
+        const u = svc.planAutoCandidate(book, 'b', 'narrator', { series: 2, n: 1 }, provider);
+        expect(u).to.include({ chapter_id: '_voices', scene_id: 'narrator', kind: 'voice_reference', unit_key: 'auto-2-1', build_id: 'build_b' });
+        expect(u.input).to.include({ mode: 'auto', candidate_id: 'auto-2-1' });
+        expect(u.input.auto).to.include({ series: 2, n: 1 });
+        expect(JSON.parse(u.input.workflow_json)['71'].inputs).to.include({ text: PHRASES.ru.narrative.text, voice_instruction: 'Calm. Slow.' });
+        const meta = svc.listCandidates(book, 'narrator')[0];
+        expect(meta).to.include({ candidate_id: 'auto-2-1', status: 'pending', origin: 'auto', source: 'designed' });
+        const p = path.join(out, 'build_b', 'voices', 'narrator', 'auto-2-1.json');
+        fs.writeFileSync(p, JSON.stringify({ ...JSON.parse(fs.readFileSync(p, 'utf8')), status: 'ready' }));
+        expect(svc.planAutoCandidate(book, 'b', 'narrator', { series: 2, n: 1 }, provider)).to.equal(null);
+        voiceOf(book, 'narrator').timbre = ''; voiceOf(book, 'narrator').manner = '';
+        expect(() => svc.planAutoCandidate(book, 'b', 'narrator', { series: 3, n: 1 }, provider)).to.throw().with.property('code', 'voice_description_empty');
+    });
+
+    it('autoPinChoice: the 1st only when approved; after the last the best approved / review (verdictIsBetter); retry_needed never', () => {
+        const dir = path.join(out, 'build_b', 'voices', 'narrator');
+        fs.mkdirSync(dir, { recursive: true });
+        const put = (id, verdict, score) => fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ candidate_id: id, status: 'ready', verdict, verdict_score: score }));
+        put('auto-1-1', 'review', 97);
+        expect(svc.autoPinChoice('build_b', 'narrator', 'auto-1-1')).to.equal(null);   // В4: the 2nd is made first
+        put('auto-1-2', 'retry_needed', 40);
+        expect(svc.autoPinChoice('build_b', 'narrator', 'auto-1-2').candidate_id).to.equal('auto-1-1');   // В5
+        put('auto-1-2', 'review', 99);
+        expect(svc.autoPinChoice('build_b', 'narrator', 'auto-1-2').candidate_id).to.equal('auto-1-2');
+        put('auto-1-1', 'retry_needed', 10); put('auto-1-2', 'retry_needed', 20);
+        expect(svc.autoPinChoice('build_b', 'narrator', 'auto-1-2')).to.equal(null);   // В2: the scenes are skipped
+        put('auto-2-1', 'approved', 100);
+        expect(svc.autoPinChoice('build_b', 'narrator', 'auto-2-1').candidate_id).to.equal('auto-2-1');
+        expect(svc.autoPinChoice('build_b', 'narrator', 'c123')).to.equal(null);       // not an auto candidate
+    });
+
+    it('pinAuto: through the hero store, origin auto + verdict + timbre hash; a reference pinned by a person wins', () => {
+        const dir = path.join(out, 'build_b', 'voices', 'narrator');
+        fs.mkdirSync(dir, { recursive: true });
+        const wav = toneWav(5);
+        fs.writeFileSync(path.join(dir, 'auto-1-1.wav'), wav);
+        fs.writeFileSync(path.join(dir, 'auto-1-1.json'), JSON.stringify({
+            candidate_id: 'auto-1-1', status: 'ready', source: 'designed', verification: 'passed', verdict: 'review', verdict_score: 90,
+            sha256: vr.sha256(wav), ref_text: 'Фраза.', model: 'm', seed: 7, language: 'Russian', origin: 'auto', comparison_policy_version: vr.COMPARISON_POLICY_VERSION,
+        }));
+        const store = { update: (id, mutate) => { const i = book.heroes.findIndex((h) => h.id === id); book.heroes[i] = mutate(JSON.parse(JSON.stringify(book.heroes[i]))); return book.heroes[i]; } };
+        const r = svc.pinAuto(book, store, 'narrator', 'auto-1-1');
+        expect(r.pinned).to.equal(true);
+        expect(voiceOf(book, 'narrator').reference).to.include({ candidate_id: 'auto-1-1', origin: 'auto', verdict: 'review', verification: 'passed', locked: true });
+        expect(voiceOf(book, 'narrator').reference.source_timbre_sha256).to.equal(require('@animastor/vbook-runtime/voice').timbreSha256('Calm.'));
+        lockReference(book, out, 'narrator', { candidateId: 'cmanual' });
+        expect(svc.pinAuto(book, store, 'narrator', 'auto-1-1')).to.deep.equal({ pinned: false, reason: 'pinned_by_person' });
+        expect(voiceOf(book, 'narrator').reference.candidate_id).to.equal('cmanual');
+    });
+
+    it('progress: voices_preparing lists the live auto voices of an audio command (narrator without a name)', () => {
+        const { voicesPreparing } = require('../src/orchestration-v2/progress-adapter');
+        const bookData = { heroes: [{ id: 'ivan', name: 'Иван' }] };
+        const c = { kind: 'regenerate', scenes: [
+            { chapter_id: '_voices', scene_id: 'narrator', running: 1 },
+            { chapter_id: '_voices', scene_id: 'ivan', queued: 1 },
+            { chapter_id: '_voices', scene_id: 'olga', done: 1 },
+            { chapter_id: 'ch-1', scene_id: 'sc-1', queued: 1 },
+        ] };
+        expect(voicesPreparing(c, bookData)).to.deep.equal([
+            { hero_id: 'narrator', name: null, status: 'running' }, { hero_id: 'ivan', name: 'Иван', status: 'queued' },
+        ]);
+        expect(voicesPreparing({ ...c, kind: 'voice_reference' }, bookData)).to.deep.equal([]);
+    });
+});

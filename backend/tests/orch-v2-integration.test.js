@@ -82,8 +82,39 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
     const layerCfg = { audio_enabled: true, image_enabled: true, video_enabled: true };
     const layerConfig = { get: async () => ({ ...layerCfg }), set: async (_b, v) => { for (const [k, x] of Object.entries(v)) if (x !== undefined) layerCfg[k] = x; return { ...layerCfg }; } };
 
+    // the hero store of the editor model, over the in-memory book (pin route + auto pin)
+    const heroStore = (id) => ({
+        update: (heroId, mutate) => {
+            const b = books.get(id);
+            const i = b ? b.heroes.findIndex((x) => x.id === heroId) : -1;
+            if (i < 0) return null;
+            const draft = JSON.parse(JSON.stringify(b.heroes[i]));
+            const next = mutate(draft) || draft;
+            b.heroes[i] = next;
+            return next;
+        },
+    });
+
+    // core 2.1.1 race tests: runs once, right after the planner saw a LIVE auto voice job
+    // (between the plan and the command's join) — the real host planner, wrapped
+    let raceHook = null;
     function makeHost() {
-        const audioDeps = { book: vbook };
+        let hostRef = null;
+        const raceVoiceRefs = new Proxy({}, {
+            get(_t, k) {
+                const real = hostRef.voiceRefs();
+                if (k === 'autoState') {
+                    return async (...a) => {
+                        const r = await real.autoState(...a);
+                        if (r && r.live && raceHook) { const f = raceHook; raceHook = null; await f(); }
+                        return r;
+                    };
+                }
+                const v = real[k];
+                return typeof v === 'function' ? v.bind(real) : v;
+            },
+        });
+        const audioDeps = { book: vbook, voiceRefs: raceVoiceRefs };
         if (!HAS_FFMPEG) {
             audioDeps.pipeline = { buildSceneAudio: async (paths, out) => { fs.copyFileSync(paths[0], out); return out; } };
             const realGen = require('../src/audio/generation');
@@ -92,7 +123,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         const h = createOrchV2Host({
             env: { ORCH_V2_ENABLED: '1', ORCH_V2_UPLOAD_SECRET: SECRET, ORCH_V2_PUBLIC_URL: base },
             hasFfmpeg: () => true,
-            getPool, redis, layerConfig, book: vbook, outputDir: config.OUTPUT_DIR,
+            getPool, redis, layerConfig, book: vbook, outputDir: config.OUTPUT_DIR, heroStore,
             gpuDispatcher: require('../src/runtime/worker-lanes'),
             publishProgress: async (_r, b, payload) => { published.push({ book: b, ...payload }); },
             timers: false, log: () => {},
@@ -101,6 +132,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
                 ports: HAS_FFMPEG ? {} : { validateResult: gen.defaults.createDefaultValidateResult({ decodePcm: fixtureDecodePcm }) },
             },
         });
+        hostRef = h;
         return h;
     }
 
@@ -135,18 +167,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
             editorModel: {
                 read: (id) => books.get(id) || null,
                 commit: () => {},
-                // the hero store of the editor model, over the in-memory book
-                heroes: (id) => ({
-                    update: (heroId, mutate) => {
-                        const b = books.get(id);
-                        const i = b ? b.heroes.findIndex((x) => x.id === heroId) : -1;
-                        if (i < 0) return null;
-                        const draft = JSON.parse(JSON.stringify(b.heroes[i]));
-                        const next = mutate(draft) || draft;
-                        b.heroes[i] = next;
-                        return next;
-                    },
-                }),
+                heroes: heroStore,
             },
             bookRepo: require('../src/storage/postgres/repositories/book-repo'), getPool, log: () => {},
         });
@@ -484,19 +505,178 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         expect(crypto.createHash('sha256').update(Buffer.from(await got.arrayBuffer())).digest('hex')).to.equal(ref.sha256);
     });
 
-    it('нет закреплённого референса / sha256 не совпал → 409 voice_reference_required, работ нет (без фолбэка)', async () => {
-        delete voiceOf(books.get(bookId), 'narrator').reference;
+    it('AUTO_VOICE_REFERENCE: 409 остаётся только для сломанного референса (В6), языка без фразы и пустого тембра; работ нет', async () => {
+        const b = books.get(bookId);
+        const ref = lockReference(b, config.OUTPUT_DIR);
+        fs.appendFileSync(ref.path, Buffer.from([0, 0]));          // the file changed after locking
         const r1 = await runScene('ch-1', 'sc-1');
         expect(r1.status).to.equal(409);
         expect(r1.body).to.include({ code: 'voice_reference_required' });
-        expect(r1.body.character_ids).to.deep.equal(['narrator']);
-        expect(r1.body.reasons).to.deep.equal({ narrator: 'missing' });
-        const ref = lockReference(books.get(bookId), config.OUTPUT_DIR);
-        fs.appendFileSync(ref.path, Buffer.from([0, 0]));          // the file changed after locking
+        expect(r1.body.reasons).to.deep.equal({ narrator: 'sha_mismatch' });
+        // the card: reference_broken → «Создать заново» unpins it and the series start over
+        const card = (await api('GET', `/api/v1/book/${bookId}/heroes/narrator/voice/candidates`)).body;
+        expect(card).to.include({ reference_status: 'sha_mismatch', reference_broken: true, reference_origin: null });
+        const reset = await api('POST', `/api/v1/book/${bookId}/heroes/narrator/voice/auto-reset`, {});
+        expect(reset.status).to.equal(200);
+        expect(reset.body).to.include({ saved: true, unpinned: true });
+        expect(voiceOf(b, 'narrator')).to.not.have.property('reference');
+        // no reference any more: an auto reference needs the book language and a timbre
         const r2 = await runScene('ch-1', 'sc-1');
         expect(r2.status).to.equal(409);
-        expect(r2.body.reasons).to.deep.equal({ narrator: 'sha_mismatch' });
+        expect(r2.body.code).to.equal('voice_reference_language_unsupported');
+        b.book = { language: 'ru' };
+        voiceOf(b, 'narrator').timbre = ''; voiceOf(b, 'narrator').manner = '';
+        const r3 = await runScene('ch-1', 'sc-1');
+        expect(r3.status).to.equal(409);
+        expect(r3.body.code).to.equal('voice_description_empty');
         expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1`, [bookId])).to.equal(0);
+        expect(await count(`SELECT count(*) AS n FROM gen_commands WHERE book_id = $1`, [bookId])).to.equal(0);
+    });
+
+    it('AUTO_VOICE_REFERENCE: нет референса диктора → команда сама делает его (approved → закреплён «auto»), потом озвучивает; замена → «Перегенерировать N сцен»', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const phrase = require('../ai/voice-reference-phrases.json').ru.narrative.text;
+        const r = await runScene('ch-1', 'sc-1', { client_action_id: 'auto-1' });
+        expect(r.status, JSON.stringify(r.body)).to.equal(200);
+        expect(r.body.summary).to.include({ jobs_created: 1, joined: 0 });
+        // the panel: «готовим голоса: диктор»
+        const agg = (await api('GET', `/api/v1/book/${bookId}/generate/progress`)).body;
+        const cmd = agg.commands.find((c) => c.command_id === r.body.command_id);
+        expect(cmd.voices_preparing).to.deep.equal([{ hero_id: 'narrator', name: null, status: 'queued' }]);
+        expect(cmd.scenes.some((x) => x.chapter_id === '_voices')).to.equal(false);
+        // a second click on the book joins the same auto job (one per voice)
+        const r2 = await command({ scope: 'book', all: false, client_action_id: 'auto-2' });
+        expect(r2.status).to.equal(200);
+        expect(r2.body.summary).to.include({ jobs_created: 0, joined: 1 });
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'voice_reference'`, [bookId])).to.equal(1);
+
+        const t = (await worker.claim()).body.task;
+        expect(t).to.include({ kind: 'voice_reference', scene_id: 'narrator', unit_key: 'auto-1-1' });
+        expect(t.params['71'].inputs).to.include({ text: phrase, voice_instruction: 'Calm male voice. Slow narration.', language: 'Russian' });
+        const up = await worker.put(t, candidateWav({ asr_transcript: phrase, verification_model: 'faster-whisper-small', words: phraseWords(phrase, { start: 0.2, end: 8.6 }) }));
+        expect(up.status).to.equal(200);
+        expect(up.body.stage_jobs_created).to.equal(3);              // sc-1 for the 1st command, sc-1..sc-3 for the 2nd (sc-1 joined)
+        const timbreSha = crypto.createHash('sha256').update('Calm male voice.', 'utf8').digest('hex');
+        expect(voiceOf(b, 'narrator').reference).to.include({ candidate_id: 'auto-1-1', origin: 'auto', verdict: 'approved', verification: 'passed', locked: true, source_timbre_sha256: timbreSha });
+        const card = (await api('GET', `/api/v1/book/${bookId}/heroes/narrator/voice/candidates`)).body;
+        expect(card).to.include({ reference_status: 'ok', reference_origin: 'auto', reference_verdict: 'approved', reference_broken: false });
+        expect(card.candidates[0]).to.include({ candidate_id: 'auto-1-1', origin: 'auto', pinned: true, verdict: 'approved' });
+        expect(card.candidates[0].auto).to.deep.equal({ series: 1, n: 1 });
+
+        // the scene of the 1st command: chunk with the new reference → merge → ready
+        const c1 = (await worker.claim()).body.task;
+        expect(c1).to.include({ kind: 'audio_chunk', scene_id: 'sc-1' });
+        expect((await worker.put(c1)).status).to.equal(200);
+        expect((await orch().runLocalOnce()).status).to.equal(200);
+        expect((await query(`SELECT status FROM scene_assets WHERE book_id = $1 AND scene_id = 'sc-1' AND asset_type = 'audio'`, [bookId])).rows[0].status).to.equal('ready');
+        await orch().sweepOnce();
+        expect((await query(`SELECT status FROM gen_commands WHERE command_id = $1`, [r.body.command_id])).rows[0].status).to.equal('done');
+
+        // В9: another reference pinned by a person → sc-1 is voiced with the old one
+        expect((await api('GET', `/api/v1/book/${bookId}/heroes/narrator/voice/affected`)).body.count).to.equal(0);
+        lockReference(b, config.OUTPUT_DIR, 'narrator', { candidateId: 'cmanual', refText: phrase });
+        const aff = (await api('GET', `/api/v1/book/${bookId}/heroes/narrator/voice/affected`)).body;
+        expect(aff).to.include({ count: 1, hero_id: 'narrator' });
+        expect(aff.scenes).to.deep.equal([{ chapter_id: 'ch-1', scene_id: 'sc-1', video_ready: false }]);
+        expect(aff.layers).to.deep.equal(['audio']);
+        await orch().cancel({ bookId });
+    });
+
+    it('AUTO_VOICE_REFERENCE: серия без годного кандидата → сцены пропущены с причиной (В2); 2 серии в сутки → 409 auto_exhausted (В8); «Создать заново» → новая серия; review закрепляется с вердиктом (В5)', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const phrase = require('../ai/voice-reference-phrases.json').ru.narrative.text;
+        const bad = candidateWav({ asr_transcript: 'совсем другой текст', verification_model: 'faster-whisper-small' });
+        const runSeries = async (key, outcomes) => {
+            const r = await runScene('ch-1', 'sc-1', { client_action_id: key });
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            for (const o of outcomes) {
+                const t = (await worker.claim()).body.task;
+                expect(t.kind).to.equal('voice_reference');
+                if (o === 'error') expect((await worker.error(t, { error_class: 'deterministic', reason: 'design failed' })).status).to.equal(200);
+                else expect((await worker.put(t, o)).status).to.equal(200);
+            }
+            return r.body.command_id;
+        };
+        // series 1: two rejected candidates, made one after another (В4)
+        const c1 = await runSeries('s-1', [bad, bad]);
+        await orch().sweepOnce();
+        const agg = (await api('GET', `/api/v1/book/${bookId}/generate/progress`)).body;
+        expect(agg.commands.find((c) => c.command_id === c1).skipped).to.deep.equal({ skipped_voice_auto_failed: ['sc-1'] });
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'audio_chunk'`, [bookId])).to.equal(0);
+        expect(voiceOf(b, 'narrator')).to.not.have.property('reference');
+        // series 2: a failed job and a rejected one
+        await runSeries('s-2', ['error', bad]);
+        // the third click of the day: 409 auto_exhausted
+        const r3 = await runScene('ch-1', 'sc-1', { client_action_id: 's-3' });
+        expect(r3.status).to.equal(409);
+        expect(r3.body).to.include({ code: 'auto_exhausted', series_per_day: 2 });
+        expect(r3.body.character_ids).to.deep.equal(['narrator']);
+        // a person acts: «Создать заново» → a new series (3)
+        expect((await api('POST', `/api/v1/book/${bookId}/heroes/narrator/voice/auto-reset`, {})).body).to.include({ saved: true, unpinned: false });
+        const review = candidateWav({ asr_transcript: phrase, verification_model: 'faster-whisper-small', words: phraseWords(phrase, { start: 1.2, end: 8.6 }) });
+        const c4 = await runSeries('s-4', [review, bad]);
+        expect((await query(`SELECT unit_key FROM gen_jobs WHERE book_id = $1 AND kind = 'voice_reference' ORDER BY created_at DESC LIMIT 1`, [bookId])).rows[0].unit_key).to.equal('auto-3-2');
+        // review is pinned after the series, with its verdict (the card says «прослушайте»)
+        expect(voiceOf(b, 'narrator').reference).to.include({ candidate_id: 'auto-3-1', origin: 'auto', verdict: 'review' });
+        const t = (await worker.claim()).body.task;
+        expect(t).to.include({ kind: 'audio_chunk', scene_id: 'sc-1' });
+        expect((await query(`SELECT count(*)::int AS n FROM gen_command_jobs WHERE command_id = $1`, [c4])).rows[0].n).to.equal(3);
+        await orch().cancel({ bookId });
+    });
+
+    it('AUTO_VOICE_REFERENCE (core 2.1.1): auto-задача ПРИНЯТА между планированием и присоединением → вторая команда сама планирует сцену голоса', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const phrase = require('../ai/voice-reference-phrases.json').ru.narrative.text;
+        const r1 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-a1' });
+        expect(r1.status, JSON.stringify(r1.body)).to.equal(200);
+        const t = (await worker.claim()).body.task;
+        expect(t).to.include({ kind: 'voice_reference', unit_key: 'auto-1-1' });
+        raceHook = async () => {
+            const up = await worker.put(t, candidateWav({ asr_transcript: phrase, verification_model: 'faster-whisper-small', words: phraseWords(phrase, { start: 0.2, end: 8.6 }) }));
+            expect(up.status).to.equal(200);
+        };
+        const r2 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-a2' });
+        expect(raceHook, 'the hook ran').to.equal(null);
+        expect(r2.status, JSON.stringify(r2.body)).to.equal(200);
+        expect(voiceOf(b, 'narrator').reference).to.include({ candidate_id: 'auto-1-1', origin: 'auto' });
+        const chunksOf = async (id) => (await query(
+            `SELECT j.scene_id FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
+             WHERE l.command_id = $1 AND j.kind = 'audio_chunk'`, [id])).rows.map((x) => x.scene_id);
+        expect(await chunksOf(r1.body.command_id)).to.deep.equal(['sc-1']);
+        expect(await chunksOf(r2.body.command_id)).to.deep.equal(['sc-1']);   // without 2.1.1: [] and the command ends empty
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'voice_reference'`, [bookId])).to.equal(1);
+        await orch().cancel({ bookId });
+    });
+
+    it('AUTO_VOICE_REFERENCE (core 2.1.1): auto-задача ОКОНЧАТЕЛЬНО ПРОВАЛИЛАСЬ между планированием и присоединением → skipped_voice_auto_failed', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const bad = candidateWav({ asr_transcript: 'совсем другой текст', verification_model: 'faster-whisper-small' });
+        const r1 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-f1' });
+        const t1 = (await worker.claim()).body.task;
+        expect((await worker.put(t1, bad)).status).to.equal(200);            // rejected → auto-1-2
+        const t2 = (await worker.claim()).body.task;
+        expect(t2).to.include({ kind: 'voice_reference', unit_key: 'auto-1-2' });
+        raceHook = async () => {
+            expect((await worker.error(t2, { error_class: 'deterministic', reason: 'design failed' })).status).to.equal(200);
+        };
+        const r2 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-f2' });
+        expect(raceHook, 'the hook ran').to.equal(null);
+        expect(r2.status, JSON.stringify(r2.body)).to.equal(200);
+        expect(r2.body.summary.skipped_voice_auto_failed).to.deep.equal(['sc-1']);
+        await orch().sweepOnce();
+        const agg = (await api('GET', `/api/v1/book/${bookId}/generate/progress`)).body;
+        for (const id of [r1.body.command_id, r2.body.command_id]) {
+            expect(agg.commands.find((c) => c.command_id === id).skipped, id).to.deep.equal({ skipped_voice_auto_failed: ['sc-1'] });
+        }
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'audio_chunk'`, [bookId])).to.equal(0);
     });
 
     // ── VOICE_REFERENCES.md: candidates → worker → strict check → lock ──

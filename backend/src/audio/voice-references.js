@@ -58,6 +58,19 @@ const VOICES_CHAPTER = '_voices';          // gen_jobs.chapter_id of voice_refer
 const UPLOAD_EXTENSIONS = Object.freeze(['wav', 'mp3', 'ogg', 'flac']);
 const UPLOAD_LINK_RE = /^voices\/([A-Za-z0-9_-]{1,128})\/uploads\/([A-Za-z0-9_-]{1,128})\.(wav|mp3|ogg|flac)$/;
 const UPLOAD_EXT = Object.freeze({ 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/flac': 'flac', 'audio/x-flac': 'flac' });
+// AUTO_VOICE_REFERENCE.md (owner's decisions 06.12): an audio command that finds no
+// reference makes one itself — a SERIES of at most AUTO_MAX_CANDIDATES candidates made
+// one after another (В4: the 2nd only when the 1st is not approved); unit_key and
+// candidate id `auto-<series>-<n>`; at most AUTO_SERIES_PER_DAY series per voice and
+// description in AUTO_WINDOW_MS, then 409 auto_exhausted until a person acts (В8).
+const AUTO_KEY_RE = /^auto-([1-9][0-9]{0,5})-([1-9])$/;
+const AUTO_MAX_CANDIDATES = 2;
+const AUTO_SERIES_PER_DAY = 2;
+const AUTO_WINDOW_MS = 24 * 60 * 60 * 1000;
+const AUTO_RESET_FILE = 'auto-reset.json';
+/** skip reasons of the audio scenes of a voice (gen_command_skips, AUTO_VOICE_REFERENCE.md §5) */
+const SKIP_AUTO_FAILED = 'skipped_voice_auto_failed';
+const SKIP_REFERENCE_BROKEN = 'skipped_voice_reference_broken';
 const DESIGN_MODEL = 'Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign';
 const CLONE_MODEL = 'Qwen/Qwen3-TTS-12Hz-1.7B-Base';
 
@@ -863,7 +876,7 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
      *
      * @returns {{reference: object, override: boolean}}
      */
-    function selectCandidate(loadedBook, voiceId, candId, { refText, override = false } = {}) {
+    function selectCandidate(loadedBook, voiceId, candId, { refText, override = false, origin = null } = {}) {
         const buildId = buildIdOf(loadedBook);
         const c = recheckCandidate(buildId, voiceId, readCandidate(buildId, voiceId, assertSafeId(candId, 'candidate_id')));
         if (!c) throw new VoiceReferenceError('candidate_not_found', 404, `candidate ${candId} not found`);
@@ -905,6 +918,11 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
             language: c.language || qwenLanguage(loadedBook),
         };
         if (overridden) reference.verification_override = true;
+        // AUTO_VOICE_REFERENCE.md: pinned by the backend itself, with the verdict of its check
+        if (origin === 'auto') {
+            reference.origin = 'auto';
+            if (c.verdict === 'approved' || c.verdict === 'review') reference.verdict = c.verdict;
+        }
         const stored = voicePort.setCharacterVoiceReference(loadedBook, voiceId, reference);
         if (overridden) {
             writeCandidate(buildId, voiceId, {
@@ -959,6 +977,178 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
         };
     }
 
+    // ── auto reference (AUTO_VOICE_REFERENCE.md) ─────────────────────────
+    /** sha256 (16 hex) of the text VoiceDesign gets for this voice: a new text = a new series (В1) */
+    function descriptionHash(v) {
+        return sha256(Buffer.from(voicePort.voiceDesignDescription(v) || '', 'utf8')).slice(0, 16);
+    }
+
+    /**
+     * What an audio command does about one voice:
+     *   ok     — a usable reference (pinned by a person, or an auto one made from the current timbre)
+     *   auto   — no reference, or an auto reference whose timbre changed since (В1): make one
+     *   broken — a pinned reference that cannot be used (file_missing, sha_mismatch, malformed,
+     *            unlocked, not_verified, missing_voice): 409, the card offers «Создать заново» (В6)
+     */
+    function classifyVoice(loadedBook, voiceId) {
+        const st = referenceStatus(loadedBook, voiceId);
+        if (st.status === 'missing') return { kind: 'auto', status: st.status };
+        if (st.status !== 'ok') return { kind: 'broken', status: st.status };
+        const v = voicePort.getCharacterVoice(loadedBook, voiceId);
+        if (st.reference.origin === 'auto' && voicePort.isReferenceOutdated(v)) return { kind: 'auto', status: 'auto_outdated' };
+        return { kind: 'ok', status: 'ok' };
+    }
+
+    function readAutoReset(buildId, voiceId) {
+        try {
+            const j = JSON.parse(fs.readFileSync(joinInside(paths.voiceDir(buildId, voiceId), AUTO_RESET_FILE), 'utf8'));
+            const t = Date.parse(j && j.reset_at);
+            return Number.isFinite(t) ? t : 0;
+        } catch (_) { return 0; }
+    }
+
+    /**
+     * «Создать заново» (В6) / the manual action after auto_exhausted (В8): a broken
+     * pinned reference is unpinned by the caller; here the series counter of the voice
+     * starts over (earlier auto series are not counted). The candidates stay on disk.
+     */
+    function resetAuto(loadedBook, voiceId) {
+        const buildId = buildIdOf(loadedBook);
+        const dir = paths.voiceDir(buildId, assertSafeId(voiceId, 'character_id'));
+        fs.mkdirSync(dir, { recursive: true });
+        const at = new Date().toISOString();
+        const p = joinInside(dir, AUTO_RESET_FILE);
+        const tmp = `${p}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify({ reset_at: at }, null, 2));
+        fs.renameSync(tmp, p);
+        return at;
+    }
+
+    /**
+     * The auto series of a voice, from gen_jobs (the truth of what ran) on the caller's
+     * transaction. A series counts when its description is the current one and it started
+     * after the last reset; a cancelled candidate is not a result (it is made again).
+     * @returns {Promise<{live:string|null, next:{series:number,n:number}|null, exhausted:boolean,
+     *          series_in_window:number, new_series:number}>}
+     *   live      — unit_key of a live auto job of the voice (the command joins it)
+     *   next      — the candidate the current series still has to make (continuation)
+     *   exhausted — the current series made all its candidates and none was pinned
+     */
+    async function autoState(db, loadedBook, bookId, voiceId) {
+        const buildId = buildIdOf(loadedBook);
+        const v = voicePort.getCharacterVoice(loadedBook, voiceId);
+        const desc = descriptionHash(v);
+        const resetAt = readAutoReset(buildId, voiceId);
+        const rows = (await db.query(
+            `SELECT DISTINCT ON (unit_key) unit_key, status, created_at, input->'auto' AS auto
+             FROM gen_jobs
+             WHERE book_id = $1 AND chapter_id = $2 AND scene_id = $3 AND kind = 'voice_reference' AND unit_key LIKE 'auto-%'
+             ORDER BY unit_key, created_at DESC`, [bookId, VOICES_CHAPTER, voiceId])).rows;
+        let maxSeries = 0;
+        for (const id of (() => { try { return fs.readdirSync(paths.voiceDir(buildId, voiceId)); } catch (_) { return []; } })()) {
+            const m = AUTO_KEY_RE.exec(id.replace(/\.(json|wav)$/, ''));
+            if (m) maxSeries = Math.max(maxSeries, Number(m[1]));
+        }
+        const live = rows.find((r) => r.status === 'queued' || r.status === 'running');
+        const series = new Map();          // series → {first: ms, n: {1: status, 2: status}}
+        for (const r of rows) {
+            const m = AUTO_KEY_RE.exec(r.unit_key);
+            if (!m) continue;
+            const sNo = Number(m[1]);
+            maxSeries = Math.max(maxSeries, sNo);
+            const created = new Date(r.created_at).getTime();
+            if (!r.auto || r.auto.description_hash !== desc || created <= resetAt) continue;
+            if (!series.has(sNo)) series.set(sNo, { first: created, n: {} });
+            const e = series.get(sNo);
+            e.first = Math.min(e.first, created);
+            e.n[Number(m[2])] = r.status;
+        }
+        const out = { live: live ? live.unit_key : null, next: null, exhausted: false, series_in_window: 0, new_series: maxSeries + 1 };
+        const now = Date.now();
+        for (const e of series.values()) if (now - e.first < AUTO_WINDOW_MS) out.series_in_window += 1;
+        if (out.live || !series.size) return out;
+        const cur = Math.max(...series.keys());
+        const finished = (st) => st === 'done' || st === 'failed';
+        for (let n = 1; n <= AUTO_MAX_CANDIDATES; n += 1) {
+            if (!finished(series.get(cur).n[n])) { out.next = { series: cur, n }; return out; }
+        }
+        out.exhausted = true;
+        return out;
+    }
+
+    /**
+     * The unit of one auto candidate (`auto-<series>-<n>`) and its 'pending' metadata.
+     * A candidate already made (status ready) is never made again under its id: null.
+     */
+    function planAutoCandidate(loadedBook, bookId, voiceId, { series, n }, provider) {
+        const buildId = buildIdOf(loadedBook);
+        assertSafeId(voiceId, 'character_id');
+        const candId = `auto-${series}-${n}`;
+        const prev = readCandidate(buildId, voiceId, candId);
+        if (prev && prev.status === 'ready') return null;
+        const v = voicePort.getCharacterVoice(loadedBook, voiceId);
+        if (!v) throw new VoiceReferenceError('voice_not_found', 404, `voice ${voiceId} not found`);
+        const description = voicePort.voiceDesignDescription(v);
+        if (!description) throw new VoiceReferenceError('voice_description_empty', 409, `voice ${voiceId}: timbre is empty — describe the voice first`, { character_ids: [voiceId] });
+        const phrase = phraseForVoice(loadedBook, voiceId);
+        const seed = crypto.randomBytes(6).readUIntBE(0, 6);
+        const auto = { series, n, description_hash: descriptionHash(v) };
+        const wf = provider.assembleVoiceReferenceWorkflow({
+            description, phrase: phrase.text, language: phrase.language, seed, filenamePrefix: `voices/${voiceId}/${candId}`,
+        });
+        writeCandidate(buildId, voiceId, {
+            candidate_id: candId, character_id: voiceId, book_id: bookId, source: 'designed', status: 'pending',
+            origin: 'auto', auto,
+            created_at: new Date().toISOString(),
+            description, description_kind: voiceId === voicePort.NARRATOR_ID ? 'timbre+manner' : 'timbre',
+            model: DESIGN_MODEL, seed,
+            language: phrase.language, phrase_id: phrase.id, phrase_version: phrase.version, ref_text: phrase.text,
+            comparison_policy_version: COMPARISON_POLICY_VERSION,
+        });
+        return unit(buildId, voiceId, candId, wf, provider.WORKFLOW_NAMES.voiceReference, { mode: 'auto', auto });
+    }
+
+    /**
+     * After an auto candidate is placed (its verdict is in the metadata): the candidate to
+     * pin, or null. The 1st is pinned only when approved; after the last one of the series
+     * the best of its ready candidates (verdictIsBetter) is pinned when approved or review
+     * (В5: review is pinned with the badge «прослушайте»); retry_needed is never pinned.
+     */
+    function autoPinChoice(buildId, voiceId, candId) {
+        const m = AUTO_KEY_RE.exec(candId);
+        if (!m) return null;
+        const me = readCandidate(buildId, voiceId, candId);
+        if (!me || me.status !== 'ready') return null;
+        if (me.verdict === 'approved') return me;
+        if (Number(m[2]) < AUTO_MAX_CANDIDATES) return null;
+        let best = null;
+        for (let n = 1; n <= AUTO_MAX_CANDIDATES; n += 1) {
+            const c = readCandidate(buildId, voiceId, `auto-${m[1]}-${n}`);
+            if (!c || c.status !== 'ready' || (c.verdict !== 'approved' && c.verdict !== 'review')) continue;
+            if (verdictIsBetter({ verdict: c.verdict, score: c.verdict_score }, best && { verdict: best.verdict, score: best.verdict_score })) best = c;
+        }
+        return best;
+    }
+
+    /**
+     * Pin an auto candidate through the hero store (point write of the hero, like the
+     * pin route). A reference pinned by a person in the meantime wins: nothing is written.
+     * @returns {{pinned:boolean, reason?:string, reference?:object}}
+     */
+    function pinAuto(loadedBook, heroStore, voiceId, candId) {
+        let out = { pinned: false, reason: 'hero_not_found' };
+        heroStore.update(voiceId, (hero) => {
+            const cur = hero.voice && hero.voice.reference;
+            if (cur && cur.origin !== 'auto') { out = { pinned: false, reason: 'pinned_by_person' }; return hero; }
+            const one = { manifest: loadedBook.manifest, book: loadedBook.book, heroes: [hero] };
+            selectCandidate(one, voiceId, candId, { origin: 'auto' });
+            hero.voice.reference.source_timbre_sha256 = voicePort.timbreSha256(hero.voice.timbre);
+            out = { pinned: true, reference: hero.voice.reference };
+            return hero;
+        });
+        return out;
+    }
+
     return {
         paths,
         referenceStatus,
@@ -974,6 +1164,16 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
         deleteCandidate,
         storeUpload,
         buildIdOf,
+        classifyVoice,
+        autoState,
+        planAutoCandidate,
+        autoPinChoice,
+        pinAuto,
+        resetAuto,
+        descriptionHash,
+        VOICES_CHAPTER,
+        SKIP_AUTO_FAILED,
+        SKIP_REFERENCE_BROKEN,
     };
 }
 
@@ -998,6 +1198,12 @@ module.exports = {
     qwenLanguage,
     inputNameFor,
     createPaths,
+    AUTO_KEY_RE,
+    AUTO_MAX_CANDIDATES,
+    AUTO_SERIES_PER_DAY,
+    AUTO_WINDOW_MS,
+    SKIP_AUTO_FAILED,
+    SKIP_REFERENCE_BROKEN,
     sha256,
     COMPARISON_POLICY_VERSION,
     DEFAULT_CANDIDATES,

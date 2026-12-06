@@ -21,6 +21,12 @@
 //                                  with override: true («Использовать всё равно»), without it
 //                                  409 candidate_not_verified {overridable}
 //   DELETE /reference             unpin (the candidate file stays)
+//   POST   /auto-reset            «Создать заново» (AUTO_VOICE_REFERENCE.md В6 / В8): an unusable
+//                                  pinned reference is unpinned, the auto series of the voice start
+//                                  over; the next audio command makes the voice again
+//   GET    /affected              {count, scenes:[{chapter_id, scene_id, video_ready}]} — scenes of
+//                                  this voice whose ready audio is not of the current content
+//                                  (another reference …); the card offers «Перегенерировать N сцен»
 //
 // `name` is the candidate's file name inside build_<book>/voices/<hero>/ —
 // "<candidate id>.wav", nothing else. The old /voices/references, /voices/:id/...
@@ -53,6 +59,9 @@ const NAME_RE = /^([A-Za-z0-9_-]{1,128})\.wav$/;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const UPLOAD_MIME_BY_EXT = Object.freeze({ wav: 'audio/wav', mp3: 'audio/mpeg', ogg: 'audio/ogg', flac: 'audio/flac' });
 const MAX_REF_TEXT = 2000;
+// a pinned reference that cannot be used (AUTO_VOICE_REFERENCE.md В6): 409 at the audio
+// command, «Создать заново» in the card
+const BROKEN_STATUSES = Object.freeze(['file_missing', 'sha_mismatch', 'malformed', 'unlocked', 'not_verified']);
 // a pending candidate without any gen_jobs row for this long is failed (job_missing):
 // the planner writes the candidate file inside the command transaction, so a
 // short gap before the commit is normal
@@ -223,6 +232,10 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             // «Использовать всё равно» is offered only where POST /reference {override: true} accepts it
             overridable: isOverridable(c),
             verification_override: c.verification_override === true,
+            // AUTO_VOICE_REFERENCE.md: made by an audio command on its own (series / number)
+            origin: c.origin === 'auto' ? 'auto' : null,
+            auto: c.origin === 'auto' && c.auto && typeof c.auto === 'object'
+                ? { series: Number(c.auto.series) || null, n: Number(c.auto.n) || null } : null,
         };
         if (c.error) item.error = c.error;
         if (c.error_class) item.error_class = c.error_class;
@@ -251,6 +264,11 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
                 // (from the candidate metadata — the hero file keeps it only with
                 // vbook-runtime ≥ 0.8.1)
                 reference_verification_override: !!pinnedId && candidates.some((c) => c.pinned && c.verification_override),
+                // AUTO_VOICE_REFERENCE.md: «создан автоматически — заменить», review → «прослушайте»
+                reference_origin: v.reference && v.reference.origin === 'auto' ? 'auto' : null,
+                reference_verdict: v.reference && (v.reference.verdict === 'approved' || v.reference.verdict === 'review') ? v.reference.verdict : null,
+                // a pinned reference that cannot be used → the card offers «Создать заново» (В6)
+                reference_broken: BROKEN_STATUSES.includes(st.status),
                 design_description: voicePort.voiceDesignDescription(v),
                 phrase,
                 duration_bounds_sec: [MIN_DURATION_SEC, MAX_DURATION_SEC],
@@ -373,6 +391,34 @@ function mountVoiceRoutes(app, { host, editorModel, bookRepo, getPool, log = con
             log(`[VOICE-REF] ${bookId}/${heroId}: pinned ${candId} sha=${reference.sha256.slice(0, 12)} source=${reference.source}${overridden ? ' VERIFICATION OVERRIDE (person)' : ''}`);
             return res.json({ saved: true, book_id: bookId, hero_id: heroId, reference, verification_override: overridden });
         } catch (err) { return sendError(res, err, 'pin'); }
+    });
+
+    // ── «Создать заново» (AUTO_VOICE_REFERENCE.md В6 / В8) ─────────────
+    app.post(`${prefix}/auto-reset`, (req, res) => {
+        try {
+            const { bookId, heroId, book } = loadHero(req);
+            const st = refs().referenceStatus(book, heroId);
+            const unpinned = BROKEN_STATUSES.includes(st.status);
+            if (unpinned) {
+                editorModel.heroes(bookId).update(heroId, (hero) => {
+                    if (hero.voice && typeof hero.voice === 'object') delete hero.voice.reference;
+                    return hero;
+                });
+            }
+            const at = refs().resetAuto(book, heroId);
+            log(`[VOICE-REF] ${bookId}/${heroId}: auto reset${unpinned ? ` — unusable reference (${st.status}) unpinned` : ''}`);
+            return res.json({ saved: true, book_id: bookId, hero_id: heroId, unpinned, reset_at: at });
+        } catch (err) { return sendError(res, err, 'auto-reset'); }
+    });
+
+    // ── scenes voiced with another reference (AUTO_VOICE_REFERENCE.md §7, В9) ──
+    app.get(`${prefix}/affected`, async (req, res) => {
+        try {
+            const { bookId, heroId } = loadHero(req);
+            await requireV2(bookId);
+            const r = await host.staleAudioScenes(bookId, heroId);
+            return res.json({ ...r, layers: r.scenes.some((x) => x.video_ready) ? ['audio', 'video'] : ['audio'] });
+        } catch (err) { return sendError(res, err, 'affected'); }
     });
 
     // ── unpin (the candidate file stays) ────────────────────────────────

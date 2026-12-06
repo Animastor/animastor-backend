@@ -44,7 +44,7 @@ const KNOWN_KEYS = Object.freeze({
     provenance: ['appearance', 'clothes', 'video_tokens'],
     provenanceEntry: ['origin', 'basis', 'quote', 'chapter_id', 'scene_id', 'unit_id', 'source_offset', 'confidence'],
     voice: ['timbre', 'manner', 'timbre_source', 'reference'],
-    reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override'],
+    reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override', 'origin', 'verdict'],
     profile: ['baseline', 'quirks', 'reactions'],
     look: ['id', 'label', 'fields', 'image_ref', 'notes', 'evidence'],
     imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note'],
@@ -264,6 +264,9 @@ function checkVoiceReference(report, ref, heroId) {
     // a person pinned a candidate that failed the transcript check («Использовать
     // всё равно», owner's decision 05.12): verification stays "passed", the flag says why
     if (hasOwn(ref, 'verification_override')) checkBoolean(report, ref.verification_override, `${path}.verification_override`);
+    // 0.9.0 — an auto reference (AUTO_VOICE_REFERENCE.md): origin "auto" and the verdict it was pinned with
+    if (hasOwn(ref, 'origin')) checkEnum(report, ref.origin, `${path}.origin`, ['auto']);
+    if (hasOwn(ref, 'verdict')) checkEnum(report, ref.verdict, `${path}.verdict`, ['approved', 'review']);
     warnUnknownKeys(report, ref, KNOWN_KEYS.reference, path);
 }
 

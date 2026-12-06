@@ -7,6 +7,7 @@
 //   - unknown scene participants: non-blocking hero_issues (owner, 18.11)
 //   - voice.reference.source_timbre_sha256 and isReferenceOutdated (owner, 18.11)
 //   - voice.reference.verification_override (owner, 05.12)
+//   - voice.reference.origin / verdict — auto reference (owner, 06.12)
 
 'use strict';
 
@@ -179,6 +180,30 @@ describe('VBook 4 step 4 — runtime', () => {
             voice.setCharacterVoiceReference(book, 'yura', ref({ verification_override: false }));
             expect(book.heroes[0].voice.reference).to.not.have.property('verification_override');
             expect(() => voice.setCharacterVoiceReference(book, 'yura', ref({ verification_override: 1 }))).to.throw().with.property('code', 'bad_reference');
+        });
+    });
+
+    describe('voice.reference.origin / verdict — auto reference (owner, 06.12)', () => {
+        const ref = (extra = {}) => ({ file: 'voices/yura/auto-1-1.wav', sha256: SHA, ref_text: 'Фраза.', source: 'designed', verification: 'passed', locked: true, ...extra });
+        it('the schema and the validator know both keys; other values are refused', () => {
+            const doc = { schema: 'animastor.character/1', id: 'yura', voice: { timbre: 'Warm.', reference: ref({ origin: 'auto', verdict: 'review' }) } };
+            const check = validateCharacterFile(doc, { filename: 'yura.json' });
+            expect(check.valid).to.equal(true);
+            expect(check.warnings).to.deep.equal([]);
+            expect(validateCharacterFile({ ...doc, voice: { reference: ref({ origin: 'manual' }) } }).valid).to.equal(false);
+            expect(validateCharacterFile({ ...doc, voice: { reference: ref({ origin: 'auto', verdict: 'retry_needed' }) } }).valid).to.equal(false);
+        });
+        it('the port keeps origin auto and the verdict, refuses other values; the reference stays usable', () => {
+            const book = { heroes: [{ schema: 'animastor.character/1', id: 'yura', voice: { timbre: 'Warm.' } }] };
+            voice.setCharacterVoiceReference(book, 'yura', ref({ origin: 'auto', verdict: 'approved' }));
+            expect(book.heroes[0].voice.reference).to.include({ origin: 'auto', verdict: 'approved' });
+            const got = voice.getCharacterVoice(book, 'yura').reference;
+            expect(got).to.include({ origin: 'auto', verdict: 'approved' });
+            expect(voice.isReferenceVerified(got)).to.equal(true);
+            voice.setCharacterVoiceReference(book, 'yura', ref());
+            expect(book.heroes[0].voice.reference).to.not.have.any.keys('origin', 'verdict');
+            expect(() => voice.setCharacterVoiceReference(book, 'yura', ref({ origin: 'user' }))).to.throw().with.property('code', 'bad_reference');
+            expect(() => voice.setCharacterVoiceReference(book, 'yura', ref({ verdict: 'retry_needed' }))).to.throw().with.property('code', 'bad_reference');
         });
     });
 });

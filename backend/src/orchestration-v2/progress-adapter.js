@@ -18,6 +18,26 @@ const FINISHED_VISIBLE_MS = 10 * 60_000;
 const MERGED_LAYERS = new Set(['audio', 'video']);
 
 const COUNTERS = ['queued', 'running', 'done', 'failed', 'cancelled', 'retrying', 'joined_queued', 'joined_running'];
+// gen_jobs.chapter_id of voice_reference jobs (audio/voice-references VOICES_CHAPTER): not a scene
+const VOICES_CHAPTER = '_voices';
+
+/**
+ * AUTO_VOICE_REFERENCE.md §8 — «готовим голоса: диктор, Иван…»: the voices whose auto
+ * reference an audio command is waiting for (live voice_reference rows of the command).
+ * name: the hero's name (null for the narrator — the fronts say «диктор» in their language).
+ */
+function voicesPreparing(c, bookData) {
+    if (c.kind === 'voice_reference') return [];
+    const out = [];
+    for (const s of c.scenes) {
+        if (s.chapter_id !== VOICES_CHAPTER || !((s.queued || 0) + (s.running || 0))) continue;
+        if (out.some((v) => v.hero_id === s.scene_id)) continue;
+        const hero = bookData && Array.isArray(bookData.heroes) ? bookData.heroes.find((h) => h && h.id === s.scene_id) : null;
+        const name = s.scene_id === 'narrator' ? null : (hero && typeof hero.name === 'string' && hero.name.trim() ? hero.name.trim() : s.scene_id);
+        out.push({ hero_id: s.scene_id, name, status: s.running ? 'running' : 'queued' });
+    }
+    return out;
+}
 
 /** Chapter / scene labels of a loaded book. */
 function labelsOf(bookData, chapterId, sceneId) {
@@ -41,7 +61,8 @@ function labelsOf(bookData, chapterId, sceneId) {
 /** ready / total of one layer of a command (audio / video: + one merge per scene). */
 function layerCounts(c, layer) {
     const t = c.by_layer[layer] || {};
-    const scenes = c.scenes.filter((s) => s.layer === layer);
+    // a voice reference row ('_voices') is not a scene: no merge counted for it
+    const scenes = c.scenes.filter((s) => s.layer === layer && s.chapter_id !== VOICES_CHAPTER);
     const all = (t.queued || 0) + (t.running || 0) + (t.done || 0) + (t.failed || 0) + (t.cancelled || 0);
     const merges = (c.merges && c.merges[layer]) || 0;
     const total = all + (MERGED_LAYERS.has(layer) ? Math.max(0, scenes.length - merges) : 0);
@@ -97,7 +118,10 @@ function createProgressAdapter({ orch, book = null }) {
                 labels: { chapter_label: lab.chapter_label, scene_label: lab.scene_label, scene_count: scope.level === 'scenes' ? (scope.scene_ids || []).length : null },
                 totals: pick(c.totals),
                 by_layer: byLayer,
-                scenes: c.scenes.map((s) => ({ chapter_id: s.chapter_id, scene_id: s.scene_id, layer: s.layer, ...pick(s) })),
+                scenes: c.scenes.filter((s) => s.chapter_id !== VOICES_CHAPTER)
+                    .map((s) => ({ chapter_id: s.chapter_id, scene_id: s.scene_id, layer: s.layer, ...pick(s) })),
+                // auto voice references the audio of this command waits for (AUTO_VOICE_REFERENCE.md)
+                voices_preparing: voicesPreparing(c, bookData),
             };
         });
         return {
@@ -135,4 +159,4 @@ function createProgressAdapter({ orch, book = null }) {
     return { aggregate, onNotify };
 }
 
-module.exports = { createProgressAdapter, labelsOf };
+module.exports = { createProgressAdapter, labelsOf, voicesPreparing };

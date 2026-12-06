@@ -92,7 +92,7 @@ describe('§32.30 post-move boundary guards — packages/animastor-orchestration
         }
         const pkgJson = JSON.parse(fs.readFileSync(path.join(ORCH_PKG_DIR, 'package.json'), 'utf8'));
         expect(pkgJson.name).to.equal('@animastor/orchestration');
-        expect(pkgJson.version).to.equal('2.0.0');
+        expect(pkgJson.version).to.match(/^2\./);   // 2.x (2.1.0: auto voice reference)
         expect(Object.keys(pkgJson.exports || {}), 'exports must be root-only (deep-import blocking)').to.deep.equal(['.']);
         expect(pkgJson.dependencies || {}, 'the v2 core has no runtime dependencies').to.deep.equal({});
     });
