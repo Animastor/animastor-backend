@@ -29,10 +29,11 @@ const SCENES = { 'sc-1': ['anna'], 'sc-2': [], 'sc-3': ['anna', 'bob'] };
 
 describe('gen v2 — auto voice reference (2.1.0)', function () {
     this.timeout(30000);
-    let ctx; let o; let book; let pinned; let pinOnAccept; let planCalls; let planThrows;
+    let ctx; let o; let book; let pinned; let pinOnAccept; let planCalls; let planThrows; let planHook; let videoHook; let events;
 
     /** host planner: chunks of ready scenes, auto units of missing voices, skips of exhausted ones */
     async function planAudio(b, scope, layer, planCtx = {}) {
+        if (layer === 'video') { if (videoHook) { const h = videoHook; videoHook = null; await h(); } return []; }
         if (layer !== 'audio') return [];
         planCalls.push({ scope, afterVoice: planCtx.afterVoice || null });
         if (planThrows) throw new Error('planner broke');
@@ -45,7 +46,7 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
                  ORDER BY unit_key, created_at DESC`, [b.bookId, voice])).rows;
             const by = Object.fromEntries(rows.map((r) => [r.unit_key, r.status]));
             const live = rows.find((r) => r.status === 'queued' || r.status === 'running');
-            if (live) return { unit: live.unit_key };
+            if (live) return { live: true };   // like the host: join the live job (waits), never re-plan it
             const fin = (k) => by[k] === 'done' || by[k] === 'failed';
             if (!fin('auto-1-1')) return { unit: 'auto-1-1', fresh: true };
             if (!fin('auto-1-2')) return { unit: 'auto-1-2' };
@@ -53,7 +54,8 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
         };
         const scenes = Object.keys(SCENES).filter((sc) => scope.level === 'book' || (scope.level === 'scene' && scope.scene_id === sc)
             || (scope.level === 'scenes' && scope.scene_ids.includes(sc)));
-        const out = { units: [], skipped: [] };
+        const out = { units: [], waits: [], skipped: [] };
+        const waitOn = new Set();
         const autos = new Map();
         const exhausted = [];
         for (const sc of scenes) {
@@ -63,25 +65,29 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
             for (const v of voices) st[v] = await stateOf(v);
             if (voices.some((v) => st[v].exhausted)) {
                 if (!planCtx.afterVoice) exhausted.push(...voices.filter((v) => st[v].exhausted));
-                out.skipped.push({ chapter_id: 'ch-1', scene_id: sc, reason: 'skipped_voice_reference' });
+                out.skipped.push({ chapter_id: 'ch-1', scene_id: sc, reason: 'skipped_voice_auto_failed' });
                 continue;
             }
             for (const v of voices) {
                 // a transition never starts a series; it only continues one
                 if (st[v].unit && !(planCtx.afterVoice && st[v].fresh)) autos.set(v, st[v].unit);
+                if (st[v].live) waitOn.add(v);
             }
             if (voices.every((v) => st[v].ok)) {
                 out.units.push({ chapter_id: 'ch-1', scene_id: sc, kind: 'audio_chunk', unit_key: '0001', scene_hash: `h-${sc}-${voices.join('+')}`, build_id: 'build-1', input: { text: sc } });
             }
         }
         if (exhausted.length) throw Object.assign(new Error('auto_exhausted'), { status: 409, code: 'auto_exhausted' });
+        for (const v of waitOn) out.waits.push({ chapter_id: '_voices', scene_id: v });
         for (const [v, k] of autos) out.units.push({ chapter_id: '_voices', scene_id: v, kind: 'voice_reference', unit_key: k, build_id: 'build-1', input: { candidate_id: k } });
+        // 2.1.1 race tests: something happens between this plan and the command's join
+        if (!planCtx.afterVoice && planHook) { const h = planHook; planHook = null; await h(); }
         return out;
     }
 
     beforeEach(async () => {
         ctx = await setupDb();
-        pinned = new Set(); pinOnAccept = new Map(); planCalls = []; planThrows = false;
+        pinned = new Set(); pinOnAccept = new Map(); planCalls = []; planThrows = false; planHook = null; videoHook = null; events = [];
         const base = makePorts(ctx, {});
         const ports = {
             ...base.ports,
@@ -90,9 +96,14 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
                 ? path.join(ctx.outputDir, job.build_id, 'voices', job.scene_id, `${job.unit_key}.wav`)
                 : base.ports.artifactPath(job)),
             // the host pins (or not) inside the acceptance — the voice stage sees it
+            // 2.1.1: the scenes of a scope (sweeper safety net skipped_voice_wait_lost)
+            scopeScenes: async (b, scope, layer) => (layer !== 'audio' ? [] : Object.keys(SCENES)
+                .filter((sc) => scope.level === 'book' || (scope.level === 'scene' && scope.scene_id === sc)
+                    || (scope.level === 'scenes' && scope.scene_ids.includes(sc)))
+                .map((sc) => ({ chapter_id: 'ch-1', scene_id: sc }))),
             onArtifactPlaced: async (job) => { if (job.kind === 'voice_reference' && pinOnAccept.get(job.unit_key) !== false) pinned.add(job.scene_id); },
         };
-        o = gen.createOrchestration({ pool: ctx.pool, ports, uploadSecret: SECRET, outputDir: ctx.outputDir });
+        o = gen.createOrchestration({ pool: ctx.pool, ports, uploadSecret: SECRET, outputDir: ctx.outputDir, logger: { info: (line) => events.push(String(line)) } });
         book = await makeBook(ctx);
     });
     afterEach(async () => { o.stop(); await ctx.teardown(); });
@@ -152,14 +163,14 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
         assert.equal(f.status, 200);
         assert.equal(f.job_status, 'failed');
         const skips = (await ctx.q(`SELECT scene_id, reason FROM gen_command_skips WHERE command_id = $1`, [r.command_id])).rows;
-        assert.deepEqual(skips, [{ scene_id: 'sc-1', reason: 'skipped_voice_reference' }]);
+        assert.deepEqual(skips, [{ scene_id: 'sc-1', reason: 'skipped_voice_auto_failed' }]);
         assert.equal(await count(ctx, `SELECT count(*) AS n FROM gen_jobs WHERE kind = 'audio_chunk'`), 0);
         await o.sweepOnce();
         const c = (await ctx.q(`SELECT status FROM gen_commands WHERE command_id = $1`, [r.command_id])).rows[0];
         assert.equal(c.status, 'partial');                          // one candidate done, one failed
         const p = await o.progress(book.bookId, { finishedWithinMs: 60000 });
         const mine = p.commands.find((x) => x.command_id === r.command_id);
-        assert.deepEqual(mine.skipped, { skipped_voice_reference: ['sc-1'] });
+        assert.deepEqual(mine.skipped, { skipped_voice_auto_failed: ['sc-1'] });
     });
 
     it('a failed attempt that is retried does not run the voice stage', async () => {
@@ -248,5 +259,88 @@ describe('gen v2 — auto voice reference (2.1.0)', function () {
             await assert.rejects(bad.createCommand({ ...book, scope: { level: 'book' }, layers: ['audio'] }), (e) => e.code === 'bad_plan');
             await assert.rejects(img.createCommand({ ...book, scope: { level: 'book' }, layers: ['image'] }), (e) => e.code === 'bad_plan');
         } finally { ok.stop(); bad.stop(); img.stop(); }
+    });
+
+    // ── 2.1.1: the join race (reports/2026-12-06/auto-voice-reference-stage1.md) ──
+
+    it('race: the auto job is ACCEPTED between the plan and the join → the command plans the voice scenes itself', async () => {
+        const a = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        const t = await claimAuto();
+        planHook = async () => {                                     // b saw anna live; now it is accepted and pinned
+            const acc = await o.acceptResult(t.job_id, t.attempt, t.upload_token, streamOf(wav()));
+            assert.equal(acc.status, 200);
+        };
+        const b = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        assert.equal(planHook, null, 'the hook ran');
+        assert.ok((await linked(a.command_id)).includes('audio_chunk:sc-1:0001'), 'the voice stage of a');
+        assert.ok((await linked(b.command_id)).includes('audio_chunk:sc-1:0001'), 'b got the scene of the voice');
+        assert.equal(await count(ctx, `SELECT count(*) AS n FROM gen_jobs WHERE kind = 'audio_chunk' AND scene_id = 'sc-1'`), 1);
+        assert.deepEqual(planCalls.at(-1), { scope: { level: 'scene', scene_id: 'sc-1' }, afterVoice: 'anna' });
+        assert.ok(events.some((e) => e.includes('voice-wait') && e.includes('resolved_at_join') && e.includes('voice=anna')), events.join('\n'));
+        await o.sweepOnce();
+        assert.equal((await ctx.q(`SELECT status FROM gen_commands WHERE command_id = $1`, [b.command_id])).rows[0].status, 'active');
+    });
+
+    it('race: the auto job FAILS for good between the plan and the join → skipped_voice_auto_failed for the command', async () => {
+        const a = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        pinOnAccept.set('auto-1-1', false);
+        const t1 = await claimAuto();
+        await o.acceptResult(t1.job_id, t1.attempt, t1.upload_token, streamOf(wav()));   // → auto-1-2
+        const t2 = await claimAuto();
+        assert.equal(t2.unit_key, 'auto-1-2');
+        planHook = async () => {
+            const f = await o.acceptError(t2.job_id, t2.attempt, t2.upload_token, { error_class: 'deterministic', reason: 'boom' });
+            assert.equal(f.job_status, 'failed');
+        };
+        const b = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        assert.equal(planHook, null, 'the hook ran');
+        const skipsOf = async (id) => (await ctx.q(`SELECT scene_id, reason FROM gen_command_skips WHERE command_id = $1`, [id])).rows;
+        assert.deepEqual(await skipsOf(a.command_id), [{ scene_id: 'sc-1', reason: 'skipped_voice_auto_failed' }]);
+        assert.deepEqual(await skipsOf(b.command_id), [{ scene_id: 'sc-1', reason: 'skipped_voice_auto_failed' }]);
+        assert.deepEqual(b.summary.skipped_voice_auto_failed, ['sc-1']);
+        await o.sweepOnce();
+        assert.equal((await ctx.q(`SELECT status FROM gen_commands WHERE command_id = $1`, [b.command_id])).rows[0].status, 'done');
+    });
+
+    it('race: an acceptance that starts after the join waits for the joining command and then plans for it too', async () => {
+        await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        const t = await claimAuto();
+        let accP = null; let settled = false;
+        videoHook = async () => {                                    // b has joined anna's job, not committed yet
+            accP = o.acceptResult(t.job_id, t.attempt, t.upload_token, streamOf(wav())).finally(() => { settled = true; });
+            await new Promise((res) => setTimeout(res, 400));
+            assert.equal(settled, false, 'the acceptance waits for the voice lock of the joining command');
+        };
+        const b = await o.createCommand({ ...book, kind: 'regenerate', layers: ['audio', 'video'], scope: { level: 'scene', scene_id: 'sc-1' } });
+        assert.ok(accP, 'the hook ran');
+        assert.equal((await accP).status, 200);
+        assert.ok((await linked(b.command_id)).includes('audio_chunk:sc-1:0001'), 'the voice stage saw b');
+    });
+
+    it('safety net: an audio command finishing without work or a skip for a scene gets skipped_voice_wait_lost', async () => {
+        const a = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        const t = await claimAuto();
+        planThrows = true;                                           // the voice stage plans nothing (logged)
+        await o.acceptResult(t.job_id, t.attempt, t.upload_token, streamOf(wav()));
+        await o.sweepOnce();
+        const c = (await ctx.q(`SELECT status FROM gen_commands WHERE command_id = $1`, [a.command_id])).rows[0];
+        assert.equal(c.status, 'done');
+        assert.deepEqual((await ctx.q(`SELECT scene_id, reason FROM gen_command_skips WHERE command_id = $1`, [a.command_id])).rows,
+            [{ scene_id: 'sc-1', reason: 'skipped_voice_wait_lost' }]);
+        assert.ok(events.some((e) => e.includes('voice_wait_lost') && e.includes('scenes=sc-1')), events.join('\n'));
+        const p = await o.progress(book.bookId, { finishedWithinMs: 60000 });
+        assert.deepEqual(p.commands.find((x) => x.command_id === a.command_id).skipped, { skipped_voice_wait_lost: ['sc-1'] });
+    });
+
+    it('safety net: not applied to a command a stop cancelled jobs of, nor when every scene is covered', async () => {
+        const a = await audioCmd({ level: 'scene', scene_id: 'sc-1' });
+        await o.cancel({ bookId: book.bookId, layer: 'audio' });   // the layer stop keeps the command active
+        await o.sweepOnce();
+        assert.equal(await count(ctx, `SELECT count(*) AS n FROM gen_command_skips WHERE command_id = '${a.command_id}'`), 0);
+        pinned.add('anna'); pinned.add('bob');
+        const b = await audioCmd({ level: 'book' });
+        await ctx.q(`UPDATE gen_jobs SET status = 'done', finished_at = now() WHERE command_id = $1`, [b.command_id]);
+        await o.sweepOnce();
+        assert.equal(await count(ctx, `SELECT count(*) AS n FROM gen_command_skips WHERE command_id = '${b.command_id}'`), 0);
     });
 });

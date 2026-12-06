@@ -126,6 +126,8 @@ function createOrchV2Host(o) {
                 }
                 throw Object.assign(new Error(`orchestration v2: unknown layer ${JSON.stringify(layer)}`), { status: 400, code: 'bad_request' });
             },
+            // core 2.1.1: scenes of a scope that need the layer (sweeper safety net skipped_voice_wait_lost)
+            scopeScenes: async (bookRef, scope, layer) => (layer === 'audio' ? audio.scopeScenes(bookRef, scope, layer) : []),
             buildPayload: (job) => byKind(job.kind).buildPayload(job),
             artifactPath: (job) => byKind(job.kind).artifactPath(job),
             runLocal: (job) => {

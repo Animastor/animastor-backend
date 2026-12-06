@@ -95,8 +95,26 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         },
     });
 
+    // core 2.1.1 race tests: runs once, right after the planner saw a LIVE auto voice job
+    // (between the plan and the command's join) — the real host planner, wrapped
+    let raceHook = null;
     function makeHost() {
-        const audioDeps = { book: vbook };
+        let hostRef = null;
+        const raceVoiceRefs = new Proxy({}, {
+            get(_t, k) {
+                const real = hostRef.voiceRefs();
+                if (k === 'autoState') {
+                    return async (...a) => {
+                        const r = await real.autoState(...a);
+                        if (r && r.live && raceHook) { const f = raceHook; raceHook = null; await f(); }
+                        return r;
+                    };
+                }
+                const v = real[k];
+                return typeof v === 'function' ? v.bind(real) : v;
+            },
+        });
+        const audioDeps = { book: vbook, voiceRefs: raceVoiceRefs };
         if (!HAS_FFMPEG) {
             audioDeps.pipeline = { buildSceneAudio: async (paths, out) => { fs.copyFileSync(paths[0], out); return out; } };
             const realGen = require('../src/audio/generation');
@@ -114,6 +132,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
                 ports: HAS_FFMPEG ? {} : { validateResult: gen.defaults.createDefaultValidateResult({ decodePcm: fixtureDecodePcm }) },
             },
         });
+        hostRef = h;
         return h;
     }
 
@@ -607,6 +626,57 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         expect(t).to.include({ kind: 'audio_chunk', scene_id: 'sc-1' });
         expect((await query(`SELECT count(*)::int AS n FROM gen_command_jobs WHERE command_id = $1`, [c4])).rows[0].n).to.equal(3);
         await orch().cancel({ bookId });
+    });
+
+    it('AUTO_VOICE_REFERENCE (core 2.1.1): auto-задача ПРИНЯТА между планированием и присоединением → вторая команда сама планирует сцену голоса', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const phrase = require('../ai/voice-reference-phrases.json').ru.narrative.text;
+        const r1 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-a1' });
+        expect(r1.status, JSON.stringify(r1.body)).to.equal(200);
+        const t = (await worker.claim()).body.task;
+        expect(t).to.include({ kind: 'voice_reference', unit_key: 'auto-1-1' });
+        raceHook = async () => {
+            const up = await worker.put(t, candidateWav({ asr_transcript: phrase, verification_model: 'faster-whisper-small', words: phraseWords(phrase, { start: 0.2, end: 8.6 }) }));
+            expect(up.status).to.equal(200);
+        };
+        const r2 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-a2' });
+        expect(raceHook, 'the hook ran').to.equal(null);
+        expect(r2.status, JSON.stringify(r2.body)).to.equal(200);
+        expect(voiceOf(b, 'narrator').reference).to.include({ candidate_id: 'auto-1-1', origin: 'auto' });
+        const chunksOf = async (id) => (await query(
+            `SELECT j.scene_id FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
+             WHERE l.command_id = $1 AND j.kind = 'audio_chunk'`, [id])).rows.map((x) => x.scene_id);
+        expect(await chunksOf(r1.body.command_id)).to.deep.equal(['sc-1']);
+        expect(await chunksOf(r2.body.command_id)).to.deep.equal(['sc-1']);   // without 2.1.1: [] and the command ends empty
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'voice_reference'`, [bookId])).to.equal(1);
+        await orch().cancel({ bookId });
+    });
+
+    it('AUTO_VOICE_REFERENCE (core 2.1.1): auto-задача ОКОНЧАТЕЛЬНО ПРОВАЛИЛАСЬ между планированием и присоединением → skipped_voice_auto_failed', async () => {
+        const b = books.get(bookId);
+        b.book = { language: 'ru' };
+        delete voiceOf(b, 'narrator').reference;
+        const bad = candidateWav({ asr_transcript: 'совсем другой текст', verification_model: 'faster-whisper-small' });
+        const r1 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-f1' });
+        const t1 = (await worker.claim()).body.task;
+        expect((await worker.put(t1, bad)).status).to.equal(200);            // rejected → auto-1-2
+        const t2 = (await worker.claim()).body.task;
+        expect(t2).to.include({ kind: 'voice_reference', unit_key: 'auto-1-2' });
+        raceHook = async () => {
+            expect((await worker.error(t2, { error_class: 'deterministic', reason: 'design failed' })).status).to.equal(200);
+        };
+        const r2 = await runScene('ch-1', 'sc-1', { client_action_id: 'race-f2' });
+        expect(raceHook, 'the hook ran').to.equal(null);
+        expect(r2.status, JSON.stringify(r2.body)).to.equal(200);
+        expect(r2.body.summary.skipped_voice_auto_failed).to.deep.equal(['sc-1']);
+        await orch().sweepOnce();
+        const agg = (await api('GET', `/api/v1/book/${bookId}/generate/progress`)).body;
+        for (const id of [r1.body.command_id, r2.body.command_id]) {
+            expect(agg.commands.find((c) => c.command_id === id).skipped, id).to.deep.equal({ skipped_voice_auto_failed: ['sc-1'] });
+        }
+        expect(await count(`SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1 AND kind = 'audio_chunk'`, [bookId])).to.equal(0);
     });
 
     // ── VOICE_REFERENCES.md: candidates → worker → strict check → lock ──

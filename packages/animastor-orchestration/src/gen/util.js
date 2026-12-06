@@ -88,6 +88,22 @@ const AUTO_VOICE_PREFIX = 'auto-';
 function isAutoVoiceUnit(u) {
     return !!u && u.kind === 'voice_reference' && typeof u.unit_key === 'string' && u.unit_key.startsWith(AUTO_VOICE_PREFIX);
 }
+/**
+ * 2.1.1 — one transaction at a time per auto voice of a book: the acceptance / final
+ * failure of its auto job and a command joining that job. Lock order everywhere:
+ * voice (advisory, xact) → commands FOR SHARE → job FOR UPDATE. Then the joining command
+ * either is seen by the voice stage (linked before it ran) or sees the job finished
+ * (and re-plans itself), never neither.
+ */
+function voiceLockKey(bookId, voiceId) {
+    return `animastor:gen-v2:voice:${JSON.stringify([bookId, voiceId])}`;
+}
+async function lockVoices(client, bookId, voiceIds) {
+    for (const v of [...new Set(voiceIds)].sort()) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [voiceLockKey(bookId, v)]);
+    }
+}
+
 /** Kinds that are not scene assets (acceptance skips scene_assets). */
 const NON_SCENE_KINDS = Object.freeze(['voice_reference']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
@@ -150,6 +166,8 @@ module.exports = {
     NON_SCENE_KINDS,
     AUTO_VOICE_PREFIX,
     isAutoVoiceUnit,
+    voiceLockKey,
+    lockVoices,
     LAYERS,
     WORKER_TYPES,
     LIVE,

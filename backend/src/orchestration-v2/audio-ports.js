@@ -343,7 +343,24 @@ function createAudioPorts(opts = {}) {
         return (job.input && Array.isArray(job.input.input_files)) ? job.input.input_files : [];
     }
 
-    return { planUnits, buildPayload, artifactPath, runLocal, onArtifactPlaced, inputFiles, staleScenes, _sceneUnits: sceneUnits };
+    /**
+     * Core 2.1.1 port scopeScenes: the scenes of a scope that need audio (they have
+     * segments). Read by the sweeper when an audio command finishes — a scene with no
+     * audio job, no skip and no ready audio becomes skipped_voice_wait_lost (safety net).
+     */
+    function scopeScenes(bookRef, scope, layer) {
+        if (layer !== 'audio') return [];
+        const loadedBook = d.book.loadBook(bookRef.bookId);
+        if (!loadedBook) return [];
+        const out = [];
+        for (const s of d.book.collectScenes(loadedBook)) {
+            if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
+            if (d.segments.buildSegments(s).length) out.push({ chapter_id: s.chapter_id, scene_id: s.scene_id });
+        }
+        return out;
+    }
+
+    return { planUnits, buildPayload, artifactPath, runLocal, onArtifactPlaced, inputFiles, staleScenes, scopeScenes, _sceneUnits: sceneUnits };
 }
 
 module.exports = { createAudioPorts, inScope };

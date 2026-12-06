@@ -7,7 +7,7 @@
 //
 //   [gen-v2] <event> key=value key=value ...
 //
-// Events: command-created | claim | accept | error | requeue | command-finished.
+// Events: command-created | claim | accept | error | requeue | command-finished | voice-wait (2.1.1).
 // The logger is the host's port (createOrchestration({ logger })); the core
 // never calls console itself. Only ALLOWLISTED fields are printed — never an
 // upload token, a path or a payload (those may carry secrets or user text).
@@ -19,7 +19,7 @@ const FIELDS = Object.freeze([
     'status', 'job_status', 'code', 'error_class', 'retry', 'delay_ms',
     'sha256', 'bytes', 'width', 'height', 'idempotent', 'stage_jobs_created',
     'layers', 'scope', 'existing', 'jobs_created', 'joined', 'skipped_ready', 'done', 'failed', 'cancelled',
-    'ms', 'run_ms',
+    'ms', 'run_ms', 'voice', 'skipped', 'scenes',
 ]);
 const ALLOWED = new Set(FIELDS);
 

@@ -19,7 +19,7 @@ const crypto = require('crypto');
 
 const {
     GenError, withTx, isUuid, notifyProgress, verifyUploadToken, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS, isAutoVoiceUnit,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS, isAutoVoiceUnit, lockVoices,
 } = require('./util');
 const { checkLane } = require('./ports');
 const { msBetween } = require('./log');
@@ -97,6 +97,10 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         let job = null;
         let out = null;
         const r = await withTx(pool, async (client) => {
+            // 2.1.1: an auto voice job — its voice lock first (kind / unit_key / scene never change)
+            const ident = (await client.query(
+                'SELECT book_id, scene_id, kind, unit_key FROM gen_jobs WHERE job_id = $1', [jobId])).rows[0];
+            if (ident && isAutoVoiceUnit(ident)) await lockVoices(client, ident.book_id, [ident.scene_id]);
             // lock order of acceptance / cancel: the linked commands first, then the job
             const cmds = (await client.query(
                 `SELECT c.* FROM gen_commands c JOIN gen_command_jobs l ON l.command_id = c.command_id
@@ -484,6 +488,9 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         let renamed = false;
         try {
             return await withTx(pool, async (client) => {
+                // 2.1.1: an auto voice job — its voice lock first: a command joining it either
+                // committed its link (seen below) or waits and then sees the job finished
+                if (isAutoVoiceUnit(pre)) await lockVoices(client, pre.book_id, [pre.scene_id]);
                 const cmds = (await client.query(
                     `SELECT c.* FROM gen_commands c JOIN gen_command_jobs l ON l.command_id = c.command_id
                      WHERE l.job_id = $1 ORDER BY c.created_at, c.command_id FOR SHARE OF c`, [pre.job_id])).rows;

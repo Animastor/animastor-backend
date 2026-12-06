@@ -36,6 +36,9 @@
 //   inputFiles(job)                → [{name, path, sha256, bytes}] (1.3.0) input files of a GPU job,
 //                                     served by GET /internal/gen/jobs/:id/input/:name (§8.1); listed
 //                                     in the claimed task as input_files [{name, sha256, bytes}]
+//   scopeScenes(book, scope, layer) → [{chapter_id, scene_id}] (2.1.1) the scenes of a scope that
+//                                     need the layer (audio: scenes with speech) — read by the sweeper
+//                                     when an audio command finishes (skipped_voice_wait_lost net)
 //
 // 1.3.0 planUnits(book, scope, layer, ctx): ctx = {db} — the command / acceptance transaction
 //   client (read-only use). For layer 'video' the result may be {units, waits, skipped}:
@@ -53,7 +56,7 @@ const REQUIRED = Object.freeze([
     'planUnits', 'buildPayload', 'artifactPath', 'validateResult',
     'runLocal', 'laneFor', 'timeoutFor', 'retryPolicy',
 ]);
-const OPTIONAL = Object.freeze(['maxAttemptsFor', 'isLayerEnabled', 'onArtifactPlaced', 'inputFiles']);
+const OPTIONAL = Object.freeze(['maxAttemptsFor', 'isLayerEnabled', 'onArtifactPlaced', 'inputFiles', 'scopeScenes']);
 
 // ── default retry policy: gpu-retry-policy.cjs:50–53 ─────────────────────
 const RETRY_POLICY = Object.freeze({

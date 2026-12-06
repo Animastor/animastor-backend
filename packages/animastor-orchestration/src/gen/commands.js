@@ -14,7 +14,7 @@ const NOOP_LOG = Object.freeze({ event() {} });
 
 const {
     GenError, withTx, requireUuid, requireText, isUuid, notifyProgress, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit, lockVoices,
 } = require('./util');
 const { checkLane } = require('./ports');
 const {
@@ -327,6 +327,49 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
                 nonVideo.push(...takeUnits(plan.units, layer));
                 skips = skips.concat(plan.skipped);
                 if (layer === 'audio') voiceWaits.push(...plan.waits);
+            }
+            // 2.1.1 — the plan saw these auto voice jobs live, but one may have been accepted /
+            // failed for good since: then linking would find nothing and the command would end
+            // without the scenes of that voice. Under the voice lock (the acceptance takes it
+            // first) re-read each job: still live → joined below, and its voice stage will see
+            // this command; finished → the voice stage is done HERE for this command
+            // (planUnits ctx.afterVoice: the chunks, the next candidate, or the skips).
+            // Before place(): this transaction holds no job of its own yet, so a voice stage
+            // running under the lock never waits for it (no deadlock).
+            if (voiceWaits.length) {
+                const wkey = (w) => `${w.chapter_id}\u0000${w.scene_id}`;
+                const locked = new Set();
+                const resolved = new Set();
+                let pending = voiceWaits.splice(0);
+                while (pending.length) {
+                    const toLock = [...new Set(pending.map((w) => w.scene_id))].filter((v) => !locked.has(v));
+                    await lockVoices(client, bookId, toLock);
+                    for (const v of toLock) locked.add(v);
+                    const liveRows = (await client.query(
+                        `SELECT DISTINCT j.chapter_id, j.scene_id FROM gen_jobs j
+                         JOIN unnest($2::text[], $3::text[]) AS w(ch, sc) ON j.chapter_id = w.ch AND j.scene_id = w.sc
+                         WHERE j.book_id = $1 AND j.kind = 'voice_reference' AND j.status IN ('queued','running')`,
+                        [bookId, pending.map((w) => w.chapter_id), pending.map((w) => w.scene_id)])).rows;
+                    const live = new Set(liveRows.map(wkey));
+                    const next = [];
+                    for (const w of pending) {
+                        if (live.has(wkey(w))) {
+                            if (!voiceWaits.some((x) => wkey(x) === wkey(w))) voiceWaits.push(w);
+                            continue;
+                        }
+                        if (resolved.has(wkey(w))) continue;
+                        resolved.add(wkey(w));
+                        const p2 = normalisePlan(await ports.planUnits(bookRef, scope, 'audio', { ...planCtx, afterVoice: w.scene_id }), 'audio');
+                        nonVideo.push(...takeUnits(p2.units, 'audio'));
+                        skips = skips.concat(p2.skipped);
+                        next.push(...p2.waits);
+                        genLog.event('voice-wait', {
+                            book_id: bookId, command_id: cmd.command_id, code: 'resolved_at_join', voice: w.scene_id,
+                            jobs_created: p2.units.length, skipped: p2.skipped.length,
+                        });
+                    }
+                    pending = next.filter((w) => !voiceWaits.some((x) => wkey(x) === wkey(w)) && !resolved.has(wkey(w)));
+                }
             }
             await place(nonVideo);
             // joined = links to live jobs another command created (our own jobs are not «joined»)
