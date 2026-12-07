@@ -115,7 +115,7 @@ const NON_EDITOR_ROUTE_LITERALS = [
     '/api/v1/scene/:bookId/:chapterId/:sceneId/timings',
     '/api/v1/scene/:bookId/:chapterId/:sceneId/waveform',
     '/api/v1/iu-image/', '/api/v1/preview/',
-    '/api/v1/book/:bookId/chunks', '/api/v1/book/:bookId/assets-state',
+    '/api/v1/book/:bookId/playback-queue', '/api/v1/book/:bookId/assets-state',
 ];
 
 /** Strip comments (block, full-line and trailing ` // …`) so doc mentions are not edges. */
