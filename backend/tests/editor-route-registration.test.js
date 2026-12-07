@@ -13,7 +13,7 @@
 //     (same object, 4 factories) and are NOT callable — the call-site
 //     must destructure the factories (no shim-as-function masking);
 //   - createEditorRoutes + createEntityCrudRoutes + createHeroRoutes register
-//     the frozen 33-endpoint editor surface (8 core + 9 entity/structure CRUD
+//     the frozen 35-endpoint editor surface (8 core + 9 entity/structure CRUD
 //     + 15 hero routes — VBook 4 step 4);
 //   - the composition-root seams fail closed (missing editorPorts /
 //     editorModel / persistBook throw at registration time);
@@ -46,6 +46,7 @@ const EDITOR_ENDPOINTS = [
     ['get', '/api/v1/book/:bookId/source-coverage'],
     ['put', '/api/v1/book/:bookId'],
     ['patch', '/api/v1/book/:bookId/scene/:chapterId/:sceneId'],
+    ['delete', '/api/v1/book/:bookId/cover'],           // VBook 5 step 4b: remove the cover page
     ['patch', '/api/v1/book/:bookId/metadata'],
     ['patch', '/api/v1/book/:bookId/pages/:pageId'],     // VBook 5 step 4: page panel
     ['patch', '/api/v1/book/:bookId/locations/:locationId'],
@@ -64,6 +65,7 @@ const EDITOR_ENDPOINTS = [
     ['get', '/api/v1/book/:bookId/heroes'],
     ['get', '/api/v1/book/:bookId/heroes/:heroId'],
     ['post', '/api/v1/book/:bookId/cover'],             // VBook 5 step 4: «Добавить обложку» (GET /cover removed)
+    ['post', '/api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild'], // VBook 5 step 4b
     ['post', '/api/v1/book/:bookId/heroes'],
     ['patch', '/api/v1/book/:bookId/heroes/:heroId'],
     ['delete', '/api/v1/book/:bookId/heroes/:heroId'],
@@ -123,7 +125,7 @@ describe('editor registration contract (Phase 4.1 regression)', () => {
         expect(Object.keys(shim).sort()).to.deep.equal(PACKAGE_FACTORIES.slice().sort());
     });
 
-    it('the three registrars freeze the 33-endpoint editor surface', () => {
+    it('the three registrars freeze the 35-endpoint editor surface', () => {
         const { app, routes } = fakeApp();
         pkg.createEditorRoutes(app, {}, fakeDeps());
         pkg.createEntityCrudRoutes(app, {}, fakeDeps());

@@ -2,8 +2,13 @@
 // page-routes — pages of a VBook 5 book (VBOOK_FORMAT_V5 §4.1, §4.4, §6.2)
 // ======================================================
 //   POST  /api/v1/book/:bookId/cover          «Добавить обложку» { title, author? }
+//   DELETE /api/v1/book/:bookId/cover         remove the cover page + its files (as a scene)
 //   PATCH /api/v1/book/:bookId/pages/:pageId  { fields: { text, style, image.prompt,
 //                                               audio.text, audio.voice, audio, hold_seconds } }
+//   POST  /api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild
+//                                             rebuild the chapter title page from the chapter
+//                                             heading (label / number_text / title) — explicit:
+//                                             PATCH title never rebuilds it (manual edits stay)
 // A page is edited by its own panel (text, text for the voice, style,
 // prompt). Changing `text` or `style` re-builds `image.prompt` from the
 // template unless the same request sends its own prompt. Invalidation is the
@@ -16,6 +21,7 @@ const pages = require('@animastor/vbook-runtime/pages');
 
 const PAGE_FIELDS = new Set(['text', 'style', 'image.prompt', 'audio.text', 'audio.voice', 'audio', 'hold_seconds']);
 const TEXT_MAX = 2000;
+const PAGES_CHAPTER = '_pages';
 
 class PageFieldError extends Error {
     constructor(field, message) { super(message); this.field = field; }
@@ -84,7 +90,7 @@ function applyPageFields(page, fields, promptLimit) {
  *   readBook(req, res, bookId) → book | null (answers 404/409 itself)
  */
 function registerPageRoutes(app, ctx) {
-    const { book: runtime, editorModel, bookDiff, storage, sceneAssetsRepo, log, promptLimit, readBook } = ctx;
+    const { book: runtime, editorModel, bookDiff, storage, sceneAssetsRepo, log, promptLimit, readBook, purge } = ctx;
 
     async function syncDirty(bookId, before, after, tag) {
         const diff = bookDiff.computeBookDiff(before, after);
@@ -121,6 +127,82 @@ function registerPageRoutes(app, ctx) {
             return res.status(201).json({ saved: true, book_id: bookId, page: after.book.cover || cover });
         } catch (err) {
             console.error('[ADD COVER] Error:', err.message);
+            return res.status(err.statusCode || 500).json({ error: err.message });
+        }
+    });
+
+    // Remove the cover: book.cover = null; its generated files, Redis chunk
+    // records and PG rows go the way of a deleted scene (purge.purgeScene of
+    // the pair `_pages` / page_id: mp3, chunk mp3, `_page.png`, mp4).
+    app.delete('/api/v1/book/:bookId/cover', async (req, res) => {
+        try {
+            const { bookId } = req.params;
+            const book = readBook(req, res, bookId);
+            if (!book) return undefined;
+            const cover = book.book && book.book.cover;
+            if (!cover) return res.status(404).json({ error: 'cover_not_found' });
+            book.book.cover = null;
+            editorModel.commit(book, null);
+            let cleanup = { complete: true, failed_steps: [] };
+            if (purge && typeof purge.purgeScene === 'function') {
+                try {
+                    cleanup = await purge.purgeScene(bookId, PAGES_CHAPTER, cover.page_id);
+                } catch (err) {
+                    console.warn(`[DELETE COVER] cleanup error for ${bookId}/${cover.page_id}: ${err.message}`);
+                    cleanup = { complete: false, failed_steps: ['route_await'] };
+                }
+            }
+            log(`[DELETE COVER] ${bookId}: ${cover.page_id}`);
+            return res.json({
+                saved: true, book_id: bookId, page_id: cover.page_id,
+                cleanup: { complete: !!cleanup.complete, failed_steps: cleanup.failed_steps || [] },
+            });
+        } catch (err) {
+            console.error('[DELETE COVER] Error:', err.message);
+            return res.status(err.statusCode || 500).json({ error: err.message });
+        }
+    });
+
+    // Rebuild the title page of a chapter from its heading by the import code
+    // (pages.buildChapterTitlePage). The page keeps its id, style, voice,
+    // hold_seconds and source offsets; text, audio.text and the prompt are
+    // rebuilt. A chapter without a title page gets one (new id). `body` has none.
+    app.post('/api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild', async (req, res) => {
+        try {
+            const { bookId, chapterId } = req.params;
+            const book = readBook(req, res, bookId);
+            if (!book) return undefined;
+            const ch = (book.chapters || []).find((c) => c && c.chapter_id === chapterId);
+            if (!ch) return res.status(404).json({ error: 'chapter_not_found', chapter_id: chapterId });
+            const old = ch.title_page && typeof ch.title_page === 'object' ? ch.title_page : null;
+            const built = pages.buildChapterTitlePage(ch, { sourceStart: old && Number.isInteger(old.source_start) ? old.source_start : undefined });
+            if (!built) {
+                return res.status(409).json({ error: 'no_title_page', message: 'this chapter has no heading to put on a title page (type body / no label, number or title)' });
+            }
+            const before = JSON.parse(JSON.stringify(book));
+            let page = built;
+            if (old) {
+                const style = old.style || built.style;
+                page = {
+                    ...old,
+                    text: built.text,
+                    style,
+                    image: { ...(old.image || {}), prompt: pages.pagePrompt(old.kind || built.kind, built.text, style) },
+                    audio: built.audio ? { ...built.audio, voice: (old.audio && old.audio.voice) || built.audio.voice } : null,
+                };
+            }
+            ch.title_page = page;
+            editorModel.commit(book, null);
+            const after = editorModel.read(bookId) || book;
+            const diff = await syncDirty(bookId, before, after, 'REBUILD TITLE PAGE');
+            const saved = (after.chapters || []).find((c) => c.chapter_id === chapterId);
+            log(`[REBUILD TITLE PAGE] ${bookId}/${chapterId}: ${page.page_id}`);
+            return res.json({
+                saved: true, book_id: bookId, chapter_id: chapterId, created: !old,
+                page: (saved && saved.title_page) || page, dirty_scenes: diff.dirty_scenes.length,
+            });
+        } catch (err) {
+            console.error('[REBUILD TITLE PAGE] Error:', err.message);
             return res.status(err.statusCode || 500).json({ error: err.message });
         }
     });

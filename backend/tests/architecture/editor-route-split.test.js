@@ -73,6 +73,7 @@ const EDITOR_ROUTES = [
     ['get', '/api/v1/book/:bookId/source-coverage'],
     ['put', '/api/v1/book/:bookId'],
     ['patch', '/api/v1/book/:bookId/scene/:chapterId/:sceneId'],
+    ['delete', '/api/v1/book/:bookId/cover'],           // VBook 5 step 4b: remove the cover page
     ['patch', '/api/v1/book/:bookId/metadata'],
     ['patch', '/api/v1/book/:bookId/pages/:pageId'],     // VBook 5 step 4: page panel
     ['patch', '/api/v1/book/:bookId/locations/:locationId'],
@@ -92,6 +93,7 @@ const EDITOR_ROUTES = [
     ['get', '/api/v1/book/:bookId/heroes'],
     ['get', '/api/v1/book/:bookId/heroes/:heroId'],
     ['post', '/api/v1/book/:bookId/cover'],             // VBook 5 step 4: «Добавить обложку» (GET /cover removed)
+    ['post', '/api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild'], // VBook 5 step 4b
     ['post', '/api/v1/book/:bookId/heroes'],
     ['patch', '/api/v1/book/:bookId/heroes/:heroId'],
     ['delete', '/api/v1/book/:bookId/heroes/:heroId'],
@@ -173,7 +175,7 @@ describe('E1: editor registrars register exactly the frozen edit surface', () =>
         return registered;
     }
 
-    it('registers exactly the 33 frozen method+path pairs (nothing more)', () => {
+    it('registers exactly the 35 frozen method+path pairs (nothing more)', () => {
         const got = register().map((r) => [r.method, r.path]).sort();
         expect(got, 'edit route surface changed').to.deep.equal([...EDITOR_ROUTES].sort());
     });

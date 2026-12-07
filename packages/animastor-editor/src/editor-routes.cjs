@@ -639,6 +639,7 @@ module.exports = function(app, redis, deps) {
     registerPageRoutes(app, {
         book, editorModel, bookDiff, storage, sceneAssetsRepo, log,
         promptLimit: IMAGE_PROMPT_MAX_CHARS,
+        purge: editorPorts.purge,
         readBook(req, res, bookId) {
             let data;
             try {

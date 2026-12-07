@@ -22,7 +22,7 @@ const { createEditorModel, createEditorRoutes } = require('@animastor/editor');
 const { createV5Book } = require('./helpers/vbook-v5-fixture');
 
 describe('VBook 5 step 4 — GET /book view and page routes', () => {
-    let sandbox, prevBooks, server, base, bookId, bumps, reconciles;
+    let sandbox, prevBooks, server, base, bookId, bumps, reconciles, purged;
 
     const req = async (method, url, body) => {
         const r = await fetch(base + url, {
@@ -44,6 +44,7 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
 
         bumps = [];
         reconciles = [];
+        purged = [];
         const storage = { bookSync: { reconcileFromDiff: async (_id, dirty) => { reconciles.push(dirty); } } };
         const sceneAssetsRepo = {
             bumpSceneVersions: async (_id, dirty) => { bumps.push(dirty); },
@@ -56,7 +57,10 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
         createEditorRoutes(app, null, {
             book, bookDiff, storage, bookDeletion: {},
             editorModel: createEditorModel({ bookModel, persistBook: book.saveBookBundle }),
-            editorPorts: { sceneAssetsRepo, auditCoverage: () => ({}), promptLimit: 1000 },
+            editorPorts: {
+                sceneAssetsRepo, auditCoverage: () => ({}), promptLimit: 1000,
+                purge: { purgeScene: async (...a) => { purged.push(a); return { complete: true, failed_steps: [] }; } },
+            },
             utils: { ...utils, log: () => {} },
         });
         await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
@@ -69,7 +73,7 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
 
-    beforeEach(() => { bumps.length = 0; reconciles.length = 0; });
+    beforeEach(() => { bumps.length = 0; reconciles.length = 0; purged.length = 0; });
 
     describe('GET /book', () => {
         it('playback_order: 22 elements in the order of collectPlaybackOrder, each with a label', async () => {
@@ -250,6 +254,63 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
             const saved = book.loadBook(bookId).chapters[3];
             expect(saved.title).to.equal('Закат');
             expect(saved).to.not.have.property('chapter_title');
+        });
+    });
+
+    describe('DELETE /book/:id/cover', () => {
+        it('removes book.cover, purges its files like a scene (_pages / page_id); 404 when there is none', async () => {
+            const id = (await getBook()).book.cover.page_id;
+            const r = await req('DELETE', `/api/v1/book/${bookId}/cover`);
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            expect(r.body).to.include({ saved: true, page_id: id });
+            expect(r.body.cleanup).to.deep.equal({ complete: true, failed_steps: [] });
+            expect(purged).to.deep.equal([[bookId, '_pages', id]]);
+            const b = await getBook();
+            expect(b.book.cover).to.equal(null);
+            expect(b.playback_order[0].page_kind).to.not.equal('cover');
+            expect((await req('DELETE', `/api/v1/book/${bookId}/cover`)).status).to.equal(404);
+            // put a cover back for the other tests
+            expect((await req('POST', `/api/v1/book/${bookId}/cover`, { title: 'Повесть' })).status).to.equal(201);
+        });
+    });
+
+    describe('POST /book/:id/chapters/:chapterId/title-page/rebuild', () => {
+        it('PATCH title alone keeps the old title page; rebuild makes it from the heading, keeps id / style / voice', async () => {
+            let b = await getBook();
+            const ch = b.chapters[2]; // «Глава первая. Утро»
+            const old = ch.title_page;
+            await req('PATCH', `/api/v1/book/${bookId}/scene/${ch.chapter_id}/${ch.scenes[0].scene_id}`, { fields: { scene_title: 'z' }, title: 'Рассвет' });
+            b = await getBook();
+            expect(b.chapters[2].title, 'the chapter title changed').to.equal('Рассвет');
+            expect(b.chapters[2].title_page.text, 'not rebuilt silently').to.equal(old.text);
+            // a manual style edit must survive the rebuild
+            await req('PATCH', `/api/v1/book/${bookId}/pages/${old.page_id}`, { fields: { style: 'book_style', 'audio.voice': 'hero-anna' } });
+            bumps.length = 0;
+
+            const r = await req('POST', `/api/v1/book/${bookId}/chapters/${ch.chapter_id}/title-page/rebuild`);
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            expect(r.body.created).to.equal(false);
+            const page = r.body.page;
+            expect(page.page_id).to.equal(old.page_id);
+            expect(page.text).to.include('Рассвет');
+            expect(page.audio).to.deep.equal({ voice: 'hero-anna', text: 'Глава первая. Рассвет.' });
+            expect(page.style).to.equal('book_style');
+            expect(page.image.prompt).to.include('Рассвет');
+            expect(page.source_start).to.equal(old.source_start);
+            expect(bumps[0][0]).to.include({ chapter_id: '_pages', scene_id: old.page_id });
+            expect(bumps[0][0].dirty_layers).to.have.members(['image', 'audio']);
+        });
+
+        it('404 for an unknown chapter; a chapter without a title page gets a new one', async () => {
+            expect((await req('POST', `/api/v1/book/${bookId}/chapters/ch-ffffffff/title-page/rebuild`)).status).to.equal(404);
+            const b = book.loadBook(bookId);
+            b.chapters[3].title_page = null;
+            book.saveBookBundle(b, null);
+            const r = await req('POST', `/api/v1/book/${bookId}/chapters/${b.chapters[3].chapter_id}/title-page/rebuild`);
+            expect(r.status).to.equal(200);
+            expect(r.body.created).to.equal(true);
+            expect(r.body.page).to.include({ kind: 'chapter_title' });
+            expect(r.body.page.page_id).to.match(/^pg-[a-f0-9]{8}$/);
         });
     });
 });
