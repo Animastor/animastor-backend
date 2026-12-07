@@ -256,9 +256,11 @@ describe('VBook 5 — pages, chapters, playback order, labels', () => {
             expect(p1.part_id).to.match(/^pt-[a-f0-9]{8}$/);
             expect(p1).to.include({ label: 'ЧАСТЬ', number_text: 'ПЕРВАЯ', title: 'ДОРОГА', header_line: 'ЧАСТЬ ПЕРВАЯ' });
             expect(p1.title_page).to.include({ kind: 'part_title', text: 'ЧАСТЬ ПЕРВАЯ\nДОРОГА' });
-            expect(p1.title_page.audio.text).to.equal('ЧАСТЬ ПЕРВАЯ. ДОРОГА.');
+            // решение 19: a heading in capitals is read in ordinary case; the picture keeps it
+            expect(p1.title_page.audio.text).to.equal('Часть первая. Дорога.');
             expect(p1.epigraph_page).to.include({ kind: 'epigraph', text: EPIGRAPH });
-            expect(p1.epigraph_page.audio).to.deep.equal({ voice: 'narrator', text: EPIGRAPH });
+            // решение 18: the picture is verbatim with its layout, the narration one line
+            expect(p1.epigraph_page.audio).to.deep.equal({ voice: 'narrator', text: 'Не всё то золото, что блестит. Пословица.' });
             expect(p1.epigraph_page.source_start).to.equal(at(EPIGRAPH));
             expect(p2.title_page.text).to.equal('Часть вторая');
             expect(p2.epigraph_page).to.equal(null);
@@ -284,6 +286,44 @@ describe('VBook 5 — pages, chapters, playback order, labels', () => {
             expect(titled.text).to.equal('2\nЛуна');
             // the bare number repeated as the title is dropped (import_1786345731767)
             expect(pages.buildChapterTitlePage({ type: 'chapter', label: 'Глава', number_text: '1', title: '1' }).text).to.equal('Глава 1');
+        });
+    });
+
+    // ── Speech text of pages (решения 18–19) ───────────────────────────
+    describe('narration of pages: layout collapsed, capitals in ordinary case (решения 18–19)', () => {
+        it('the epigraph of the step-2 report: indents and the line break collapse, the attribution gets a full stop', () => {
+            const src = `x\n${EPIGRAPH}\ny`;
+            const page = pages.buildEpigraphPage({ start_offset: 2, end_offset: 2 + EPIGRAPH.length }, src);
+            expect(page.text).to.equal(EPIGRAPH);
+            expect(page.audio.text).to.equal('Не всё то золото, что блестит. Пословица.');
+        });
+        it('lines join with a space after punctuation, with a full stop otherwise; repeated spaces collapse', () => {
+            expect(pages.speechText('В лесу родилась ёлочка,\n   в лесу  она росла')).to.equal('В лесу родилась ёлочка, в лесу она росла.');
+            expect(pages.speechText('Глава первая\n\n\tУтро')).to.equal('Глава первая. Утро.');
+            expect(pages.speechText('  \n ')).to.equal(null);
+        });
+        it('«ЧАСТЬ ПЕРВАЯ. ДОРОГА» → «Часть первая. Дорога.»; the picture and the label stay in capitals', () => {
+            expect(pages.speechText('ЧАСТЬ ПЕРВАЯ. ДОРОГА')).to.equal('Часть первая. Дорога.');
+            const page = pages.buildPartTitlePage({ label: 'ЧАСТЬ', number_text: 'ПЕРВАЯ', title: 'ДОРОГА', header_line: 'ЧАСТЬ ПЕРВАЯ' });
+            expect(page.text).to.equal('ЧАСТЬ ПЕРВАЯ\nДОРОГА');
+            expect(page.audio.text).to.equal('Часть первая. Дорога.');
+            const book = { book: { language: 'ru', structure: { parts: [{ part_id: 'pt-0000000a', label: 'ЧАСТЬ', number_text: 'ПЕРВАЯ', title_page: page }] } }, chapters: [] };
+            expect(labels.pageLabel(page, { kind: 'part', id: 'pt-0000000a', part: book.book.structure.parts[0] }, 'ru')).to.match(/ЧАСТЬ ПЕРВАЯ/);
+        });
+        it('Roman numerals keep their case: «ГЛАВА III» → «Глава III», not «Глава iii»', () => {
+            expect(pages.speechText('ГЛАВА III')).to.equal('Глава III.');
+            expect(pages.buildChapterTitlePage({ type: 'chapter', label: 'ГЛАВА', number_text: 'XIV', title: 'ЗЕМЛЯ' }).audio.text).to.equal('Глава XIV. Земля.');
+        });
+        it('mixed case is not touched («Глава первая. ДНК и РНК» stays)', () => {
+            expect(pages.speechText('Глава первая. ДНК и РНК')).to.equal('Глава первая. ДНК и РНК.');
+            expect(pages.speechText('МИР И ВОЙНА\nКнига первая')).to.equal('Мир и война. Книга первая.');
+        });
+        it('cover: the title in capitals in ordinary case, the author as a name', () => {
+            expect(pages.coverAudioText('ВОЙНА И МИР', 'ЛЕВ ТОЛСТОЙ', 'ru')).to.equal('Лев Толстой. «Война и мир».');
+            expect(pages.coverAudioText('За пределами алгоритмов', 'С.А. ХАБАРОВ', 'ru')).to.equal('С.А. Хабаров. «За пределами алгоритмов».');
+            expect(pages.coverAudioText('THE LONG ROAD', 'JOHN SMITH', 'en')).to.equal('The long road, written by John Smith.');
+            const cover = pages.buildCoverPage('ВОЙНА И МИР', 'ЛЕВ ТОЛСТОЙ', 'ru');
+            expect(cover.text).to.equal('ВОЙНА И МИР\n\nЛЕВ ТОЛСТОЙ');
         });
     });
 

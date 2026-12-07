@@ -80,6 +80,59 @@ const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const endsWithStop = (s) => /[.!?…]["»”)]*$/.test(s);
 const stripStop = (s) => s.replace(/[.!?…:;,]+$/, '').trim();
 
+// ── Speech text of a page (решения 18–19, 07.12) ─────────────────────────
+// The picture (`text`) keeps the layout of the book; the narration
+// (`audio.text`) is one line: indents, line breaks and repeated spaces are
+// collapsed, lines are joined with a space — or with a full stop when the line
+// does not end with a punctuation mark. A line set in capitals («ЧАСТЬ ПЕРВАЯ.
+// ДОРОГА») is read in ordinary case («Часть первая. Дорога.»): TTS may spell
+// capitals as an abbreviation. Roman numerals stay («ГЛАВА III» → «Глава III»);
+// a line with lowercase letters is left as it is.
+
+const HAS_LETTER = /\p{L}/u;
+const HAS_LOWER = /\p{Ll}/u;
+const ROMAN_RE = /^(?=[MDCLXVI])M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$/;
+const LINE_ENDS_WITH_PUNCT = /[.,;:!?…—–\-]["»”')]*$|[»”")]$/;
+
+/** A line with letters and not one lowercase letter. */
+function isAllCaps(line) {
+    return HAS_LETTER.test(line) && !HAS_LOWER.test(line);
+}
+
+function lowerKeepRoman(line) {
+    return line.replace(/\p{L}+/gu, (w) => (ROMAN_RE.test(w) ? w : w.toLocaleLowerCase()));
+}
+
+/** Upper-case the first letter of every sentence (after an opening quote too). */
+function capitalizeSentences(line) {
+    return line.replace(/(^|[.!?…]["»”)]*\s+)([«"„(\[]*)(\p{Ll})/gu, (m, pre, q, c) => `${pre}${q}${c.toLocaleUpperCase()}`);
+}
+
+/** «ЧАСТЬ ПЕРВАЯ. ДОРОГА» → «Часть первая. Дорога»; a line with lowercase letters — unchanged. */
+function speechCase(line) {
+    if (typeof line !== 'string' || !isAllCaps(line)) return line;
+    return capitalizeSentences(lowerKeepRoman(line));
+}
+
+/** A name in capitals → every word capitalised («С.А. ХАБАРОВ» → «С.А. Хабаров»); otherwise unchanged. */
+function nameCase(name) {
+    if (typeof name !== 'string' || !isAllCaps(name)) return name;
+    return lowerKeepRoman(name).replace(/(^|[\s\-.'’])(\p{Ll})/gu, (m, pre, c) => `${pre}${c.toLocaleUpperCase()}`);
+}
+
+/**
+ * The narration of a page from its text with layout: one line, collapsed
+ * whitespace, lines joined by a space or a full stop, capitals in ordinary
+ * case, a final full stop when the text ends without one. Null for no text.
+ */
+function speechText(text) {
+    if (typeof text !== 'string') return null;
+    const lines = text.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).map(speechCase);
+    if (lines.length === 0) return null;
+    const out = lines.map((l, i) => (i < lines.length - 1 && !LINE_ENDS_WITH_PUNCT.test(l) ? `${l}.` : l)).join(' ');
+    return endsWithStop(out) ? out : `${out}.`;
+}
+
 /**
  * A page object.
  * @param {object} o { kind, text, audioText?: string|null, style?, sourceStart?, sourceEnd? }
@@ -90,7 +143,7 @@ function makePage({ kind, text, audioText, style, sourceStart, sourceEnd }) {
         page_id: pageId(),
         kind,
         text,
-        audio: audioText ? { voice: 'narrator', text: audioText } : null,
+        audio: audioText && speechText(audioText) ? { voice: 'narrator', text: speechText(audioText) } : null,
         style: st,
         image: { prompt: pagePrompt(kind, text, st) },
         hold_seconds: null,
@@ -111,12 +164,16 @@ function coverAudioText(title, author, language) {
     if (!t) return null;
     const a = clean(author);
     const lang = String(language || '').toLowerCase().slice(0, 2);
+    // Spoken forms (решения 18–19): one line, capitals in ordinary case; the
+    // author's name in capitals → a name («ИВАН ПЕТРОВ» → «Иван Петров»).
+    const st = speechCase(t.replace(/\s+/g, ' '));
+    const sa = a ? nameCase(a.replace(/\s+/g, ' ')) : null;
     if (lang === 'ru') {
-        const quoted = /^[«"„]/.test(t) ? t : `«${t}»`;
-        return a ? `${stripStop(a)}. ${quoted}.` : `${quoted}.`;
+        const quoted = /^[«"„]/.test(st) ? st : `«${st}»`;
+        return sa ? `${stripStop(sa)}. ${quoted}.` : `${quoted}.`;
     }
-    if (a) return `${stripStop(t)}, written by ${stripStop(a)}.`;
-    return endsWithStop(t) ? t : `${t}.`;
+    if (sa) return `${stripStop(st)}, written by ${stripStop(sa)}.`;
+    return endsWithStop(st) ? st : `${st}.`;
 }
 
 /** Cover page: title on top, the author below. Null without a title (§4.4). */
@@ -155,11 +212,13 @@ function headingTexts(info) {
     if (parts.length === 0) {
         const line = clean(info && info.header_line);
         if (!line) return null;
-        return { text: line, audio: endsWithStop(line) ? line : `${line}.` };
+        return { text: line, audio: line };
     }
+    // each part on its own line: speechText joins them with a full stop and
+    // reads a line in capitals in ordinary case (решения 18–19)
     return {
         text: parts.join('\n'),
-        audio: `${parts.map(stripStop).filter(Boolean).join('. ')}.`,
+        audio: parts.map(stripStop).filter(Boolean).join('\n'),
     };
 }
 
@@ -253,6 +312,9 @@ function partForSegment(parts, segmentIndex) {
 }
 
 module.exports = {
+    speechText,
+    speechCase,
+    nameCase,
     PAGE_KINDS,
     PAGE_HOLD_SECONDS_DEFAULT,
     PAGES_CHAPTER,

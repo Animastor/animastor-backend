@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.1 (2026-12-07, unpublished)
+
+Narration of pages (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 18–19, owner 07.12). The picture
+(`text`) and the labels keep the book's layout and case; only `audio.text` changes.
+
+- `audio.text` is one line: indents, line breaks and repeated spaces collapse; lines join with a space, or with a
+  full stop when a line does not end with a punctuation mark; a final full stop when missing (the epigraph
+  «Не всё то золото, что блестит.\n            Пословица» → «Не всё то золото, что блестит. Пословица.»).
+- A line set in capitals is read in ordinary case: «ЧАСТЬ ПЕРВАЯ. ДОРОГА» → «Часть первая. Дорога.»; Roman numerals
+  stay («ГЛАВА III» → «Глава III.»); a line with lowercase letters is unchanged. The author of the cover in capitals
+  becomes a name («ЛЕВ ТОЛСТОЙ» → «Лев Толстой»).
+- New exports of `./pages`: `speechText`, `speechCase`, `nameCase`.
+
 ## 0.10.0 (2026-12-07)
 
 **Breaking — VBook 5** (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, step 2: the format core). No
