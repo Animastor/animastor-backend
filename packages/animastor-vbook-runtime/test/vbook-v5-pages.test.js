@@ -282,6 +282,8 @@ describe('VBook 5 — pages, chapters, playback order, labels', () => {
             expect(page.audio.text).to.equal('III.');
             const titled = pages.buildChapterTitlePage({ type: 'chapter', label: null, number_text: '2', title: 'Луна', header_line: '2. Луна' });
             expect(titled.text).to.equal('2\nЛуна');
+            // the bare number repeated as the title is dropped (import_1786345731767)
+            expect(pages.buildChapterTitlePage({ type: 'chapter', label: 'Глава', number_text: '1', title: '1' }).text).to.equal('Глава 1');
         });
     });
 

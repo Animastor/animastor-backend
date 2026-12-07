@@ -67,7 +67,7 @@ const KIND_PROMPT = {
     cover: 'book cover typography',
     part_title: 'part title page typography',
     epigraph: 'epigraph page typography, short quotation set in italics',
-    chapter_title: 'chapter title page typography',
+    chapter_title: 'title page typography', // the v4 locked prompt of a chapter title card, unchanged
 };
 
 function pagePrompt(kind, text, style) {
@@ -142,7 +142,9 @@ function headingOf(info) {
     const num = clean(info && info.number_text);
     const head = [label, num].filter(Boolean).join(' ') || null;
     let title = clean(info && info.title);
-    if (title && head && title === head) title = null;
+    // LLM artefact (import_1786345731767): the title is the bare number repeated —
+    // «Глава 1\n1» must stay «Глава 1».
+    if (title && head && (title === head || title === num)) title = null;
     return { head, title };
 }
 
