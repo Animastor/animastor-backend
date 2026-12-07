@@ -95,10 +95,13 @@ function layerCounts(c, layer) {
 /**
  * Scenes and pages of one layer apart (VBOOK_FORMAT_V5 §5, step 4b): «22 audio»
  * of a book with 12 scenes and 10 pages reads as { scenes: 12, pages: 10 }.
- * An item (a scene or a page) is done when all its jobs are done; a finished
- * command counts every item done.
+ * Step 4c (решение 20): an item is done when its jobs are done (or the command
+ * finished) AND the readiness says the layer of the item is ready — progress and
+ * the player can never disagree. A job done whose item is not ready (stale after
+ * an edit, file missing, placeholder) is not counted and is logged.
+ * Without a readiness view (PG / book unavailable) the job counters decide.
  */
-function itemCounts(c, layer) {
+async function itemCounts(c, layer, view, log = () => {}) {
     const out = { scenes: { done: 0, total: 0 }, pages: { done: 0, total: 0 } };
     const finished = c.status === 'done';
     for (const s of c.scenes) {
@@ -106,7 +109,17 @@ function itemCounts(c, layer) {
         const bucket = s.chapter_id === PAGES_CHAPTER ? out.pages : out.scenes;
         bucket.total++;
         const open = (s.queued || 0) + (s.running || 0) + (s.failed || 0) + (s.cancelled || 0) + (s.retrying || 0);
-        if (finished || (open === 0 && (s.done || 0) > 0)) bucket.done++;
+        const jobsDone = finished || (open === 0 && (s.done || 0) > 0);
+        if (!jobsDone) continue;
+        if (view) {
+            let st = null;
+            try { st = (await view.get(s.chapter_id, s.scene_id, layer)).state; } catch (_) { st = null; }
+            if (st !== 'ready') {
+                log(`[ORCH-V2] progress: ${c.command_id} ${layer} ${s.chapter_id}/${s.scene_id} — jobs done, readiness ${st || 'unknown'}: not counted`);
+                continue;
+            }
+        }
+        bucket.done++;
     }
     return out;
 }
@@ -117,7 +130,7 @@ function sceneOf(scope) {
     return { chapter_id: scope.chapter_id || null, scene_id: scope.scene_id || null };
 }
 
-function createProgressAdapter({ orch, book = null }) {
+function createProgressAdapter({ orch, book = null, readiness = null, log = () => {} }) {
     const announced = new Map();      // command_id → ts (terminal event sent)
 
     /**
@@ -137,13 +150,19 @@ function createProgressAdapter({ orch, book = null }) {
             return ch ? (ch.chapter_id ?? ch.chapter) : null;
         };
         const bookLab = bookLabels(bookData);
-        const commands = p.commands.map((c) => {
+        // step 4c: one readiness view of the book for every command of the aggregate
+        let view = null;
+        const svc = typeof readiness === 'function' ? readiness() : readiness;
+        if (p.commands.length && bookData && svc && typeof svc.forBook === 'function') {
+            try { view = await svc.forBook(bookId, { loaded: bookData }); } catch (_) { view = null; }
+        }
+        const commands = await Promise.all(p.commands.map(async (c) => {
             const scope = c.scope || { level: 'book' };
             const at = sceneOf(scope);
             const chapterId = at.chapter_id || findChapter(at.scene_id);
             const lab = labelsOf(bookLab, chapterId, scope.level === 'chapter' ? null : at.scene_id);
             const byLayer = {};
-            for (const layer of c.layers) byLayer[layer] = { ...pick(c.by_layer[layer]), ...layerCounts(c, layer), items: itemCounts(c, layer) };
+            for (const layer of c.layers) byLayer[layer] = { ...pick(c.by_layer[layer]), ...layerCounts(c, layer), items: await itemCounts(c, layer, view, log) };
             return {
                 command_id: c.command_id,
                 kind: c.kind,
@@ -168,7 +187,7 @@ function createProgressAdapter({ orch, book = null }) {
                 // auto voice references the audio of this command waits for (AUTO_VOICE_REFERENCE.md)
                 voices_preparing: voicesPreparing(c, bookData),
             };
-        });
+        }));
         return {
             book_id: bookId,
             orchestration: 'v2',

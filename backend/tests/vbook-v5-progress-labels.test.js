@@ -89,4 +89,33 @@ describe('VBook 5 step 4 — progress labels', () => {
         const d = await run(cmd);
         expect(d.by_layer.audio.items).to.deep.equal({ scenes: { done: 2, total: 2 }, pages: { done: 2, total: 2 } });
     });
+
+    it('step 4c: done = jobs done AND readiness ready; a disagreement is logged, not counted', async () => {
+        const ch = loaded.chapters[2];
+        const part = loaded.book.structure.parts[0];
+        const cmd = command({ level: 'chapter', chapter_id: ch.chapter_id }, []);
+        cmd.status = 'done';
+        cmd.scenes = [
+            { chapter_id: '_pages', scene_id: part.title_page.page_id, layer: 'audio', done: 1 },
+            { chapter_id: ch.chapter_id, scene_id: ch.scenes[0].scene_id, layer: 'audio', done: 2 },
+            { chapter_id: ch.chapter_id, scene_id: ch.scenes[1].scene_id, layer: 'audio', done: 2 },
+        ];
+        const states = { [part.title_page.page_id]: 'ready', [ch.scenes[0].scene_id]: 'ready', [ch.scenes[1].scene_id]: 'stale' };
+        const asked = [];
+        const readiness = {
+            forBook: async (id, opts) => {
+                expect(id).to.equal(bookId);
+                expect(opts.loaded).to.be.an('object');
+                return { get: async (chId, scId, layer) => { asked.push(layer); return { state: states[scId] }; } };
+            },
+        };
+        const logs = [];
+        const a = await createProgressAdapter({
+            orch: { progress: async () => ({ totals: {}, commands: [cmd] }) }, book, readiness: () => readiness, log: (m) => logs.push(m),
+        }).aggregate(bookId);
+        expect(a.commands[0].by_layer.audio.items).to.deep.equal({ scenes: { done: 1, total: 2 }, pages: { done: 1, total: 1 } });
+        expect(asked.every((l) => l === 'audio')).to.equal(true);
+        expect(logs).to.have.length(1);
+        expect(logs[0]).to.include(ch.scenes[1].scene_id).and.include('readiness stale');
+    });
 });

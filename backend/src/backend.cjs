@@ -395,6 +395,9 @@ const orchV2Host = createOrchV2Host({
     outputDir: config.OUTPUT_DIR,
     // AUTO_VOICE_REFERENCE.md: the hero store pins an auto voice reference (resolved at call time)
     heroStore: (bookId) => routeDeps.editorModel.heroes(bookId),
+    // step 4c: progress counts an item done only when THE readiness says ready
+    // (resolved at call time — the readiness needs this host's voice references)
+    readiness: () => readinessService,
     log: utils.log,
 });
 const orchV2 = createV2Routes({

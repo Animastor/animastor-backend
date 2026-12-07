@@ -184,7 +184,7 @@ function createOrchV2Host(o) {
             pool, ports, uploadSecret: secret, outputDir: o.outputDir, sharedLimit: null,
             maxUploadBytes, logger: console,
         });
-        state.progress = createProgressAdapter({ orch: state.orch, book: o.book });
+        state.progress = createProgressAdapter({ orch: state.orch, book: o.book, readiness: o.readiness || null, log });
         // ADR §4.3 / §9 (2026-11-27): progress goes ONLY through PG NOTIFY. One
         // LISTEN gen_progress per process; the hub fans events out to the SSE
         // clients of the book in process (/generate/stream, /progress-stream).
