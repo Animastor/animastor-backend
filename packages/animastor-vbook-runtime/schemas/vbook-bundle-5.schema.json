@@ -1,8 +1,8 @@
 {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "https://animastor.dev/schemas/vbook-bundle-4.schema.json",
-    "title": "VBook Bundle 4",
-    "description": "VBook 4 bundle contract (architecture/VBOOK_FORMAT_V4.md). Describes the in-memory book object that loadBook returns and saveBookBundle accepts: { manifest, book, bible, locations, behaviour, heroes[], hero_issues[], chapters[] }. On disk and in a .vbook archive the same data is a flat directory: manifest.json, book.json, optional bible.json / locations.json / source.txt, behaviour.json, characters/<id>.json (one file per hero, schema animastor.character/1) and chapters/ch-*.json. There are no characters / voices / behaviors / mentions maps. Mirrors src/bundle-validator.cjs rule by rule; documented strictness deltas: (1) manifest vbook_version/state/source are checked here, while the validator stays lenient and the version is enforced by assertSupportedVbookVersion on load, save and import; (2) unit-id grammar is schema-enforced only; (3) JSON-serializability (NaN/circular) is validator-side pre-write hardening; (4) rules beyond a schema — hero ids unique in heroes[], rule ids unique in behaviour.rules, and the beyond-schema rules of a hero file — are validator-only.",
+    "$id": "https://animastor.dev/schemas/vbook-bundle-5.schema.json",
+    "title": "VBook Bundle 5",
+    "description": "VBook 5 bundle contract (architecture/VBOOK_FORMAT_V5.md; heroes and behaviour as in VBOOK_FORMAT_V4.md). Describes the in-memory book object that loadBook returns and saveBookBundle accepts: { manifest, book, bible, locations, behaviour, heroes[], hero_issues[], chapters[] }. On disk and in a .vbook archive the same data is a flat directory: manifest.json, book.json, optional bible.json / locations.json / source.txt, behaviour.json, characters/<id>.json (one file per hero, schema animastor.character/1) and chapters/ch-*.json. Pages (vbook-page-5.schema.json) live in book.json (cover, structure.parts[].title_page / epigraph_page) and in the chapter files (title_page). Removed in v5 and refused: chapter.chapter_index, chapter.intro, chapter type cover, scene types chapter_intro / cover, unit type typography; structure.has_prologue / has_epilogue are no longer written or read. There are no characters / voices / behaviors / mentions maps. Mirrors src/bundle-validator.cjs rule by rule; documented strictness deltas: (1) manifest vbook_version/state/source are checked here, while the validator stays lenient and the version is enforced by assertSupportedVbookVersion on load, save and import; (2) unit-id grammar is schema-enforced only; (3) JSON-serializability (NaN/circular) is validator-side pre-write hardening; (4) rules beyond a schema — warnings for an unknown page kind and a page video.action (both sides accept), part_id unique in structure.parts, hero ids unique in heroes[], rule ids unique in behaviour.rules, and the beyond-schema rules of a hero file — are validator-only.",
     "type": "object",
     "required": [
         "manifest",
@@ -58,14 +58,14 @@
                     "minLength": 1
                 },
                 "vbook_version": {
-                    "description": "Writers emit the integer 4. Readers also accept \"4\" and \"4.x\" (VBOOK_FORMAT_V4 §3).",
+                    "description": "Writers emit the integer 5. Readers also accept \"5\" and \"5.x\" (VBOOK_FORMAT_V5 §3); 4 and older are refused.",
                     "anyOf": [
                         {
-                            "const": 4
+                            "const": 5
                         },
                         {
                             "type": "string",
-                            "pattern": "^4(\\.[0-9]+)?$"
+                            "pattern": "^5(\\.[0-9]+)?$"
                         }
                     ]
                 },
@@ -114,12 +114,6 @@
                 "structure": {
                     "type": "object",
                     "properties": {
-                        "has_prologue": {
-                            "type": "boolean"
-                        },
-                        "has_epilogue": {
-                            "type": "boolean"
-                        },
                         "chapters_order": {
                             "anyOf": [
                                 {
@@ -146,11 +140,28 @@
                                     }
                                 }
                             ]
+                        },
+                        "parts": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/$defs/part"
+                            }
                         }
                     }
                 },
                 "defaults": {
                     "type": "object"
+                },
+                "cover": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "https://animastor.dev/schemas/vbook-page-5.schema.json"
+                        }
+                    ],
+                    "description": "The cover page (kind cover), null or absent — no cover (§4.4)."
                 }
             }
         },
@@ -327,6 +338,11 @@
                         "properties": {
                             "id": {
                                 "$ref": "#/$defs/unitId"
+                            },
+                            "type": {
+                                "not": {
+                                    "const": "typography"
+                                }
                             }
                         }
                     }
@@ -343,6 +359,14 @@
                     "description": "hero id → fields replaced in this scene only (§4a.4).",
                     "additionalProperties": {
                         "$ref": "#/$defs/lookPatch"
+                    }
+                },
+                "type": {
+                    "not": {
+                        "enum": [
+                            "chapter_intro",
+                            "cover"
+                        ]
                     }
                 }
             }
@@ -365,7 +389,89 @@
                     "additionalProperties": {
                         "$ref": "#/$defs/lookId"
                     }
+                },
+                "type": {
+                    "enum": [
+                        "prologue",
+                        "chapter",
+                        "epilogue",
+                        "introduction",
+                        "preface",
+                        "afterword",
+                        "appendix",
+                        "body"
+                    ]
+                },
+                "segment_index": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "type": "integer",
+                            "minimum": 0
+                        }
+                    ]
+                },
+                "number_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "header_line": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "part_id": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "type": "string",
+                            "pattern": "^pt-[a-f0-9]{8}$"
+                        }
+                    ]
+                },
+                "title_page": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "https://animastor.dev/schemas/vbook-page-5.schema.json"
+                        }
+                    ]
                 }
+            },
+            "not": {
+                "anyOf": [
+                    {
+                        "required": [
+                            "chapter_index"
+                        ]
+                    },
+                    {
+                        "required": [
+                            "intro"
+                        ]
+                    }
+                ]
             }
         },
         "chaptersArray": {
@@ -375,6 +481,63 @@
             ],
             "items": {
                 "$ref": "#/$defs/chapter"
+            }
+        },
+        "part": {
+            "type": "object",
+            "required": [
+                "part_id"
+            ],
+            "description": "A part (§4.3): its pages stand before the first chapter of the part — title_page, then epigraph_page (решение 17). part_id unique (validator).",
+            "properties": {
+                "part_id": {
+                    "type": "string",
+                    "pattern": "^pt-[a-f0-9]{8}$"
+                },
+                "label": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "number_text": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "header_line": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "title_page": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "https://animastor.dev/schemas/vbook-page-5.schema.json"
+                        }
+                    ]
+                },
+                "epigraph_page": {
+                    "anyOf": [
+                        {
+                            "type": "null"
+                        },
+                        {
+                            "$ref": "https://animastor.dev/schemas/vbook-page-5.schema.json"
+                        }
+                    ]
+                }
             }
         }
     },

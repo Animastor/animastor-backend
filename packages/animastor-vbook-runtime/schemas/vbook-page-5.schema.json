@@ -1,0 +1,119 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://animastor.dev/schemas/vbook-page-5.schema.json",
+    "title": "VBook 5 page",
+    "description": "One page (architecture/VBOOK_FORMAT_V5.md §4.1): book.cover, structure.parts[].title_page / epigraph_page, chapter.title_page. A typography picture with optional narration — neither a chapter nor a scene. Mirrors validatePage in src/bundle-validator.cjs. An unknown `kind` is accepted (kept on read and write; the validator warns); `video.action` is reserved for animated pages (решение 16) — accepted, the validator warns. Other fields are kept (forward compatibility).",
+    "type": "object",
+    "required": [
+        "page_id",
+        "kind",
+        "text",
+        "style",
+        "image"
+    ],
+    "properties": {
+        "page_id": {
+            "type": "string",
+            "pattern": "^pg-[a-f0-9]{8}$"
+        },
+        "kind": {
+            "type": "string",
+            "minLength": 1,
+            "description": "cover | part_title | epigraph | chapter_title; other values are kept (validator warning)."
+        },
+        "text": {
+            "type": "string",
+            "description": "Text on the picture."
+        },
+        "audio": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "object",
+                    "required": [
+                        "voice",
+                        "text"
+                    ],
+                    "properties": {
+                        "voice": {
+                            "type": "string",
+                            "minLength": 1
+                        },
+                        "text": {
+                            "type": "string"
+                        }
+                    }
+                }
+            ],
+            "description": "null — a page without narration (held hold_seconds / page_hold_seconds)."
+        },
+        "style": {
+            "type": "string",
+            "minLength": 1
+        },
+        "image": {
+            "type": "object",
+            "required": [
+                "prompt"
+            ],
+            "properties": {
+                "prompt": {
+                    "type": "string"
+                }
+            }
+        },
+        "video": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": [
+                                "string",
+                                "null"
+                            ]
+                        }
+                    }
+                }
+            ]
+        },
+        "hold_seconds": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                }
+            ]
+        },
+        "source_start": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            ]
+        },
+        "source_end": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            ]
+        }
+    }
+}
