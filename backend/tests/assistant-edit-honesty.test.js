@@ -21,7 +21,9 @@
 //   5. the non-streaming route behaves the same;
 //   6. the system prompt no longer asks for JSON in the reply;
 //   7. edit_book outside the Edit mode is refused;
-//   8. empty reply with finish_reason=length → a budget message.
+//   8. empty reply with finish_reason=length → a budget message;
+//   9. VBook 5: a page edit by /pages/<page_id>/… is saved and reported;
+//  10. VBook 5: a refused page edit + model text "Done" → the error, book.json unchanged.
 
 'use strict';
 
@@ -355,5 +357,44 @@ describe('Assistant edit turns on a VBook 4 book — honest outcome (0.3.1)', fu
         const done = await streamTurn(sid, 'add a scene');
         expect(done.data.reply).to.match(/ran out of its answer budget/);
         expect(done.data.edit_outcome).to.equal('none');
+    });
+
+    describe('VBook 5 pages (step 4b)', () => {
+        const pagesApi = require('@animastor/vbook-runtime/pages');
+        const bookJson = () => fs.readFileSync(path.join(tmpDir, bookId, 'book.json'), 'utf8');
+        let coverId;
+        beforeEach(() => {
+            const b = book.loadBook(bookId);
+            b.book.cover = pagesApi.buildCoverPage('The Road', 'Ivan Petrov', 'en');
+            book.saveBookBundle(b);
+            coverId = b.book.cover.page_id;
+        });
+
+        it('9. edit_book on /pages/<page_id>/audio/text → saved in book.json, reported as applied', async () => {
+            script.push(answer({
+                content: 'Updated the cover narration.',
+                toolCalls: [toolCall([{ op: 'replace', path: `/pages/${coverId}/audio/text`, value: 'The Road. By Ivan Petrov.' }])],
+            }));
+            const sid = await createSession();
+            const done = await streamTurn(sid, 'change the cover narration');
+            expect(done.data.edit_outcome).to.equal('applied');
+            expect(done.data.patches_applied).to.equal(1);
+            expect(book.loadBook(bookId).book.cover.audio.text).to.equal('The Road. By Ivan Petrov.');
+        });
+
+        it('10. a refused page edit (kind is not editable) + model text "Done" → the error, book.json unchanged', async () => {
+            script.push(answer({
+                content: 'Done! The cover is now a chapter title.',
+                toolCalls: [toolCall([{ op: 'replace', path: `/pages/${coverId}/kind`, value: 'chapter_title' }])],
+            }));
+            const sid = await createSession();
+            const before = bookJson();
+            const done = await streamTurn(sid, 'make the cover a chapter title');
+            expect(done.data.edit_outcome).to.equal('rejected');
+            expect(done.data.patches_applied).to.equal(0);
+            expect(done.data.reply).to.match(/^⚠️ The book was NOT changed: Path \/pages\/pg-[a-f0-9]{8}\/kind: editable page fields are/);
+            expect(done.data.reply).to.not.match(/Done/);
+            expect(bookJson()).to.equal(before);
+        });
     });
 });
