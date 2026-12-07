@@ -151,7 +151,11 @@ function createReadiness(o) {
             }
             const page = genTargets.isPageEntry(entry);
             const base = {
-                file: page && unitStates[genTargets.PAGE_IMAGE_UNIT] ? unitStates[genTargets.PAGE_IMAGE_UNIT].file : null,
+                // the element's picture: a page → its `page` unit; a scene → the
+                // picture of its first unit (JSON order) that has a file (exact names)
+                file: page
+                    ? (unitStates[genTargets.PAGE_IMAGE_UNIT] ? unitStates[genTargets.PAGE_IMAGE_UNIT].file : null)
+                    : ((units.map((u) => unitStates[u.unit_key]).find((x) => x.file) || {}).file || null),
                 hash: row ? row.scene_hash || null : null, current_hash: current, units: unitStates,
             };
             if (row && row.status === 'ready') {

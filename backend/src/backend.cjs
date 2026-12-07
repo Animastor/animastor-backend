@@ -414,31 +414,13 @@ orchV2.mountInternal(app);
 // ready?» for the player, assets-state, progress, export and editor. It calls
 // the planning ports of orchestration v2 for the hash of the current content
 // (own instances: planning is read only; the voice references are the host's).
-const readinessService = (() => {
-    const { createReadiness } = require('./services/readiness');
-    const { createAudioPorts } = require('./orchestration-v2/audio-ports');
-    const { createImagePorts } = require('./orchestration-v2/image-ports');
-    const { createVideoPorts } = require('./orchestration-v2/video-ports');
-    const quiet = () => {};
-    const imagePorts = createImagePorts({ log: quiet, deps: { book } });
-    return createReadiness({
-        book,
-        audioPorts: createAudioPorts({ log: quiet, deps: { book, voiceRefs: orchV2Host.voiceRefs() } }),
-        imagePorts,
-        videoPorts: createVideoPorts({ log: quiet, deps: { book, imagePorts } }),
-        loadAssets: (bookId, buildId) => sceneAssetsRepo.listLayerAssetsOfBuild(bookId, buildId),
-        // the video planner reads gen_jobs / scene_assets / image_units on a db handle (as in the gen core)
-        db: () => storage.postgres.getPool(),
-        outputDir: () => config.OUTPUT_DIR,
-        artifactNaming: require('@animastor/generation').artifactNaming,
-        segments: require('./audio/segments'),
-        marker: require('./audio/placeholder-marker'),
-        probe: require('./audio/ffmpeg').probeDuration,
-        pageHold: (page) => require('./services/book-timeline').pageHoldSeconds(page),
-        estimate: (bookId, ch, sc) => placeholderAudio.estimateDurationFromSceneText(bookId, ch, sc),
-        log: utils.log,
-    });
-})();
+const readinessService = require('./services/readiness-host').createHostReadiness({
+    book,
+    voiceRefs: orchV2Host.voiceRefs(),
+    getPool: () => storage.postgres.getPool(),
+    outputDir: () => config.OUTPUT_DIR,
+    log: utils.log,
+});
 
 const assistantPorts = createAssistantPorts({
     bookModel, book, lazyBook,

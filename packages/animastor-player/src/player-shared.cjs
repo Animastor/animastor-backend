@@ -72,9 +72,6 @@ function createPlayerShared(deps) {
     function sceneVideoPath(buildId, bookId, chapterId, sceneId) {
         return path.join(buildDir(buildId), naming.sceneVideoName(bookId, chapterId, sceneId));
     }
-    function sceneImagePath(buildId, bookId, chapterId, sceneId) {
-        return path.join(buildDir(buildId), naming.sceneImageName(bookId, chapterId, sceneId));
-    }
 
     // ── Video file resolution ──────────────────────────────────────────
     // The merged `scene.mp4` (result of group concat for the player) takes
@@ -218,7 +215,6 @@ function createPlayerShared(deps) {
         buildDir,
         sceneAudioPath,
         sceneVideoPath,
-        sceneImagePath,
         resolveSceneVideoFile,
         streamFileWithRange,
         // direct access to the injected seams (read-only for sub-modules)

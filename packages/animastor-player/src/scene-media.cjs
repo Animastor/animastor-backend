@@ -51,12 +51,19 @@ module.exports = function(app, ctx) {
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/image', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
-            const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-            const name = chapterId === PAGES_CHAPTER
-                ? naming.pageImageName(bookId, sceneId)
-                : naming.sceneImageName(bookId, chapterId, sceneId);
-            const filePath = path.join(ctx.buildDir(buildId), name);
-            if (!fs.existsSync(filePath)) return res.status(404).json({ error: 'image not found' });
+            let filePath = null;
+            if (chapterId === PAGES_CHAPTER) {
+                const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
+                filePath = path.join(ctx.buildDir(buildId), naming.pageImageName(bookId, sceneId));
+            } else {
+                // a scene has one picture per unit: the scene picture is the one of
+                // its first unit (JSON order) that has a file — exact names from the
+                // readiness answer, never a prefix scan of the build folder
+                const view = await ctx.readinessOf(bookId);
+                const img = view ? await view.get(chapterId, sceneId, 'image') : null;
+                filePath = img && img.file ? img.file : null;
+            }
+            if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'image not found' });
             ctx.streamFileWithRange(req, res, filePath, 'image/png');
         } catch (err) {
             res.status(500).json({ error: err.message });

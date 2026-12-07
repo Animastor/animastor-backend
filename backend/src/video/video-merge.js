@@ -569,14 +569,15 @@ async function mergeBookVideosFromSources(redis, bookId, buildId, entries, opts 
             const timeline = require('../services/book-timeline');
             const { items } = await timeline.buildBookTimeline({
                 entries, buildId, bookId,
-                probe: opts.probe || require('../audio/ffmpeg').probeDuration,
+                readiness: opts.readiness,
                 holdDefault: opts.holdDefault,
                 warn,
             });
             const sources = new Map();
             let fmt = null;
             for (const it of items) {
-                if (it.kind !== 'scene') continue;
+                // step 4c: only a READY scene video (readiness) is a source; else black frame
+                if (it.kind !== 'scene' || !it.video_ready) continue;
                 const src = sceneVideoSource(buildId, bookId, it.chapter_id, it.scene_id);
                 sources.set(it.scene_id + '\u0000' + it.chapter_id, src);
                 if (src && !fmt) fmt = await probeVideoFormat(src.probe);

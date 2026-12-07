@@ -254,7 +254,8 @@ async function makeSilenceMp3(outPath, seconds, fmt) {
  * cover → [part pages] → chapter title → scenes …; a page without audio is
  * silence of its hold (page.hold_seconds | PAGE_HOLD_SECONDS); a scene without
  * audio is skipped (warning). `entries` = gen-targets entries (scenes and
- * pages); a plain scene list keeps the pre-VBook-5 behaviour.
+ * pages). opts.readiness — the readiness view of the book (required, step 4c):
+ * only ready audio is merged; the file is reused only for the same inputs.
  */
 async function mergeBookAudio(buildId, bookId, entries, opts = {}) {
     if (!entries || entries.length === 0) {
@@ -265,28 +266,37 @@ async function mergeBookAudio(buildId, bookId, entries, opts = {}) {
     const finalPath = helpers.getOutputPath(buildId, artifactNaming.bookAudioName(bookId));
     helpers.log(`mergeBookAudio: ${bookId} (${entries.length} elements) -> ${finalPath}`);
 
-    if (fs.existsSync(finalPath) && !opts.force) {
-        try {
-            const isValid = await validation.validateCanonicalAudio(finalPath);
-            if (isValid) {
-                helpers.log(`Book audio already exists and is valid: ${path.basename(finalPath)}`);
-                return finalPath;
-            }
-            helpers.log(`Book audio exists but invalid, regenerating`);
-            try { fs.unlinkSync(finalPath); } catch (e) {}
-        } catch (err) {
-            helpers.warn(`Book audio validation error, regenerating: ${err.message}`);
-            try { fs.unlinkSync(finalPath); } catch (e) {}
-        }
-    }
-
+    // §4 (VBook 5 step 4c): the merged file is reused ONLY when it was built from
+    // exactly the current inputs (elements in play order + versions of their
+    // ready audio, hold lengths) — the manifest sidecar `{book}.mp3.inputs`.
     const timeline = require('../services/book-timeline');
     const { items } = await timeline.buildBookTimeline({
         entries, buildId, bookId,
-        probe: opts.probe || ffmpeg.probeDuration,
+        readiness: opts.readiness,
         holdDefault: opts.holdDefault,
         warn: (m) => helpers.warn(m),
     });
+    const manifest = timeline.inputsManifest(items, 'audio');
+    const manifestPath = `${finalPath}.inputs`;
+    if (fs.existsSync(finalPath) && !opts.force) {
+        let stored = null;
+        try { stored = fs.readFileSync(manifestPath, 'utf8').trim(); } catch (_) { stored = null; }
+        if (stored === manifest) {
+            try {
+                if (await validation.validateCanonicalAudio(finalPath)) {
+                    helpers.log(`Book audio is current (inputs unchanged): ${path.basename(finalPath)}`);
+                    return finalPath;
+                }
+            } catch (err) {
+                helpers.warn(`Book audio validation error, rebuilding: ${err.message}`);
+            }
+        } else {
+            helpers.log(`Book audio inputs changed (${stored ? 'manifest differs' : 'no manifest'}) — rebuilding`);
+        }
+        try { fs.unlinkSync(finalPath); } catch (e) {}
+        try { fs.unlinkSync(manifestPath); } catch (e) {}
+    }
+
     const firstAudio = items.find((it) => it.audio);
     if (!firstAudio) {
         helpers.warn(`mergeBookAudio: no scene audio files found for book ${bookId}`);
@@ -309,6 +319,7 @@ async function mergeBookAudio(buildId, bookId, entries, opts = {}) {
 
         if (audioPaths.length === 1) {
             fs.copyFileSync(audioPaths[0], finalPath);
+            fs.writeFileSync(manifestPath, manifest);
             helpers.log(`Book audio: single element, copied.`);
             return finalPath;
         }
@@ -318,6 +329,7 @@ async function mergeBookAudio(buildId, bookId, entries, opts = {}) {
         temps.push(concatPath);
         const args = ['-f', 'concat', '-safe', '0', '-i', concatPath, '-c', 'copy', finalPath, '-y'];
         await ffmpeg.runFFmpegMerge(args);
+        fs.writeFileSync(manifestPath, manifest);
         helpers.log(`Book audio merged: ${path.basename(finalPath)} (${items.length} elements, ${timeline.timelineSeconds(items).toFixed(3)} s planned)`);
         return finalPath;
     } catch (err) {
@@ -325,6 +337,7 @@ async function mergeBookAudio(buildId, bookId, entries, opts = {}) {
         if (fs.existsSync(finalPath)) {
             try { fs.unlinkSync(finalPath); } catch (e) {}
         }
+        try { fs.unlinkSync(manifestPath); } catch (e) {}
         return null;
     } finally {
         for (const t of temps) { try { fs.unlinkSync(t); } catch (e) {} }

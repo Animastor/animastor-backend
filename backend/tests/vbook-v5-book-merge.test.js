@@ -25,6 +25,7 @@ const genTargets = require('../src/orchestration-v2/gen-targets');
 const timeline = require('../src/services/book-timeline');
 const { createMockRedis } = require('./mocks/redis-mock');
 const { createV5Book } = require('./helpers/vbook-v5-fixture');
+const { makeReadiness } = require('./helpers/readiness-fixture');
 
 const HAS_FFMPEG = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
 const FPS = 24;
@@ -70,40 +71,74 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
 
-    describe('book-timeline (fake probe)', () => {
-        const durations = new Map();
-        const probe = async (p) => durations.get(path.basename(p)) || 0;
-        const touch = (name, sec) => { fs.writeFileSync(out(name), 'x'); durations.set(name, sec); };
-        let laid;
+    describe('book-timeline (readiness, step 4c)', () => {
+        let laid, fx;
+        const touch = (name) => fs.writeFileSync(out(name), 'x');
 
         before(async () => {
-            // the cover and every chapter title have audio; the part pages and the
-            // epigraph have none; one scene has no audio
+            // cover + chapter titles: ready audio (1.5 s); the epigraph and the FIRST
+            // part page: a ready picture, no ready audio → hold; other part pages:
+            // nothing ready → skipped (as in the player). Scenes: ready audio,
+            // except #3 (nothing) and #4 (placeholder file, row placeholder).
+            fx = makeReadiness({ outputDir: config.OUTPUT_DIR });
             const pg = pages();
-            for (const p of pg) if (p.page_kind === 'cover' || p.page_kind === 'chapter_title') touch(artifactNaming.sceneAudioName(bookId, '_pages', p.scene_id), 1.5);
-            scenes().forEach((s, i) => { if (i !== 3) touch(artifactNaming.sceneAudioName(bookId, s.chapter_id, s.scene_id), 2 + i / 10); });
-            const epi = pg.find((p) => p.page_kind === 'epigraph');
+            for (const p of pg) {
+                if (p.page_kind === 'cover' || p.page_kind === 'chapter_title') {
+                    touch(artifactNaming.sceneAudioName(bookId, '_pages', p.scene_id));
+                    fx.accept(loaded, p, 'audio', { sha256: 'a'.repeat(64), duration_sec: 1.5 });
+                }
+            }
+            const holds = [pg.find((p) => p.page_kind === 'epigraph'), pg.find((p) => p.page_kind === 'part_title')];
+            for (const p of holds) {
+                touch(artifactNaming.sceneImageName(bookId, '_pages', p.scene_id, 'page'));
+                fx.accept(loaded, p, 'image', { sha256: 'b'.repeat(64) });
+            }
+            scenes().forEach((s, i) => {
+                if (i === 3) return;
+                touch(artifactNaming.sceneAudioName(bookId, s.chapter_id, s.scene_id));
+                if (i === 4) { fx.rows.push({ chapter_id: s.chapter_id, scene_id: s.scene_id, asset_type: 'audio', status: 'placeholder' }); return; }
+                fx.accept(loaded, s, 'audio', { sha256: String(i).repeat(64).slice(0, 64), duration_sec: 2 + i / 10 });
+            });
+            const epi = holds[0];
             epi.page.hold_seconds = 3.5;
-            laid = await timeline.buildBookTimeline({ entries, buildId, bookId, probe, holdDefault: 5 });
+            const view = await fx.readiness.forBook(bookId, { loaded });
+            laid = await timeline.buildBookTimeline({ entries, buildId, bookId, readiness: view, holdDefault: 5 });
             delete epi.page.hold_seconds;
         });
         after(() => { for (const f of fs.readdirSync(path.join(config.OUTPUT_DIR, buildId))) fs.unlinkSync(out(f)); });
 
-        it('follows the playback order; the scene without audio is skipped (both tracks)', () => {
-            const expected = entries.filter((e, i) => !(e.runtime_type !== 'page' && scenes().indexOf(e) === 3)).map((e) => e.scene_id);
+        it('follows the playback order; scenes without READY audio (none, placeholder) and pages with nothing ready are skipped', () => {
+            const skipScene = new Set([scenes()[3].scene_id, scenes()[4].scene_id]);
+            const firstPart = pages().find((p) => p.page_kind === 'part_title');
+            const keepPage = (p) => p.page_kind === 'cover' || p.page_kind === 'chapter_title' || p.page_kind === 'epigraph' || p === firstPart;
+            const expected = entries.filter((e) => (e.runtime_type === 'page' ? keepPage(e) : !skipScene.has(e.scene_id))).map((e) => e.scene_id);
             expect(laid.items.map((it) => it.scene_id)).to.deep.equal(expected);
-            expect(laid.skipped).to.deep.equal([{ chapter_id: scenes()[3].chapter_id, scene_id: scenes()[3].scene_id, reason: 'no_audio' }]);
+            const sk = laid.skipped.filter((x) => x.reason === 'no_audio');
+            expect(sk.map((x) => [x.scene_id, x.audio])).to.deep.equal([[scenes()[3].scene_id, 'pending'], [scenes()[4].scene_id, 'placeholder']]);
+            expect(laid.skipped.filter((x) => x.reason === 'not_ready').length).to.equal(pages().filter((p) => !keepPage(p)).length);
         });
 
-        it('D: audio duration; a page without audio → hold_seconds, else PAGE_HOLD_SECONDS', () => {
+        it('D: ready audio → its exact duration; a page without ready audio + ready picture → hold_seconds, else PAGE_HOLD_SECONDS', () => {
             const by = new Map(laid.items.map((it) => [it.scene_id, it]));
             for (const p of pages()) {
                 const it = by.get(p.scene_id);
-                if (p.page_kind === 'cover' || p.page_kind === 'chapter_title') expect(it).to.include({ duration: 1.5, hold: false });
+                if (!it) continue;
+                if (p.page_kind === 'cover' || p.page_kind === 'chapter_title') expect(it).to.include({ duration: 1.5, hold: false, image: null });
                 else if (p.page_kind === 'epigraph') expect(it).to.include({ duration: 3.5, hold: true, audio: null });
                 else expect(it).to.include({ duration: 5, hold: true, audio: null });
+                if (it.hold) expect(it.image).to.equal(out(artifactNaming.sceneImageName(bookId, '_pages', p.scene_id, 'page')));
             }
-            expect(by.get(scenes()[0].scene_id).duration).to.equal(2);
+            expect(by.get(scenes()[0].scene_id)).to.include({ duration: 2, video_ready: false });
+        });
+
+        it('inputs manifest: same inputs → same; another audio version or hold → different', () => {
+            const m = timeline.inputsManifest(laid.items, 'audio');
+            expect(timeline.inputsManifest(laid.items.map((x) => ({ ...x })), 'audio')).to.equal(m);
+            const changed = laid.items.map((x, i) => (i === 1 ? { ...x, audio_version: 'other' } : x));
+            expect(timeline.inputsManifest(changed, 'audio')).to.not.equal(m);
+            const held = laid.items.map((x) => (x.hold ? { ...x, duration: x.duration + 1 } : x));
+            expect(timeline.inputsManifest(held, 'audio')).to.not.equal(m);
+            expect(timeline.inputsManifest(laid.items, 'video')).to.not.equal(m);
         });
 
         it('the config default is PAGE_HOLD_SECONDS (runtime PAGE_HOLD_SECONDS_DEFAULT = 5)', () => {
@@ -112,6 +147,52 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
             expect(timeline.pageHoldSeconds({}, undefined)).to.equal(config.PAGE_HOLD_SECONDS);
             expect(timeline.pageHoldSeconds({ hold_seconds: 2 }, 7)).to.equal(2);
             expect(timeline.pageHoldSeconds({ hold_seconds: 0 }, 7)).to.equal(7);
+        });
+    });
+
+    describe('§4: the merged mp3 is reused only for the same inputs (manifest; ffmpeg stubbed)', () => {
+        const ffmpegAudio = require('../src/audio/ffmpeg');
+        const validation = require('../src/audio/validation');
+        const audio = require('../src/audio/generation');
+        let saved, merges, fx;
+        const view = () => fx.readiness.forBook(bookId, { loaded });
+
+        before(() => {
+            saved = { merge: ffmpegAudio.runFFmpegMerge, valid: validation.validateCanonicalAudio };
+            merges = 0;
+            ffmpegAudio.runFFmpegMerge = async (args) => { merges += 1; fs.writeFileSync(args[args.length - 2], `merge ${merges}`); };
+            validation.validateCanonicalAudio = async () => true;
+            fx = makeReadiness({ outputDir: config.OUTPUT_DIR });
+            // two scenes with ready audio; nothing else ready (pages skipped → no silence)
+            for (const s of scenes().slice(0, 2)) {
+                fs.writeFileSync(out(artifactNaming.sceneAudioName(bookId, s.chapter_id, s.scene_id)), 'x');
+                fx.accept(loaded, s, 'audio', { sha256: '1'.repeat(64), duration_sec: 2 });
+            }
+        });
+        after(() => {
+            ffmpegAudio.runFFmpegMerge = saved.merge;
+            validation.validateCanonicalAudio = saved.valid;
+            for (const f of fs.readdirSync(path.join(config.OUTPUT_DIR, buildId))) fs.unlinkSync(out(f));
+        });
+
+        it('build → reuse (same inputs) → rebuild after a new audio version → rebuild when the manifest is gone', async () => {
+            const p1 = await audio.mergeBookAudio(buildId, bookId, entries, { readiness: await view() });
+            expect(merges).to.equal(1);
+            expect(fs.existsSync(`${p1}.inputs`)).to.equal(true);
+            await audio.mergeBookAudio(buildId, bookId, entries, { readiness: await view() });
+            expect(merges, 'same inputs → reused').to.equal(1);
+            const s0 = scenes()[0];
+            fx.accept(loaded, s0, 'audio', { sha256: '2'.repeat(64), duration_sec: 2 });   // regenerated scene audio
+            await audio.mergeBookAudio(buildId, bookId, entries, { readiness: await view() });
+            expect(merges, 'a new scene audio version → rebuilt').to.equal(2);
+            fs.unlinkSync(`${p1}.inputs`);
+            await audio.mergeBookAudio(buildId, bookId, entries, { readiness: await view() });
+            expect(merges, 'a file without manifest is never trusted').to.equal(3);
+            const s1 = scenes()[1];
+            fx.rows.find((r) => r.scene_id === s1.scene_id && r.asset_type === 'audio').status = 'stale';
+            await audio.mergeBookAudio(buildId, bookId, entries, { readiness: await view() });
+            expect(merges, 'stale scene audio drops out → rebuilt').to.equal(3);   // single element → copy, no ffmpeg
+            expect(fs.readFileSync(p1, 'utf8')).to.equal('x');
         });
     });
 
@@ -127,7 +208,7 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
             ff(['-f', 'lavfi', '-i', `color=c=red:s=${W * 2}x${H * 2}`, '-frames:v', '1', tmp('red.png')]);
             const pg = pages();
             for (const p of pg) {
-                // a picture for every page except the part pages (→ black frame)
+                // a picture for every page except the part pages (nothing ready → skipped, step 4c)
                 if (p.page_kind !== 'part_title') fs.copyFileSync(tmp('red.png'), out(artifactNaming.sceneImageName(bookId, '_pages', p.scene_id, 'page')));
                 // audio: cover and chapter titles; none: part pages, epigraph (→ silence of the hold)
                 if (p.page_kind === 'cover' || p.page_kind === 'chapter_title') {
@@ -143,12 +224,20 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
                 const audioSec = probeSec(out(artifactNaming.sceneAudioName(bookId, s.chapter_id, s.scene_id)));
                 ff(['-f', 'lavfi', '-i', `color=c=blue:s=${W}x${H}:r=${FPS}`, '-frames:v', String(Math.round(audioSec * FPS)), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', out(artifactNaming.sceneVideoName(bookId, s.chapter_id, s.scene_id))]);
             });
-            const ffmpegAudio = require('../src/audio/ffmpeg');
-            laid = await timeline.buildBookTimeline({ entries, buildId, bookId, probe: ffmpegAudio.probeDuration });
+            // accept everything that exists as the acceptance would (exact durations by ffprobe)
+            const fx = makeReadiness({ outputDir: config.OUTPUT_DIR });
+            for (const e of entries) {
+                const a = out(artifactNaming.sceneAudioName(bookId, e.chapter_id, e.scene_id));
+                if (fs.existsSync(a)) fx.accept(loaded, e, 'audio', { sha256: e.scene_id.padEnd(64, '0'), duration_sec: probeSec(a) });
+                if (e.runtime_type === 'page' && fs.existsSync(out(artifactNaming.sceneImageName(bookId, '_pages', e.scene_id, 'page')))) fx.accept(loaded, e, 'image', { sha256: 'c'.repeat(64) });
+                if (e.runtime_type !== 'page' && fs.existsSync(out(artifactNaming.sceneVideoName(bookId, e.chapter_id, e.scene_id)))) fx.accept(loaded, e, 'video', { sha256: 'd'.repeat(64) });
+            }
+            const view = await fx.readiness.forBook(bookId, { loaded });
+            laid = await timeline.buildBookTimeline({ entries, buildId, bookId, readiness: view });
             const audio = require('../src/audio/generation');
-            mp3 = await audio.mergeBookAudio(buildId, bookId, entries, { force: true });
+            mp3 = await audio.mergeBookAudio(buildId, bookId, entries, { force: true, readiness: view });
             const videoMerge = require('../src/video/video-merge');
-            mp4 = await videoMerge.mergeBookVideosFromSources(createMockRedis(), bookId, buildId, entries);
+            mp4 = await videoMerge.mergeBookVideosFromSources(createMockRedis(), bookId, buildId, entries, { readiness: view });
         });
 
         it('both files are built', () => {
@@ -161,7 +250,7 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
         it('the mp3 is the planned length: audio + the silence of the held pages', () => {
             const planned = timeline.timelineSeconds(laid.items);
             const held = laid.items.filter((it) => it.hold);
-            expect(held.map((it) => it.duration)).to.deep.equal(held.map(() => config.PAGE_HOLD_SECONDS));   // part pages + epigraph
+            expect(held.map((it) => it.duration)).to.deep.equal(held.map(() => config.PAGE_HOLD_SECONDS));   // epigraph (part pages: skipped)
             // tolerance: mp3 framing (1152 samples = 48 ms at 24 kHz) per concatenated file
             expect(Math.abs(probeSec(mp3) - planned)).to.be.below(0.048 * laid.items.length);
         });
@@ -182,8 +271,7 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
             const cover = at.find((x) => x.it.page_kind === 'cover');
             expect(at.indexOf(cover)).to.equal(0);
             expect(near(colour(cover), RED), 'cover = its picture').to.equal(true);
-            const partPage = at.find((x) => x.it.page_kind === 'part_title');
-            expect(near(colour(partPage), [0, 0, 0]), 'part page without picture = black').to.equal(true);
+            expect(at.some((x) => x.it.page_kind === 'part_title'), 'part page with nothing ready = skipped').to.equal(false);
             const epi = at.find((x) => x.it.page_kind === 'epigraph');
             expect(near(colour(epi), RED), 'epigraph = its picture for the hold').to.equal(true);
             const sceneWithVideo = at.find((x) => x.it.kind === 'scene' && x.it.scene_id === scenes()[0].scene_id);

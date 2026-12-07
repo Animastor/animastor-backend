@@ -30,6 +30,8 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
 
 module.exports = function(app, redis, deps) {
     const { config, book, audio, utils } = deps;
+    // VBook 5 step 4c: the merged mp3 / mp4 follow THE readiness (решения 20, 21)
+    const readiness = deps.readiness;
     const { log } = utils;
     const OUTPUT_DIR = config.OUTPUT_DIR;
     const BOOKS_DIR = config.BOOKS_DIR;
@@ -47,6 +49,10 @@ module.exports = function(app, redis, deps) {
         if (!isValidBuildId(buildId)) return null;
         const scenes = genTargets.genEntries(book, loaded);
         return { loaded, buildId, scenes };
+    }
+    async function readinessView(bookId, ctx) {
+        if (!readiness || typeof readiness.forBook !== 'function') throw new Error('export: readiness is not wired');
+        return readiness.forBook(bookId, { loaded: ctx.loaded });
     }
 
     function streamFile(res, filePath, contentType, filename) {
@@ -167,7 +173,8 @@ module.exports = function(app, redis, deps) {
             const ctx = loadContext(bookId, req.query.build_id);
             if (!ctx) return res.status(404).json({ error: 'book not found' });
 
-            const finalPath = await audio.mergeBookAudio(ctx.buildId, bookId, ctx.scenes);
+            const view = await readinessView(bookId, ctx);
+            const finalPath = await audio.mergeBookAudio(ctx.buildId, bookId, ctx.scenes, { readiness: view });
             if (!finalPath || !fs.existsSync(finalPath)) {
                 return res.status(404).json({ error: 'no audio to export' });
             }
@@ -195,14 +202,15 @@ module.exports = function(app, redis, deps) {
             // playback derivative (PLAYBACK_VIDEO_BITRATE_KBPS ≈ 2 Mbps) and
             // must NOT be the export source — the final file would lose the
             // pipeline's original quality.
-            const bookVideo = await videoMerge.mergeBookVideosFromSources(redis, bookId, ctx.buildId, ctx.scenes);
+            const view = await readinessView(bookId, ctx);
+            const bookVideo = await videoMerge.mergeBookVideosFromSources(redis, bookId, ctx.buildId, ctx.scenes, { readiness: view });
             if (!bookVideo || !fs.existsSync(bookVideo)) {
                 return res.status(404).json({ error: 'no scene videos to export' });
             }
 
             // Mux the merged book audio onto the merged video when audio exists.
             let finalPath = bookVideo;
-            const bookAudio = await audio.mergeBookAudio(ctx.buildId, bookId, ctx.scenes);
+            const bookAudio = await audio.mergeBookAudio(ctx.buildId, bookId, ctx.scenes, { readiness: view });
             if (bookAudio && fs.existsSync(bookAudio)) {
                 const muxed = path.join(dir, `${bookId}_final.mp4`);
                 const r = await videoMerge.muxVideoAudio(bookVideo, bookAudio, muxed);

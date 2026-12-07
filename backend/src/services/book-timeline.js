@@ -18,8 +18,8 @@
 //          a scene with video → its video (as before VBook 5);
 //          a scene with audio but no video → black frame for D (logged).
 //
-// Pure planning: it reads the disk (which files exist) and probes durations
-// through the injected probe; it writes nothing.
+// Pure planning: readiness (services/readiness) says what is ready and how long
+// it is (step 4c); it writes nothing.
 
 'use strict';
 
@@ -51,49 +51,86 @@ function mergeEntries(facade, loaded) {
 }
 
 /**
+ * VBook 5 step 4c (решения 20, 21): the layout follows THE readiness — the
+ * same answer the player gets:
+ *   scene  → ready audio: its exact length (readiness duration); the scene's
+ *            video counts only when it is ready; not ready audio → skipped
+ *            (placeholder / stale audio is never merged);
+ *   page   → ready audio: its length; else a ready picture: the hold; else
+ *            skipped (the player skips it too). The picture is used only when
+ *            ready.
  * @param {object} o
- * @param {Array}  o.entries   scenes / pages (gen-targets entries or {chapter_id, scene_id})
+ * @param {Array}  o.entries   scenes / pages (gen-targets entries)
  * @param {string} o.buildId
  * @param {string} o.bookId
- * @param {(p:string)=>Promise<number>} o.probe  duration of an audio file (s), 0 when unknown
+ * @param {object} o.readiness a readiness view of the book (services/readiness forBook)
  * @param {number} [o.holdDefault]
  * @param {(m:string)=>void} [o.warn]
  * @returns {Promise<{items: Array, skipped: Array}>}
  *   item: { kind:'page'|'scene', chapter_id, scene_id, page_kind?, audio: path|null,
- *           duration, hold: boolean, image: path|null (a page picture on disk) }
+ *           audio_version, duration, hold: boolean, image: path|null, image_version,
+ *           video_ready: boolean, video_version }
  */
-async function buildBookTimeline({ entries, buildId, bookId, probe, holdDefault, warn = () => {} }) {
+async function buildBookTimeline({ entries, buildId, bookId, readiness, holdDefault, warn = () => {} }) {
+    if (!readiness || typeof readiness.get !== 'function') throw new Error('buildBookTimeline: a readiness view is required (VBook 5 step 4c)');
     const items = [];
     const skipped = [];
     for (const e of entries || []) {
         if (!e || !e.chapter_id || !e.scene_id) continue;
         const isPage = genTargets.isPageEntry(e) || e.chapter_id === genTargets.PAGES_CHAPTER;
-        const audioFile = outputPath(buildId, artifactNaming.sceneAudioName(bookId, e.chapter_id, e.scene_id));
-        const hasAudio = fs.existsSync(audioFile);
-        const audioSec = hasAudio ? (Number(await probe(audioFile)) || 0) : 0;
+        const st = await readiness.item(e.chapter_id, e.scene_id);
+        const audioReady = st.audio.state === 'ready';
+        const audioSec = audioReady ? Number(await readiness.duration(e.chapter_id, e.scene_id)) || 0 : 0;
+        const withAudio = audioReady && audioSec > 0;
         if (isPage) {
-            const image = outputPath(buildId, artifactNaming.sceneImageName(bookId, e.chapter_id, e.scene_id, genTargets.PAGE_IMAGE_UNIT));
-            const withAudio = hasAudio && audioSec > 0;
+            const imageReady = st.image.state === 'ready';
+            if (!withAudio && !imageReady) {
+                warn(`book timeline: page ${e.scene_id} has neither ready audio nor a ready picture — skipped (as in the player)`);
+                skipped.push({ chapter_id: e.chapter_id, scene_id: e.scene_id, reason: 'not_ready', audio: st.audio.state, image: st.image.state });
+                continue;
+            }
             items.push({
                 kind: 'page',
                 chapter_id: e.chapter_id,
                 scene_id: e.scene_id,
                 page_kind: e.page_kind || (e.page && e.page.kind) || null,
-                audio: withAudio ? audioFile : null,
+                audio: withAudio ? st.audio.file : null,
+                audio_version: withAudio ? st.audio.version : null,
                 duration: withAudio ? audioSec : pageHoldSeconds(e.page || e.payload, holdDefault),
                 hold: !withAudio,
-                image: fs.existsSync(image) ? image : null,
+                image: imageReady ? st.image.file : null,
+                image_version: imageReady ? st.image.version : null,
+                video_ready: false, video_version: null,
             });
             continue;
         }
-        if (!hasAudio || !(audioSec > 0)) {
-            warn(`book timeline: scene ${e.chapter_id}/${e.scene_id} has no audio — skipped on both tracks`);
-            skipped.push({ chapter_id: e.chapter_id, scene_id: e.scene_id, reason: 'no_audio' });
+        if (!withAudio) {
+            warn(`book timeline: scene ${e.chapter_id}/${e.scene_id} has no ready audio (${st.audio.state}) — skipped on both tracks`);
+            skipped.push({ chapter_id: e.chapter_id, scene_id: e.scene_id, reason: 'no_audio', audio: st.audio.state });
             continue;
         }
-        items.push({ kind: 'scene', chapter_id: e.chapter_id, scene_id: e.scene_id, audio: audioFile, duration: audioSec, hold: false, image: null });
+        const videoReady = st.video.state === 'ready';
+        items.push({
+            kind: 'scene', chapter_id: e.chapter_id, scene_id: e.scene_id,
+            audio: st.audio.file, audio_version: st.audio.version, duration: audioSec, hold: false,
+            image: null, image_version: null,
+            video_ready: videoReady, video_version: videoReady ? st.video.version : null,
+        });
     }
     return { items, skipped };
+}
+
+/**
+ * The inputs manifest of a merged track: the elements in play order with the
+ * versions of their inputs. A merged file is reused only when its manifest
+ * equals the current one (§4) — never on «the file exists and is valid».
+ */
+function inputsManifest(items, track) {
+    const crypto = require('crypto');
+    const list = (items || []).map((it) => (track === 'video'
+        ? [it.chapter_id, it.scene_id, it.audio_version, it.video_version, it.image_version, Number(it.duration).toFixed(3)]
+        : [it.chapter_id, it.scene_id, it.audio_version, it.hold ? Number(it.duration).toFixed(3) : null]));
+    return crypto.createHash('sha256').update(JSON.stringify({ track, list })).digest('hex');
 }
 
 /** Total length of a timeline (s). */
@@ -101,4 +138,4 @@ function timelineSeconds(items) {
     return (items || []).reduce((a, it) => a + (Number(it.duration) || 0), 0);
 }
 
-module.exports = { buildBookTimeline, mergeEntries, pageHoldSeconds, timelineSeconds };
+module.exports = { buildBookTimeline, inputsManifest, mergeEntries, pageHoldSeconds, timelineSeconds };
