@@ -31,6 +31,7 @@ describe('VBook 5 step 4 — assistant position and computed fields', () => {
             validateBundleObject: () => ({ ok: true, errors: [] }),
             chapterLabels: require('@animastor/vbook-runtime/labels').chapterLabels,
             collectPlaybackOrder: book.collectPlaybackOrder,
+            pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
         });
     });
     after(() => {
@@ -63,5 +64,62 @@ describe('VBook 5 step 4 — assistant position and computed fields', () => {
             expect(r.errors, p).to.have.length(1);
             expect(r.errors[0]).to.match(/computed by the server/);
         }
+    });
+
+    describe('page patches /pages/<page_id>/<field> (§8)', () => {
+        const apply = (patches) => engine.applyPatches(loaded, patches);
+
+        it('a chapter title page: text → stored text + template prompt rebuilt', () => {
+            const ch = 3;
+            const id = loaded.chapters[ch].title_page.page_id;
+            const r = apply([{ op: 'replace', path: `/pages/${id}/text`, value: 'Глава вторая\nПолдень' }]);
+            expect(r.errors).to.deep.equal([]);
+            const pg = r.result.chapters[ch].title_page;
+            expect(pg.text).to.equal('Глава вторая\nПолдень');
+            expect(pg.image.prompt).to.include('Полдень');
+            expect(loaded.chapters[ch].title_page.text, 'the input book is not mutated').to.not.equal(pg.text);
+        });
+
+        it('cover audio/text, part epigraph hold_seconds; an explicit prompt wins', () => {
+            const cover = loaded.book.cover.page_id;
+            const ep = loaded.book.structure.parts[0].epigraph_page.page_id;
+            const r = apply([
+                { op: 'replace', path: `/pages/${cover}/audio/text`, value: 'Иван Петров. Повесть.' },
+                { op: 'replace', path: `/pages/${ep}/hold_seconds`, value: 7 },
+                { op: 'replace', path: `/pages/${ep}/style`, value: 'book_style' },
+                { op: 'replace', path: `/pages/${ep}/image/prompt`, value: 'свой' },
+            ]);
+            expect(r.errors).to.deep.equal([]);
+            expect(r.result.book.cover.audio).to.deep.equal({ voice: loaded.book.cover.audio.voice, text: 'Иван Петров. Повесть.' });
+            const page = r.result.book.structure.parts[0].epigraph_page;
+            expect(page).to.include({ hold_seconds: 7, style: 'book_style' });
+            expect(page.image.prompt).to.equal('свой');
+        });
+
+        it('audio null, then audio/text brings the narrator back', () => {
+            const id = loaded.chapters[0].title_page.page_id;
+            let r = apply([{ op: 'replace', path: `/pages/${id}/audio`, value: null }]);
+            expect(r.errors).to.deep.equal([]);
+            expect(r.result.chapters[0].title_page.audio).to.equal(null);
+            r = engine.applyPatches(r.result, [{ op: 'replace', path: `/pages/${id}/audio/text`, value: 'Пролог.' }]);
+            expect(r.errors).to.deep.equal([]);
+            expect(r.result.chapters[0].title_page.audio).to.deep.equal({ voice: 'narrator', text: 'Пролог.' });
+        });
+
+        it('refused: unknown page, bad id, non-editable field, remove, audio object', () => {
+            const id = loaded.chapters[0].title_page.page_id;
+            for (const p of [
+                { op: 'replace', path: '/pages/pg-ffffffff/text', value: 'x' },
+                { op: 'replace', path: '/pages/0/text', value: 'x' },
+                { op: 'replace', path: `/pages/${id}/kind`, value: 'cover' },
+                { op: 'replace', path: `/pages/${id}/page_id`, value: 'pg-00000000' },
+                { op: 'remove', path: `/pages/${id}/text` },
+                { op: 'replace', path: `/pages/${id}/audio`, value: { text: 'x' } },
+                { op: 'remove', path: `/pages/${id}` },
+            ]) {
+                const r = apply([p]);
+                expect(r.errors, p.path).to.have.length(1);
+            }
+        });
     });
 });

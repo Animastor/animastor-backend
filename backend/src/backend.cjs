@@ -329,6 +329,8 @@ const chatEngine = createChatEngine(config, {
     // runtime labels helper and the playback order.
     chapterLabels: require('@animastor/vbook-runtime/labels').chapterLabels,
     collectPlaybackOrder: require('@animastor/vbook-runtime').collectPlaybackOrder,
+    // page prompt template (pages /pages/<page_id>/text|style patches, §8)
+    pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
 });
 const windowGenerator = require('./services/window-generator.cjs')({
     redis, txtImporter, genSessionRepo, placeholderAudio, config,

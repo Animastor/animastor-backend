@@ -44,6 +44,9 @@ module.exports = function(config, deps = {}) {
     const chapterLabels = typeof deps.chapterLabels === 'function' ? deps.chapterLabels : null;
     const collectPlaybackOrder = typeof deps.collectPlaybackOrder === 'function' ? deps.collectPlaybackOrder : null;
     const PAGES_CHAPTER = '_pages';
+    // pages.pagePrompt(kind, text, style) — rebuilds a page prompt after an
+    // edit of its text or style, like the editor page panel (injected).
+    const pagePrompt = typeof deps.pagePrompt === 'function' ? deps.pagePrompt : null;
 
     /** Token budget + thinking switch of the model, with the provider's reasoning settings on top. */
     function chatRequestExtras(input, ai) {
@@ -607,9 +610,58 @@ module.exports = function(config, deps = {}) {
     const LEGACY_ROOTS = ['characters', 'voices', 'behaviors', 'behavior_rules', 'mentions', 'behavior'];
     const COMPUTED_ROOTS = ['hero_issues', 'scene_list', 'playback_order'];
     const LEGACY_HINT = 'VBook 4 keeps every character in `heroes`: use /heroes/<hero_id>/… (for example /heroes/yura/behaviour/profile)';
+    // ── Page paths (VBOOK_FORMAT_V5 §8) ────────────────
+    // A page is addressed by id: /pages/<page_id>/<field>. The guard turns it
+    // into the real pointer (/book/cover/…, /book/structure/parts/<i>/title_page/…,
+    // /chapters/<i>/title_page/…). Editable fields only; a page is never added
+    // or removed by a patch (the cover is added by «Добавить обложку»).
+    const PAGE_EDITABLE = new Set(['text', 'style', 'image/prompt', 'audio', 'audio/text', 'audio/voice', 'hold_seconds']);
+    const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    function pagePointer(book, pageId) {
+        if (!book) return null;
+        const b = book.book || {};
+        if (isObj(b.cover) && b.cover.page_id === pageId) return { ptr: '/book/cover', page: b.cover };
+        const parts = b.structure && Array.isArray(b.structure.parts) ? b.structure.parts : [];
+        for (let i = 0; i < parts.length; i++) {
+            for (const key of ['title_page', 'epigraph_page']) {
+                if (isObj(parts[i] && parts[i][key]) && parts[i][key].page_id === pageId) return { ptr: `/book/structure/parts/${i}/${key}`, page: parts[i][key] };
+            }
+        }
+        const chapters = Array.isArray(book.chapters) ? book.chapters : [];
+        for (let i = 0; i < chapters.length; i++) {
+            if (isObj(chapters[i] && chapters[i].title_page) && chapters[i].title_page.page_id === pageId) return { ptr: `/chapters/${i}/title_page`, page: chapters[i].title_page };
+        }
+        return null;
+    }
+    function pagePatch(book, patch, parts) {
+        const pageId = parts[2];
+        const field = parts.slice(3).join('/');
+        if (!pageId || !/^pg-[a-f0-9]{8}$/.test(pageId)) {
+            return { error: `Path ${patch.path}: pages are addressed by id — /pages/<page_id>/<field> (page_id is pg-xxxxxxxx)` };
+        }
+        if (!PAGE_EDITABLE.has(field)) {
+            return { error: `Path ${patch.path}: editable page fields are text, audio/text, audio/voice, style, image/prompt, hold_seconds` };
+        }
+        if (patch.op !== 'replace' && patch.op !== 'add') {
+            return { error: `Path ${patch.path}: a page field is replaced, not ${patch.op === 'remove' ? 'removed' : patch.op} (audio: null removes the narration)` };
+        }
+        if (field === 'audio' && patch.value !== null) {
+            return { error: `Path ${patch.path}: audio accepts only null — use /pages/${pageId}/audio/text and /audio/voice` };
+        }
+        const found = pagePointer(book, pageId);
+        if (!found) return { error: `Path ${patch.path}: no page ${pageId} in this book` };
+        if ((field === 'audio/text' || field === 'audio/voice') && !isObj(found.page.audio)) {
+            // a page without narration: audio/text brings it back with the narrator
+            if (field === 'audio/voice') return { error: `Path ${patch.path}: page ${pageId} has no narration — set /pages/${pageId}/audio/text first` };
+            return { patch: { op: 'add', path: `${found.ptr}/audio`, value: { voice: 'narrator', text: patch.value } } };
+        }
+        return { patch: { ...patch, op: 'add', path: `${found.ptr}/${field}` }, found, field };
+    }
+
     function normalizeHeroPatches(book, patches) {
         const errors = [];
         const out = [];
+        const pageEdits = new Map();
         const heroes = book && Array.isArray(book.heroes) ? book.heroes : null;
         const indexOf = (id) => (heroes ? heroes.findIndex((h) => h && h.id === id) : -1);
         const added = new Set();
@@ -623,6 +675,21 @@ module.exports = function(config, deps = {}) {
             }
             if (COMPUTED_ROOTS.includes(root) || parts.includes('display_label')) {
                 errors.push(`Path ${patch.path} is computed by the server and cannot be written`);
+                continue;
+            }
+            if (root === 'pages') {
+                const r = pagePatch(book, patch, parts);
+                if (r.error) { errors.push(r.error); continue; }
+                out.push(r.patch);
+                if (r.found && (r.field === 'text' || r.field === 'style')) {
+                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    e[r.field] = patch.value;
+                    pageEdits.set(r.found.ptr, e);
+                } else if (r.found && r.field === 'image/prompt') {
+                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    e.prompt = true;
+                    pageEdits.set(r.found.ptr, e);
+                }
                 continue;
             }
             if (root !== 'heroes') { out.push(patch); continue; }
@@ -684,6 +751,20 @@ module.exports = function(config, deps = {}) {
             }
             if (idx < 0) { errors.push(`Hero ${heroId} not found (add it first: add /heroes/${heroId})`); continue; }
             out.push({ ...patch, path: `/heroes/${idx}/${rest.join('/')}` });
+        }
+        // text / style of a page changed without its own prompt → the template
+        // prompt from the new text and style (the editor page panel does the same)
+        if (pagePrompt) {
+            for (const e of pageEdits.values()) {
+                if (e.prompt) continue;
+                const pg = e.found.page;
+                const text = e.text !== undefined ? e.text : pg.text;
+                const style = e.style !== undefined ? e.style : pg.style;
+                if (typeof text !== 'string' || !text.trim()) continue;
+                try {
+                    out.push({ op: 'add', path: `${e.found.ptr}/image`, value: { ...(isObj(pg.image) ? pg.image : {}), prompt: pagePrompt(pg.kind, text, style) } });
+                } catch (_) { /* keep the stored prompt */ }
+            }
         }
         return { patches: out, errors };
     }
