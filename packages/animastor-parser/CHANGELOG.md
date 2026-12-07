@@ -1,6 +1,16 @@
 # Changelog
 
-## 0.1.2 (2026-12-06, unpublished)
+## 0.1.3 (2026-12-07, unpublished)
+
+VBook v5, step 2. Additive — `PARSER_CONTRACT_VERSION` stays 1. Patch for the
+same reason as 0.1.2 (vbook-runtime depends on `^0.1.0`).
+
+- `PARSER_SEGMENT_TYPES` += `preface` (ADR §2: its own chapter type).
+- `validateParserResult`: optional part field `epigraph` — `null` or
+  `{ start_offset, end_offset }` inside the source text, `end > start`;
+  error code `INVALID_PART_EPIGRAPH`. Typedef `ParserPart.epigraph`.
+
+## 0.1.2 (2026-12-06)
 
 VBook v5, step 1 (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §7).
 Additive contract change — `PARSER_CONTRACT_VERSION` stays 1; old maps stay valid.

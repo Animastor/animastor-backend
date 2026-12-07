@@ -1160,3 +1160,109 @@ describe('structure-detector — v5 step 1 (number_text, parts, body)', () => {
         });
     });
 });
+
+describe('structure-detector — v5 step 2 (part epigraph, preface)', () => {
+    const P = 'Он шёл долго и упорно по пыльной дороге, не замечая ничего вокруг себя, и думал о том, что будет завтра, когда всё закончится.\n'
+        + 'Вечером он пришёл в город и остановился у старого дома, где когда-то жил его отец.';
+    const EPIGRAPH = 'Не всё то золото, что блестит.\n            Пословица';
+    const BOOK = [
+        'Повесть о дальней дороге', '',
+        'ЧАСТЬ ПЕРВАЯ', 'ДОРОГА', '',
+        EPIGRAPH, '',
+        'Глава 1. Утро', '', P, '',
+        'Глава 2. День', '', P, '',
+        'Часть вторая', '',
+        'Глава 1. Вечер', '', P, '',
+        'Глава 2. Ночь', '', P,
+    ].join('\n');
+    const slice = (text, r) => text.slice(r.start_offset, r.end_offset);
+
+    describe('deterministic path', () => {
+        it('a part with an epigraph: range = text between the part header (+ its title line) and the first chapter, verbatim', () => {
+            const map = sd.buildDeterministicMap(BOOK);
+            expect(map.parts).to.have.lengthOf(2);
+            const [p1] = map.parts;
+            expect(p1).to.deep.include({ name: 'ЧАСТЬ ПЕРВАЯ', number_text: 'ПЕРВАЯ', title: 'ДОРОГА', first_segment_index: 0 });
+            expect(p1.epigraph).to.be.an('object');
+            expect(slice(BOOK, p1.epigraph)).to.equal(EPIGRAPH);
+            // the epigraph never overlaps a chapter
+            expect(p1.epigraph.end_offset).to.be.at.most(map.segments[0].startOffset);
+        });
+
+        it('a part without an epigraph → epigraph null', () => {
+            const map = sd.buildDeterministicMap(BOOK);
+            expect(map.parts[1]).to.deep.include({ name: 'Часть вторая', title: null, epigraph: null, first_segment_index: 2 });
+        });
+
+        it('a part with only a title line → title taken, epigraph null', () => {
+            const text = BOOK.replace(`${EPIGRAPH}\n\n`, '');
+            const p1 = sd.buildDeterministicMap(text).parts[0];
+            expect(p1.title).to.equal('ДОРОГА');
+            expect(p1.epigraph).to.equal(null);
+        });
+
+        it('a one-line sentence under the part line is an epigraph, not a title', () => {
+            const text = BOOK.replace('ДОРОГА\n', '');
+            const p1 = sd.buildDeterministicMap(text).parts[0];
+            expect(p1.title).to.equal(null);
+            expect(slice(text, p1.epigraph)).to.equal(EPIGRAPH);
+        });
+
+        it('the map with epigraphs satisfies the parser contract', () => {
+            const contracts = require('@animastor/parser/contracts/parser-contract');
+            const map = sd.buildDeterministicMap(BOOK);
+            const res = contracts.validateParserResult(map, { sourceText: BOOK });
+            expect(res.ok, JSON.stringify(res.errors)).to.equal(true);
+            const bad = { ...map, parts: [{ ...map.parts[0], epigraph: { start_offset: 5, end_offset: 2 } }] };
+            expect(contracts.validateParserResult(bad, { sourceText: BOOK }).errors.map(e => e.code)).to.include('INVALID_PART_EPIGRAPH');
+        });
+
+        it('«Предисловие» is its own type preface (ADR §2), not introduction', () => {
+            const text = ['Предисловие', '', P, '', 'Введение', '', P, '', 'Глава 1. Утро', '', P].join('\n');
+            const map = sd.buildDeterministicMap(text);
+            expect(map.segments.map(s => s.type)).to.deep.equal(['preface', 'introduction', 'chapter']);
+            expect(map.segments[0]).to.deep.include({ label: 'Предисловие', numberText: null });
+        });
+    });
+
+    describe('ai-merge (LLM answer mocked)', () => {
+        it('a part from the model keeps its epigraph range; the LLM title is cut from it', () => {
+            const { candidates } = sd.extractCandidates(BOOK);
+            const id = (line) => candidates.find(c => c.text === line).id;
+            const map = sa.mergeAiDecisions(BOOK, {
+                title: { candidate_id: id('Повесть о дальней дороге'), text: 'Повесть о дальней дороге' },
+                elements: [
+                    { candidate_id: id('ЧАСТЬ ПЕРВАЯ'), kind: 'part', title: 'ДОРОГА', number_text: 'ПЕРВАЯ', confidence: 0.9 },
+                    { candidate_id: id('Глава 1. Утро'), kind: 'chapter', title: 'Утро', number: 1, number_text: '1', confidence: 0.9 },
+                    { candidate_id: id('Глава 2. День'), kind: 'chapter', title: 'День', number: 2, number_text: '2', confidence: 0.9 },
+                    { candidate_id: id('Часть вторая'), kind: 'part', title: '', number_text: 'вторая', confidence: 0.9 },
+                    { candidate_id: id('Глава 1. Вечер'), kind: 'chapter', title: 'Вечер', number: 3, number_text: '1', confidence: 0.9 },
+                    { candidate_id: id('Глава 2. Ночь'), kind: 'chapter', title: 'Ночь', number: 4, number_text: '2', confidence: 0.9 },
+                ],
+            });
+            expect(map.parts.map(p => p.name)).to.deep.equal(['ЧАСТЬ ПЕРВАЯ', 'Часть вторая']);
+            expect(map.parts[0].title).to.equal('ДОРОГА');
+            expect(slice(BOOK, map.parts[0].epigraph)).to.equal(EPIGRAPH);
+            expect(map.parts[1].epigraph).to.equal(null);
+            expect(map.segments.filter(s => s.type === 'chapter')).to.have.lengthOf(4);
+        });
+
+        it('kind "preface" from the model is kept (was dropped by normalizeKind); introduction/afterword/appendix too', () => {
+            const text = ['Записки', '', 'От автора', '', P, '', 'Начало', '', P, '', 'Конец', '', P, '', 'Таблицы', '', P].join('\n');
+            const { candidates } = sd.extractCandidates(text);
+            const id = (line) => candidates.find(c => c.text === line)?.id;
+            for (const l of ['От автора', 'Начало', 'Конец', 'Таблицы']) expect(id(l), l).to.be.a('string');
+            const map = sa.mergeAiDecisions(text, {
+                elements: [
+                    { candidate_id: id('От автора'), kind: 'preface', title: 'От автора', confidence: 0.9 },
+                    { candidate_id: id('Начало'), kind: 'introduction', title: 'Начало', confidence: 0.9 },
+                    { candidate_id: id('Конец'), kind: 'afterword', title: 'Конец', confidence: 0.9 },
+                    { candidate_id: id('Таблицы'), kind: 'appendix', title: 'Таблицы', confidence: 0.9 },
+                ],
+            });
+            expect(map.segments.map(s => s.type)).to.deep.equal(['preface', 'introduction', 'afterword', 'appendix']);
+            const sc = sa.mapToStructureChapters(map);
+            expect(sc.map(c => c.type)).to.deep.equal(['preface', 'introduction', 'afterword', 'appendix']);
+        });
+    });
+});

@@ -1,6 +1,28 @@
 # Changelog
 
-## 0.4.0 (2026-12-06, unpublished)
+## 0.5.0 (2026-12-07, unpublished)
+
+VBook v5, step 2 — what the v5 format needs from the detector (animastor-docs
+`architecture/VBOOK_FORMAT_V5.md` решение 17, §2).
+
+- **Part epigraph:** every `parts[]` element carries `epigraph:
+  { start_offset, end_offset } | null` — the text between the part header and
+  the first chapter of the part, trimmed; `null` when that range is empty or
+  the part has no chapter. Deterministic path and AI merge (`buildParts(partSegs,
+  segments, sourceText)` — new third argument).
+- **Part title line:** a separate line right below the part line
+  ("ЧАСТЬ ПЕРВАЯ" + "ДОРОГА") becomes the part `title` when the header gave
+  none (short, no sentence punctuation, not a structural header) and is never
+  part of the epigraph. A title the LLM gave is cut out of the epigraph too.
+- **`preface` is its own type** (ADR §2): `TYPE_LABELS.preface`; the keywords
+  «предисловие» / preface / préface / Vorwort / przedmowa moved from
+  `introduction` (and «préface» from `prologue`) to `preface`. `kind: "preface"`
+  from the model is no longer dropped by the AI merge.
+- `@animastor/vbook-runtime` stays declared `^0.8.0` (the modules used here —
+  snake-guard, voice, imagined-passports, character-identity, passport-lint —
+  did not change); the backend keeps one copy through its `overrides`.
+
+## 0.4.0 (2026-12-06)
 
 VBook v5, step 1 — structure detector (animastor-docs
 `architecture/VBOOK_FORMAT_V5.md` §7). Additive for v4 consumers, except two

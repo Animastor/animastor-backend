@@ -37,7 +37,7 @@ const PARSER_CONTRACT_VERSION = 1;
  */
 const PARSER_SEGMENT_TYPES = Object.freeze([
     'chapter', 'prologue', 'epilogue', 'part',
-    'introduction', 'afterword', 'appendix', 'body', 'poem',
+    'introduction', 'preface', 'afterword', 'appendix', 'body', 'poem',
 ]);
 
 /**
@@ -91,7 +91,7 @@ const PARSER_MAP_SOURCES = Object.freeze(['detect', 'ai']);
  * Produced ONLY by projecting ParserSegments (see contracts/legacy-projection.js).
  * @property {string|null} title      Null for plain (body/poem→chapter) segments.
  * @property {string} type            'chapter' | 'prologue' | 'epilogue' | 'part'
- *                                    | 'introduction' | 'afterword' | 'appendix'
+ *                                    | 'introduction' | 'preface' | 'afterword' | 'appendix'
  *                                    (body/poem collapse into 'chapter').
  * @property {string|null} label      Null for plain segments.
  * @property {number|null} number
@@ -132,6 +132,9 @@ const PARSER_MAP_SOURCES = Object.freeze(['detect', 'ai']);
  *                                           exact source text (segment offsets).
  * @property {number|null} [first_segment_index] Index in `segments` of the
  *                                           first segment of the part.
+ * @property {{start_offset: number, end_offset: number}|null} [epigraph]
+ *                                           Text between the part header and its
+ *                                           first chapter (v5 step 2, решение 17).
  */
 
 /**
@@ -337,6 +340,14 @@ function validateParserResult(map, opts = {}) {
             if (fi !== null && fi !== undefined &&
                 (!Number.isInteger(fi) || fi < 0 || (segCount !== null && fi >= segCount))) {
                 push('INVALID_PART_SEGMENT_INDEX', 'first_segment_index must be null or an index into segments', `parts[${i}].first_segment_index`);
+            }
+            const ep = p.epigraph;
+            if (ep !== null && ep !== undefined) {
+                const ok = typeof ep === 'object' && Number.isInteger(ep.start_offset) && Number.isInteger(ep.end_offset) &&
+                    ep.start_offset >= 0 && ep.end_offset > ep.start_offset && (srcLen === null || ep.end_offset <= srcLen);
+                if (!ok) {
+                    push('INVALID_PART_EPIGRAPH', 'epigraph must be null or { start_offset, end_offset } within the source text', `parts[${i}].epigraph`);
+                }
             }
         });
     }
