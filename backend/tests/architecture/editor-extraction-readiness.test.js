@@ -87,6 +87,7 @@ describe('E4: dependency matrix — contour deps legs stay frozen', () => {
             'editorPorts.auditCoverage',    // GET source-coverage
             'editorPorts.outputRoot',       // VBook 4: computed state of hero reference files (GET book)
             'editorPorts.promptLimit',      // prompt length ceiling
+            'editorPorts.purge',            // VBook 5 step 4b: DELETE /cover purges the cover page files
             'editorPorts.sceneAssetsRepo',  // post-commit fan-out
             'storage.bookSync',             // post-commit PG reconcile
             'utils.log',                     // destructured: const { log } = utils
