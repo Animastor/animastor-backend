@@ -97,6 +97,8 @@ module.exports = function(app, redis, deps) {
                 cancelled_stages: cancelledStages,
             });
         } catch (err) {
+            // VBook 5 step 4c: PG is the only store — a book without a books row cannot keep a config
+            if (err && err.code === 'book_not_registered') return res.status(409).json({ error: 'book_not_registered', message: err.message });
             console.error('[LAYER-CONFIG] PUT error:', err.message);
             res.status(500).json({ error: err.message });
         }

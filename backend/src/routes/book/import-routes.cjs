@@ -392,6 +392,16 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
     }
 
     await attachBookWorkspace(bookId, title, req.workspace?.id);
+    // VBook 5 step 4c (решение 22): layer_config of the archive is the initial
+    // value of the PG row (book.json never keeps it); a re-import keeps the row
+    if (!wasExisting && bookData && bookData.book && bookData.book.layer_config && layerConfig && typeof layerConfig.seed === 'function') {
+        try {
+            const seeded = await layerConfig.seed(bookId, bookData.book.layer_config);
+            log(`[${tag}] layer_config of the archive → PG: ${seeded ? 'seeded' : 'book not registered, skipped'}`);
+        } catch (lcErr) {
+            console.warn(`[${tag}] layer_config seed failed: ${lcErr.message}`);
+        }
+    }
     return res.json({
         ...extraBody,
         book_id: bookId, build_id: buildId, title,

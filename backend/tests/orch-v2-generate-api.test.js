@@ -419,11 +419,11 @@ describe('generate API v2 — /generate, /generate/stop, /generate/progress, /ge
             expect(on.body.cancelled_stages).to.deep.equal([]);
         });
 
-        it('PUT layer-config книги без строки books → 200 как раньше (API не меняется), строки PG нет', async () => {
+        it('PUT layer-config книги без строки books → 409 book_not_registered (v5 шаг 4c, решение 22: хранилище только PG), строки PG нет', async () => {
             const ghost = `${stamp}-ghost`;
             const r = await api('PUT', `/api/v1/book/${ghost}/layer-config`, { audio_enabled: false });
-            expect(r.status).to.equal(200);
-            expect(r.body).to.include({ book_id: ghost, audio_enabled: false });
+            expect(r.status).to.equal(409);
+            expect(r.body).to.include({ error: 'book_not_registered' });
             expect(await rowOf(ghost)).to.equal(undefined);
         });
     });

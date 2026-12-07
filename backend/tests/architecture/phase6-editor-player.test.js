@@ -288,10 +288,13 @@ describe('T6: contour routes do not gain new implementation-detail deps', () => 
             // and the page routes («Добавить обложку», page panel).
             './book-view.cjs',
             './page-routes.cjs',
+            // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist port)
+            './after-commit.cjs',
         ],
         'packages/animastor-editor/src/entity-crud-routes.cjs': [
             './entity-id.js',
             './scene-patch-utils.cjs',
+            './after-commit.cjs',   // 0.9.0 (VBook 5 step 4c)
             // The id grammar is the VBook runtime package export (bare
             // specifier — not a relative edge, not scanned here).
         ],

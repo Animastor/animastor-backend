@@ -211,6 +211,29 @@ describe('VBook 5 format — on-disk layout and version gate (package level)', (
             expect(contents(dir)).to.deep.equal(firstFiles);
         });
 
+        it('0.10.3 (решение 22): layer_config is never in book.json, never read from it, never exported; an imported bundle hands it over', async () => {
+            const bookId = newBook();
+            const dir = path.join(books, bookId);
+            const metaPath = path.join(dir, 'book.json');
+            // an older book.json with a copy: not read, dropped by the next save
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+            fs.writeFileSync(metaPath, JSON.stringify({ ...meta, layer_config: { image_enabled: false } }));
+            const loaded = vbook.loadBook(bookId);
+            expect(loaded.book).to.not.have.property('layer_config');
+            const exported = vbook.exportBookBundle(bookId);
+            expect(JSON.parse(zipContents(exported.buffer)['book.json'])).to.not.have.property('layer_config');
+            vbook.saveBookBundle({ ...loaded, book: { ...loaded.book, layer_config: { video_enabled: true } } });
+            expect(JSON.parse(fs.readFileSync(metaPath, 'utf8'))).to.not.have.property('layer_config');
+            // a .vbook made elsewhere with layer_config: the import sees it (the host seeds PG), the save drops it
+            const zip = new AdmZip(exported.buffer);
+            zip.updateFile('book.json', Buffer.from(JSON.stringify({ ...JSON.parse(zipContents(exported.buffer)['book.json']), layer_config: { image_enabled: false } })));
+            const imported = vbook.buildBookFromBundle(vbook.extractBookBundle(zip.toBuffer(), { log: () => {} }));
+            expect(imported.book.layer_config).to.deep.equal({ image_enabled: false });
+            await vbook.resetBook(bookId);
+            vbook.saveBookBundle(imported);
+            expect(JSON.parse(fs.readFileSync(metaPath, 'utf8'))).to.not.have.property('layer_config');
+        });
+
         it('1.2 the archive is flat: manifest.json in the root, no top-level folder', () => {
             const out = vbook.exportBookBundle(newBook());
             const names = new AdmZip(out.buffer).getEntries().map((e) => e.entryName);

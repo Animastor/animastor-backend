@@ -64,6 +64,8 @@ const FROZEN_PORTS = [
     'rollbackOwnership', // book-repo registry-row rollback (failed blank commit)
     // (0.6.0: placeholderAudio and recoveryCtx — the read-repair legs — are gone)
     'outputRoot',        // VBook 4 step 4: artifact root, read only (state of hero reference files)
+    'persist',           // 0.9.0 (VBook 5 step 4c): host book-persist — the step after every commit
+    'layerConfig',       // 0.9.0 (VBook 5 step 4c): PG layer_config of GET /book
 ];
 
 /** Strip comments so doc mentions are not legs; keep code structure. */
@@ -81,15 +83,17 @@ describe('E4: dependency matrix — contour deps legs stay frozen', () => {
     const BASELINE = {
         'editor-routes.cjs': [
             'bookDeletion.deleteBook',      // DELETE /book cascade (host service)
-            'bookDiff.computeBookDiff',     // dirty-scene diff (host service)
+            // (0.9.0: bookDiff / storage.bookSync are handed to after-commit.cjs — the
+            //  fallback when the host gives no editorPorts.persist)
             'editorModel.commit',           // canonical writer (facade)
             'editorModel.read',             // canonical reader (facade)
             'editorPorts.auditCoverage',    // GET source-coverage
+            'editorPorts.layerConfig',      // 0.9.0: PG layer_config of GET /book (VBook 5 step 4c)
             'editorPorts.outputRoot',       // VBook 4: computed state of hero reference files (GET book)
             'editorPorts.promptLimit',      // prompt length ceiling
             'editorPorts.purge',            // VBook 5 step 4b: DELETE /cover purges the cover page files
-            'editorPorts.sceneAssetsRepo',  // post-commit fan-out
-            'storage.bookSync',             // post-commit PG reconcile
+            'editorPorts.sceneAssetsRepo',  // post-commit fan-out (after-commit fallback)
+            // (0.9.0: storage.bookSync is handed to after-commit.cjs, not read here)
             'utils.log',                     // destructured: const { log } = utils
         ],
         'entity-crud-routes.cjs': [
@@ -98,6 +102,7 @@ describe('E4: dependency matrix — contour deps legs stay frozen', () => {
             'editorPorts.purge',            // structure-delete deep cleanup
             'editorPorts.resolveOwnership', // POST /book/blank ownership attach
             'editorPorts.rollbackOwnership', // POST /book/blank failed-commit rollback
+            'editorPorts.sceneAssetsRepo',  // 0.9.0: after-commit fallback (no host persist)
             'utils.log',                     // destructured: const { log } = utils
         ],
     };
@@ -283,6 +288,8 @@ describe('E7: the editor package is carried by exactly its src files', () => {
     it('packages/animastor-editor/src/** contains exactly the package files (no strays)', () => {
         const files = listSourceFiles(EDITOR_DIR).map((f) => rel(f)).sort();
         expect(files).to.deep.equal([
+            // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
+            'packages/animastor-editor/src/after-commit.cjs',
             // VBook 5 step 4: GET /book view (playback_order, display_label) and the page routes
             'packages/animastor-editor/src/book-view.cjs',
             'packages/animastor-editor/src/cyr-latin-map.js',

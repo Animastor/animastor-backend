@@ -100,7 +100,8 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
         const handler = handlers.get(pathTemplate);
         if (!handler) throw new Error(`No handler for ${pathTemplate}`);
         const res = createResponse();
-        return handler({ params, body: body || {}, query: {} }, res) || res;
+        // 0.9.0: CRUD handlers are async (book-persist step) — the result is awaited
+        return Promise.resolve(handler({ params, body: body || {}, query: {} }, res)).then((r) => r || res);
     }
 
     beforeEach(() => {
@@ -191,8 +192,8 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
     // ======================================================
     // Heroes (VBook 4 — the former characters)
     // ======================================================
-    it('POST hero with a canonical id keeps the id and stores the full passport in characters/<id>.json', () => {
-        const res = invoke(HERO_POST, { bookId }, {
+    it('POST hero with a canonical id keeps the id and stores the full passport in characters/<id>.json', async () => {
+        const res = await invoke(HERO_POST, { bookId }, {
             id: 'margarita',
             name: 'Margarita',
             passport: {
@@ -214,8 +215,8 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
         expect(readHero('hero').name).to.equal('Hero');
     });
 
-    it('POST hero with a Cyrillic name and no id derives a transliterated snake id', () => {
-        const res = invoke(HERO_POST, { bookId }, {
+    it('POST hero with a Cyrillic name and no id derives a transliterated snake id', async () => {
+        const res = await invoke(HERO_POST, { bookId }, {
             name: 'Михаил Александрович Берлиоз',
             passport: { appearance: 'slim intellectual man' },
         });
@@ -224,21 +225,21 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
         expect(loadedHeroIds()).to.include('mikhail_aleksandrovich_berlioz');
     });
 
-    it('POST hero with a free-form Cyrillic id transliterates it', () => {
-        const res = invoke(HERO_POST, { bookId }, { id: 'Воланд', name: 'Woland' });
+    it('POST hero with a free-form Cyrillic id transliterates it', async () => {
+        const res = await invoke(HERO_POST, { bookId }, { id: 'Воланд', name: 'Woland' });
         expect(res.statusCode).to.equal(201);
         expect(res.body.hero_id).to.equal('voland');
     });
 
-    it('POST hero rejects a duplicate id with 409 hero_exists', () => {
-        const res = invoke(HERO_POST, { bookId }, { id: 'hero', name: 'Another Hero' });
+    it('POST hero rejects a duplicate id with 409 hero_exists', async () => {
+        const res = await invoke(HERO_POST, { bookId }, { id: 'hero', name: 'Another Hero' });
         expect(res.statusCode).to.equal(409);
         expect(res.body.error).to.equal('hero_exists');
         expect(readHero('hero').name).to.equal('Hero');
     });
 
-    it('POST hero rejects a missing name with 400 name_required', () => {
-        const res = invoke(HERO_POST, { bookId }, { id: 'ghost' });
+    it('POST hero rejects a missing name with 400 name_required', async () => {
+        const res = await invoke(HERO_POST, { bookId }, { id: 'ghost' });
         expect(res.statusCode).to.equal(400);
         expect(res.body.error).to.equal('name_required');
     });
@@ -264,8 +265,8 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
     // ======================================================
     // Locations
     // ======================================================
-    it('POST location creates the full location object (name/description/environment)', () => {
-        const res = invoke(LOC_POST, { bookId }, {
+    it('POST location creates the full location object (name/description/environment)', async () => {
+        const res = await invoke(LOC_POST, { bookId }, {
             id: 'griboedov_house',
             name: 'Грибоедов',
             description: 'Moscow restaurant',
@@ -281,14 +282,14 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
         expect(locs.main_street.description).to.equal('Main street');
     });
 
-    it('POST location with Cyrillic name derives a transliterated id', () => {
-        const res = invoke(LOC_POST, { bookId }, { name: 'Патриаршие пруды' });
+    it('POST location with Cyrillic name derives a transliterated id', async () => {
+        const res = await invoke(LOC_POST, { bookId }, { name: 'Патриаршие пруды' });
         expect(res.statusCode).to.equal(200);
         expect(res.body.location_id).to.equal('patriarshie_prudy');
     });
 
-    it('DELETE location removes the whole object', () => {
-        const res = invoke(LOC_DEL, { bookId, locationId: 'main_street' });
+    it('DELETE location removes the whole object', async () => {
+        const res = await invoke(LOC_DEL, { bookId, locationId: 'main_street' });
         expect(res.statusCode).to.equal(200);
         expect(loadedLocations()).to.not.have.property('main_street');
         expect(Object.keys(loadedLocations())).to.have.length(0);
@@ -297,8 +298,8 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
     // ======================================================
     // Voices — a voice-only hero (VBook 4: a voice is a block of the hero)
     // ======================================================
-    it('POST a voice-only hero creates the voice block (timbre, manner, timbre_source user)', () => {
-        const res = invoke(HERO_POST, { bookId }, {
+    it('POST a voice-only hero creates the voice block (timbre, manner, timbre_source user)', async () => {
+        const res = await invoke(HERO_POST, { bookId }, {
             id: 'woland',
             name: 'Woland',
             voice: { timbre: 'A calm deep voice with a foreign accent.', manner: 'Speaks slowly and deliberately.' },
@@ -313,7 +314,7 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
     });
 
     it('POST a voice-only hero rejects duplicates and DELETE removes the whole file', async () => {
-        const dup = invoke(HERO_POST, { bookId }, { id: 'hero', name: 'Hero', voice: {} });
+        const dup = await invoke(HERO_POST, { bookId }, { id: 'hero', name: 'Hero', voice: {} });
         expect(dup.statusCode).to.equal(409);
 
         const res = await invoke(HERO_DEL, { bookId, heroId: 'hero' });
@@ -324,9 +325,9 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
     // ======================================================
     // Persistence is real — a fresh loadBook sees the changes
     // ======================================================
-    it('a freshly loaded book sees heroes and locations added through the routes', () => {
-        invoke(HERO_POST, { bookId }, { id: 'kisa', name: 'Kisa Vorobyaninov', voice: { timbre: 'A nervous voice.' } });
-        invoke(LOC_POST, { bookId }, { id: 'stargorod', name: 'Stargorod' });
+    it('a freshly loaded book sees heroes and locations added through the routes', async () => {
+        await invoke(HERO_POST, { bookId }, { id: 'kisa', name: 'Kisa Vorobyaninov', voice: { timbre: 'A nervous voice.' } });
+        await invoke(LOC_POST, { bookId }, { id: 'stargorod', name: 'Stargorod' });
 
         const fresh = bookModule.loadBook(bookId);
         expect(fresh.heroes.some((h) => h.id === 'kisa' && h.voice.timbre === 'A nervous voice.')).to.equal(true);

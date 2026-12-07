@@ -499,6 +499,10 @@ function bundleFilesFromBook(book, options = {}) {
     const bookMeta = options.bookMeta
         ? options.bookMeta
         : (book.book ? JSON.parse(JSON.stringify(book.book)) : {});
+    // VBook 5 step 4c (решение 22): layer_config is host state (PostgreSQL) — never
+    // in book.json, never in a .vbook (an imported bundle's value is handed to the
+    // host by extractBookBundle / buildBookFromBundle before the first save)
+    delete bookMeta.layer_config;
     if (!isPlainObject(bookMeta.structure)) bookMeta.structure = {};
     // ⚠️ Only overwrite chapters_order when book.chapters is non-empty.
     // Lazy books keep chapters as files on disk; a save with an empty chapters
@@ -601,21 +605,9 @@ function saveBookBundle(book, ...rest) {
 
     console.log(`[SAVE] Book: ${bookId}, chapters: ${book.chapters?.length}`);
 
-    // Кирпич №2 (Persistent Layer Configuration): durable layer_config живёт в
-    // book.json. Редактор может перезаписать book.json из объекта без этого
-    // поля (например, закешированного до последнего PUT layer-config) — не
-    // даём durable-копии потеряться при перезаписи.
+    // VBook 5 step 4c (решение 22): layer_config lives in PostgreSQL only —
+    // book.json never carries it (bundleFilesFromBook drops the field).
     const bookMeta = book.book ? JSON.parse(JSON.stringify(book.book)) : {};
-    if (!bookMeta.layer_config) {
-        try {
-            const onDiskText = readTextNoFollow(joinInside(bookDir, BOOK_FILE));
-            const onDisk = onDiskText ? JSON.parse(onDiskText) : null;
-            if (onDisk && onDisk.layer_config && typeof onDisk.layer_config === 'object') {
-                bookMeta.layer_config = onDisk.layer_config;
-            }
-        } catch (_) { /* best-effort */ }
-    }
-
     const files = bundleFilesFromBook(book, { bookMeta });
     const writeRoot = (name) => {
         const target = joinInside(bookDir, name);
@@ -742,7 +734,10 @@ function readBookHead(bookDir) {
     if (manifestText === null || bookMetaText === null) return null;
     const manifest = JSON.parse(manifestText);
     assertSupportedVbookVersion(manifest);
-    return { manifest, bookMeta: JSON.parse(bookMetaText) };
+    const bookMeta = JSON.parse(bookMetaText);
+    // VBook 5 step 4c (решение 22): a layer_config left in an older book.json is not read
+    if (isPlainObject(bookMeta)) delete bookMeta.layer_config;
+    return { manifest, bookMeta };
 }
 
 /**

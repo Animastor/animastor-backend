@@ -33,6 +33,8 @@
 'use strict';
 
 const { isValidHeroId, isCanonicalHeroId, isReservedHeroId, NARRATOR_ID, findHero, heroRules } = require('@animastor/vbook-runtime/heroes.cjs');
+// 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
+const { createAfterCommit } = require('./after-commit.cjs');
 const { isUnsupportedVersionError, unsupportedVersionBody } = require('@animastor/vbook-runtime/vbook-version.cjs');
 const { validateBehaviourGlobals } = require('@animastor/vbook-runtime/character-validator.cjs');
 const { isPlainEntryName } = require('@animastor/vbook-runtime/character-store.cjs');
@@ -64,6 +66,9 @@ function sendError(res, status, code, message, details = {}) {
 
 module.exports = function (app, redis, deps) {
     const { editorModel, editorPorts = {}, bookDiff, storage, utils } = deps;
+    const afterCommit = createAfterCommit({
+        editorPorts, bookDiff, storage, sceneAssetsRepo: editorPorts.sceneAssetsRepo,
+    });
     const log = (utils && utils.log) || (() => {});
     const sceneAssetsRepo = editorPorts.sceneAssetsRepo;
 
@@ -127,27 +132,12 @@ module.exports = function (app, redis, deps) {
      * @returns {object[]} dirty_scenes
      */
     async function propagateDirty(bookId, before, tag) {
-        if (!bookDiff || typeof bookDiff.computeBookDiff !== 'function') return [];
         let after;
         try { after = editorModel.read(bookId); } catch (_) { after = null; }
         if (!after) return [];
-        const diff = bookDiff.computeBookDiff(before, after);
-        const dirty = diff.dirty_scenes || [];
-        if (dirty.length > 0) {
-            try {
-                if (storage && storage.bookSync) await storage.bookSync.reconcileFromDiff(bookId, dirty, after);
-                if (sceneAssetsRepo && sceneAssetsRepo.bumpSceneVersions) await sceneAssetsRepo.bumpSceneVersions(bookId, dirty);
-                for (const ds of dirty) {
-                    const ids = ds.changes && ds.changes.units && ds.changes.units.unit_ids;
-                    if (Array.isArray(ids) && ids.length > 0 && sceneAssetsRepo && sceneAssetsRepo.setDirtyUnitIds) {
-                        await sceneAssetsRepo.setDirtyUnitIds(bookId, ds.chapter_id, ds.scene_id, ids);
-                    }
-                }
-            } catch (syncErr) {
-                console.warn(`[${tag}] PG reconcile/bump failed: ${syncErr.message}`);
-            }
-        }
-        return dirty.map((d) => ({ chapter_id: d.chapter_id, scene_id: d.scene_id, reason: d.reason, dirty_layers: d.dirty_layers }));
+        // 0.9.0 (VBook 5 step 4c): the host book-persist step (or the fallback fan-out)
+        const r = await afterCommit(bookId, before, after, { tag });
+        return (r.dirty_scenes || []).map((d) => ({ chapter_id: d.chapter_id, scene_id: d.scene_id, reason: d.reason, dirty_layers: d.dirty_layers }));
     }
 
     function heroReply(bookId, heroId, extra = {}) {

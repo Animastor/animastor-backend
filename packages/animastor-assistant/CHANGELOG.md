@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-07, unpublished)
+
+VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решение 22; `05-frontend/VBOOK_V5_API.md`).
+
+- **Port change:** `assistantPorts.persistBook(bookId, bundle)` may return a Promise and is awaited. The host
+  saves through its book-persist service: save → diff → dirty scenes (PG versions, dirty units) → purge of the
+  scenes / pages the edit removed (files, PG, Redis). An edit is reported `applied` only after that resolved; a
+  rejected promise is a save error («the book was NOT changed»).
+- `processChatReply` is async; all four call sites (non-streaming, stream, cloud turn and its retry) await it.
+
 ## 0.3.2 (2026-11-22, unpublished)
 
 - `edit_book` arguments: the patch list is read through `editBookPatches` —

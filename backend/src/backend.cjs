@@ -345,6 +345,14 @@ const entityCleanup = require('./services/entity-cleanup.cjs')(redis, config, {
     utils, storage, bookDiff, book,
 });
 
+// VBook 5 step 4c (решение 22): THE save path of a book — save → diff →
+// reconcile → versions → dirty units → purge of removed scenes / pages.
+// The editor (editorPorts.persist), the assistant (assistantPorts.persistBook)
+// and the import go through it.
+const bookPersist = require('./services/book-persist.cjs').createBookPersist({
+    book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, log: utils.log,
+});
+
 // ======================================================
 // SERVICES — periodic tasks
 // ======================================================
@@ -432,6 +440,7 @@ const assistantPorts = createAssistantPorts({
     urlSafety: require('@animastor/url-safety'),
     sharedPool: require('./services/ai-connector/shared-pool'),
     log: utils.log,
+    bookPersist,
 });
 
 // ======================================================
@@ -547,6 +556,10 @@ const routeDeps = {
             auditCoverage: require('./services/source-coverage-audit'),
             promptLimit: require('./services/agent-prompts').IMAGE_PROMPT_MAX_CHARS,
             purge: entityCleanup,
+            // VBook 5 step 4c: the editor's saves go through book-persist (editor ≥ 0.9.0)
+            persist: bookPersist,
+            // VBook 5 step 4c (решение 22): layer_config of GET /book comes from PG
+            layerConfig: (bookId) => layerConfig.get(bookId),
             resolveOwnership: async (bookId, meta) => {
                 const workspaceOwnership = require('./middleware/workspace-ownership');
                 return workspaceOwnership.resolveWorkspaceForBook(bookId, meta);

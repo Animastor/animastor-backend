@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.3 (2026-12-07, unpublished)
+
+VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решение 22: `layer_config` lives in PostgreSQL only).
+
+- `book.json` never carries `layer_config`: `saveBookBundle` no longer keeps the copy found on disk, and
+  `bundleFilesFromBook` drops the field — nothing on disk, nothing in an exported `.vbook`.
+- A `layer_config` left in an older `book.json` is not read (`loadBook` / the book head drop it).
+- `extractBookBundle` + `buildBookFromBundle` still hand the value of an imported archive to the host
+  (`book.layer_config`), which seeds its PostgreSQL row before the first save.
+
 ## 0.10.2 (2026-12-07, unpublished)
 
 VBook 5 step 4b (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §10.4).

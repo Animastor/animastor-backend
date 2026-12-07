@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0 (2026-12-07, unpublished)
+
+VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 20–22; `05-frontend/VBOOK_V5_API.md`).
+
+- **One step after every commit** (`src/after-commit.cjs`): PUT / PATCH book, scene, metadata (new), location,
+  pages, heroes and the entity CRUD (now with it: add / delete location, chapter, scene, unit) call the host
+  book-persist service through the new port `editorPorts.persist.sync(bookId, before, after, opts)` — diff →
+  reconcile → scene versions → dirty units → purge of removed scenes / pages. Without the port: the pre-0.9.0
+  fan-out (diff → reconcile → versions → dirty units). The deletes of CRUD and of the cover purge and report the
+  removed entity themselves (`purgeRemoved: false`). CRUD handlers are async.
+- **`layer_config` from PostgreSQL:** new port `editorPorts.layerConfig(bookId) → Promise<config>`; `GET /book`
+  returns it as `book.layer_config` (book.json never carries the field — runtime 0.10.3).
+- `editorPorts` passes `persist` and `layerConfig` through.
+
 ## Unreleased (VBook 5, ветка feat/vbook-v5 — версия и публикация в шаге 4)
 
 - `POST /book/blank` writes `manifest.vbook_version` from the installed runtime

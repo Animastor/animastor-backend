@@ -19,6 +19,8 @@
 
 const pages = require('@animastor/vbook-runtime/pages');
 
+// 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
+const { createAfterCommit } = require('./after-commit.cjs');
 const PAGE_FIELDS = new Set(['text', 'style', 'image.prompt', 'audio.text', 'audio.voice', 'audio', 'hold_seconds']);
 const TEXT_MAX = 2000;
 const PAGES_CHAPTER = '_pages';
@@ -91,18 +93,13 @@ function applyPageFields(page, fields, promptLimit) {
  */
 function registerPageRoutes(app, ctx) {
     const { book: runtime, editorModel, bookDiff, storage, sceneAssetsRepo, log, promptLimit, readBook, purge } = ctx;
+    // 0.9.0 (VBook 5 step 4c): the host book-persist step after every commit
+    const afterCommit = ctx.afterCommit
+        || createAfterCommit({ editorPorts: {}, bookDiff, storage, sceneAssetsRepo });
 
-    async function syncDirty(bookId, before, after, tag) {
-        const diff = bookDiff.computeBookDiff(before, after);
-        if (diff.dirty_scenes.length > 0) {
-            try {
-                await storage.bookSync.reconcileFromDiff(bookId, diff.dirty_scenes, after);
-                await sceneAssetsRepo.bumpSceneVersions(bookId, diff.dirty_scenes);
-            } catch (syncErr) {
-                console.warn(`[${tag}] PG reconcile/bump failed: ${syncErr.message}`);
-            }
-        }
-        return diff;
+    // purgeRemoved=false: DELETE /cover purges and reports the page itself
+    function syncDirty(bookId, before, after, tag, opts = {}) {
+        return afterCommit(bookId, before, after, { tag, ...opts });
     }
 
     // «Добавить обложку» (§4.4): the person types the title and the author.
@@ -141,8 +138,11 @@ function registerPageRoutes(app, ctx) {
             if (!book) return undefined;
             const cover = book.book && book.book.cover;
             if (!cover) return res.status(404).json({ error: 'cover_not_found' });
+            const before = JSON.parse(JSON.stringify(book));
             book.book.cover = null;
             editorModel.commit(book, null);
+            // 0.9.0: versions / reconcile of the book; the page itself is purged and reported below
+            await syncDirty(bookId, before, editorModel.read(bookId) || book, 'DELETE COVER', { purgeRemoved: false });
             let cleanup = { complete: true, failed_steps: [] };
             if (purge && typeof purge.purgeScene === 'function') {
                 try {

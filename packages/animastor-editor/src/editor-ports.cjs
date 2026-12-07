@@ -32,6 +32,12 @@
 //    the read-time repair of GET /book; a host may still pass them — ignored)
 //   outputRoot        — artifact root (string), read-only: state of the
 //                       reference files of a hero in GET /book (VBook 4)
+//   persist           — 0.9.0 (VBook 5 step 4c): the host book-persist
+//                       service { sync(bookId, before, after, opts) } — the
+//                       step after every editor commit (diff → reconcile →
+//                       versions → dirty units → purge of removed scenes/pages)
+//   layerConfig       — 0.9.0: (bookId) → Promise<config> — the PG layer_config
+//                       that GET /book returns (book.json never carries it)
 //
 // IMPORTANT (behavior-neutral split): the port functions are the SAME host
 // function references the contour previously required directly — no
@@ -60,6 +66,7 @@ module.exports = function createEditorPorts({ deps }) {
         auditCoverage, promptLimit,
         purge, resolveOwnership, rollbackOwnership,
         outputRoot,
+        persist, layerConfig,
     } = deps;
 
     // ── PG scene-assets port ────────────────────────────
@@ -82,5 +89,7 @@ module.exports = function createEditorPorts({ deps }) {
         // API — <outputRoot>/<build_id>/voices|refs/… Read only.
         // Passed through as given (identity, like every other leg).
         outputRoot,
+        persist,
+        layerConfig,
     };
 };

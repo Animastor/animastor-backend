@@ -162,45 +162,45 @@ describe('Layer Config Service', () => {
 
     // ── PG semantics (ORCHESTRATION_V2 §11.1, 2026-11-27) ──
     describe('PG storage', () => {
-        it('no row, book.json has layer_config → get returns it AND writes the row; later reads come from PG', async () => {
-            const bookId = await register('seed');
-            writeBookJson(bookId, { structure: {}, layer_config: { image_enabled: false, chunk_size: 2, updated_at: 1 } });
-            const cfg = await layerConfig.get(bookId);
-            expect(cfg).to.deep.equal({ ...DEFAULTS, image_enabled: false, chunk_size: 2 });
-            const row = await rowOf(bookId);
-            expect(row.config).to.deep.equal(cfg);
-            // book.json changes no longer matter: PG is the store
-            writeBookJson(bookId, { structure: {}, layer_config: { image_enabled: true } });
-            expect((await layerConfig.get(bookId)).image_enabled).to.equal(false);
+        it('VBook 5 step 4c (решение 22): a book.json copy is never read; set never writes book.json', async () => {
+            const bookId = await register('pg-only');
+            writeBookJson(bookId, { structure: {}, layer_config: { image_enabled: false, chunk_size: 2 } });
+            expect(await layerConfig.get(bookId)).to.deep.equal(DEFAULTS);
+            expect(await rowOf(bookId)).to.equal(undefined);
+            await layerConfig.set(bookId, { video_enabled: false });
+            expect((await rowOf(bookId)).config).to.deep.equal({ ...DEFAULTS, video_enabled: false });
+            expect(readBookJson(bookId).layer_config, 'book.json untouched').to.deep.equal({ image_enabled: false, chunk_size: 2 });
+            expect(layerConfig).to.not.have.property('persistToBook');
         });
 
-        it('no row, no book.json → defaults, no row; a book.json without layer_config → same', async () => {
+        it('no row → defaults, no row written', async () => {
             const a = await register('none-a');
             expect(await layerConfig.get(a)).to.deep.equal(DEFAULTS);
             expect(await rowOf(a)).to.equal(undefined);
-            const b = await register('none-b');
-            writeBookJson(b, { structure: {} });
-            expect(await layerConfig.get(b)).to.deep.equal(DEFAULTS);
-            expect(await rowOf(b)).to.equal(undefined);
         });
 
-        it('a book without a books row: get serves the book.json copy; set merges into book.json only (no row, no error)', async () => {
+        it('a book without a books row: get → defaults; set → BookNotRegisteredError (nothing stored anywhere)', async () => {
             const ghost = id('ghost');
-            writeBookJson(ghost, { structure: {}, layer_config: { video_enabled: false } });
-            expect((await layerConfig.get(ghost)).video_enabled).to.equal(false);
+            writeBookJson(ghost, { structure: {} });
+            expect(await layerConfig.get(ghost)).to.deep.equal(DEFAULTS);
+            let err = null;
+            try { await layerConfig.set(ghost, { image_enabled: false }); } catch (e) { err = e; }
+            expect(err).to.be.instanceOf(layerConfig.BookNotRegisteredError);
+            expect(err.code).to.equal('book_not_registered');
             expect(await rowOf(ghost)).to.equal(undefined);
-            const cfg = await layerConfig.set(ghost, { image_enabled: false });
-            expect(cfg).to.deep.equal({ ...DEFAULTS, video_enabled: false, image_enabled: false });
-            expect(await rowOf(ghost)).to.equal(undefined);
-            expect(readBookJson(ghost).layer_config).to.include({ video_enabled: false, image_enabled: false });
-            // once the book is registered, the first get() seeds the row from that copy
-            await query(`INSERT INTO books (book_id, title) VALUES ($1, 'lc')`, [ghost]);
-            books.add(ghost);
-            expect(await layerConfig.get(ghost)).to.deep.equal(cfg);
-            expect((await rowOf(ghost)).config).to.deep.equal(cfg);
+            expect(readBookJson(ghost)).to.not.have.property('layer_config');
         });
 
-        it('set writes the row (updated_at moves) and the book.json copy', async () => {
+        it('seed (import of a .vbook): creates the row once, normalized; an existing row wins; no books row → null', async () => {
+            const bookId = await register('seed');
+            expect(await layerConfig.seed(bookId, { image_enabled: false, chunk_size: 9 })).to.deep.equal({ ...DEFAULTS, image_enabled: false, chunk_size: 5 });
+            expect(await layerConfig.seed(bookId, { image_enabled: true })).to.include({ image_enabled: false });
+            expect((await rowOf(bookId)).config).to.include({ image_enabled: false, chunk_size: 5 });
+            expect(await layerConfig.seed(id('ghost-seed'), { image_enabled: false })).to.equal(null);
+            expect(await layerConfig.seed(bookId, null)).to.equal(null);
+        });
+
+        it('set writes the row (updated_at moves)', async () => {
             const bookId = await register('write');
             writeBookJson(bookId, { structure: {} });
             await layerConfig.set(bookId, { image_enabled: false });
@@ -211,9 +211,7 @@ describe('Layer Config Service', () => {
             const r2 = await rowOf(bookId);
             expect(r2.config).to.deep.equal({ ...DEFAULTS, image_enabled: false, chunk_size: 4 });
             expect(r2.updated_at.getTime()).to.be.greaterThan(r1.updated_at.getTime());
-            const copy = readBookJson(bookId).layer_config;
-            expect(copy).to.include({ image_enabled: false, chunk_size: 4 });
-            expect(copy.updated_at).to.be.a('number');
+            expect(readBookJson(bookId)).to.not.have.property('layer_config');
         });
 
         it('concurrent set() on different fields → every change is kept (one transaction per set, per-book lock)', async () => {
@@ -230,17 +228,7 @@ describe('Layer Config Service', () => {
                 await Promise.all(partials.map((p) => layerConfig.set(bookId, p)));
                 const expected = Object.assign({ ...DEFAULTS }, ...partials);
                 expect(await layerConfig.get(bookId), `round ${round}`).to.deep.equal(expected);
-                expect(readBookJson(bookId).layer_config, `book.json round ${round}`).to.include(expected);
             }
-        });
-
-        it('concurrent first get() (lazy seed) and set() → set wins, one row', async () => {
-            const bookId = await register('seed-race');
-            writeBookJson(bookId, { structure: {}, layer_config: { image_enabled: false } });
-            await Promise.all([layerConfig.get(bookId), layerConfig.set(bookId, { video_enabled: false }), layerConfig.get(bookId)]);
-            const cfg = await layerConfig.get(bookId);
-            expect(cfg).to.include({ image_enabled: false, video_enabled: false });
-            expect(Number((await query('SELECT count(*) AS n FROM book_layer_config WHERE book_id = $1', [bookId])).rows[0].n)).to.equal(1);
         });
 
         it('deleting the book removes its row (ON DELETE CASCADE)', async () => {

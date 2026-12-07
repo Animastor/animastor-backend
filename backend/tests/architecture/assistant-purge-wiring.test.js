@@ -147,6 +147,7 @@ function buildComposition({ sessionRepo, order }) {
         iuRepo: {},
         computeWaveform: async () => {},
         readinessService: { forBook: async () => null },
+        bookPersist: null,   // VBook 5 step 4c: the assistant falls back to the plain bundle write
         wfManager: {}, sceneAssetsRepo: {},
         bookModel: { loadBook: async () => ({}) },
         // The seam under test — REAL host factories from the composition root.
