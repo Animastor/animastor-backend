@@ -1,10 +1,15 @@
 // ======================================================
 // ANIMASTOR BACKEND — BOOK EXPORT / DOWNLOAD ROUTES
 // ======================================================
-// GET /api/v1/book/:bookId/download   → .vbook bundle (format whitelist, VBook 4)
-// GET /api/v1/book/:bookId/storyboard → .zip of the build's images
-// GET /api/v1/book/:bookId/audio      → merged book .mp3
-// GET /api/v1/book/:bookId/export     → merged + muxed final .mp4
+// GET /api/v1/book/:bookId/download   → .vbook bundle (format whitelist; the
+//                                       order is book.structure.chapters_order)
+// GET /api/v1/book/:bookId/storyboard → .zip of the build's images, archive
+//                                       order = playback order (pages included)
+// GET /api/v1/book/:bookId/audio      → merged book .mp3 in playback order
+// GET /api/v1/book/:bookId/export     → merged + muxed final .mp4 in playback order
+// VBook 5 §6.3 (services/book-timeline): cover → [part pages] → chapter title →
+// scenes …; a page without audio is held hold_seconds | PAGE_HOLD_SECONDS
+// (silence / its picture), a scene without audio is skipped on both tracks.
 //
 // build_id is resolved from manifest.json on the backend (manifest wins).
 // The client may send ?build_id= but it is only a fallback hint.
@@ -19,6 +24,9 @@ const videoMerge = require('../../video/video-merge');
 const { isValidBookId, isValidBuildId, joinInside } = require('@animastor/vbook-runtime/safe-paths');
 const { requireUser } = require('../../middleware/input-guard');
 const { importRefusal } = require('../../services/vbook-import.cjs');
+// VBook 5 §6.3: every book export follows the playback order (scenes AND pages)
+const genTargets = require('../../orchestration-v2/gen-targets');
+const artifactNaming = require('@animastor/generation').artifactNaming;
 
 module.exports = function(app, redis, deps) {
     const { config, book, audio, utils } = deps;
@@ -26,8 +34,9 @@ module.exports = function(app, redis, deps) {
     const OUTPUT_DIR = config.OUTPUT_DIR;
     const BOOKS_DIR = config.BOOKS_DIR;
 
-    // Load the book, resolve its build_id from the manifest, and collect ordered
-    // scenes. Returns null when the book does not exist on disk.
+    // Load the book, resolve its build_id from the manifest, and collect the
+    // scenes and pages in playback order (gen-targets). Returns null when the
+    // book does not exist on disk.
     // Exports are for signed-in owners only (ownership is checked by the
     // /api/v1/book/:bookId guard); ids are validated before any disk access.
     function loadContext(bookId, requestedBuildId) {
@@ -36,7 +45,7 @@ module.exports = function(app, redis, deps) {
         if (!loaded) return null;
         const buildId = (loaded.manifest && loaded.manifest.build_id) || requestedBuildId || 'default';
         if (!isValidBuildId(buildId)) return null;
-        const scenes = book.collectScenes(loaded);
+        const scenes = genTargets.genEntries(book, loaded);
         return { loaded, buildId, scenes };
     }
 
@@ -126,7 +135,17 @@ module.exports = function(app, redis, deps) {
                 .sort();
             for (const f of pngs) byName.set(f, path.join(dir, f));
 
-            const entries = [...byName.entries()].sort(([a], [b]) => a.localeCompare(b));
+            // Archive order = playback order: the pictures of each scene / page in
+            // name order, element after element; files of no element last.
+            const names = [...byName.keys()].sort((a, b) => a.localeCompare(b));
+            const ordered = [];
+            const taken = new Set();
+            for (const e of ctx.scenes) {
+                const prefix = `${artifactNaming.scenePrefix(bookId, e.chapter_id, e.scene_id)}_`;
+                for (const n of names) if (!taken.has(n) && n.startsWith(prefix)) { taken.add(n); ordered.push(n); }
+            }
+            for (const n of names) if (!taken.has(n)) ordered.push(n);
+            const entries = ordered.map((n) => [n, byName.get(n)]);
             if (entries.length === 0) return res.status(404).json({ error: 'no storyboard images to export' });
 
             const zip = new AdmZip();
