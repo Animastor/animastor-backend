@@ -14,10 +14,17 @@
 // Material per layer (any scene of the book):
 //   audio — a non-blank unit.text / unit.audio.text (scene units and
 //           dialogue-block units) or scene.audio.full_text;
-//   image — the above, or unit.image.prompt, or a cover chapter/scene;
+//   image — the above, or unit.image.prompt;
 //   video — the image material, or unit.video.action.
+// VBook 5 §6: a page (cover, part title, epigraph, chapter title) is image
+// material always and audio material when it has audio; pages are not
+// animated (video is planned for scenes only).
 
 const isText = (v) => typeof v === 'string' && v.trim() !== '';
+
+function pagesOf(book) {
+    try { return (require('@animastor/vbook-runtime').collectPages(book) || []).map((e) => e.page).filter(Boolean); } catch (_) { return []; }
+}
 
 function unitsOf(sc) {
     const out = Array.isArray(sc.units) ? [...sc.units] : [];
@@ -42,13 +49,17 @@ function bookMaterial(book) {
             const units = unitsOf(sc);
             const text = isText(sc.audio && sc.audio.full_text)
                 || units.some((u) => isText(u.text) || isText(u.audio && u.audio.text));
-            // v5 step 3: no cover chapter/scene in v5 — the cover is book.cover (a page); counted with pages in step 3.
-            const cover = ch.type === 'cover' || sc.type === 'cover';
             const prompt = units.some((u) => isText(u.image && u.image.prompt));
             const action = units.some((u) => isText(u.video && u.video.action));
             if (text) out.audio = true;
-            if (text || prompt || cover) out.image = true;
-            if (text || prompt || cover || action) out.video = true;
+            if (text || prompt) out.image = true;
+            if (text || prompt || action) out.video = true;
+        }
+    }
+    if (book && out.scenes > 0) {
+        for (const page of pagesOf(book)) {
+            out.image = true;
+            if (page.audio && isText(page.audio.text)) out.audio = true;
         }
     }
     return out;

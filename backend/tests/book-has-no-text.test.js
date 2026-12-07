@@ -47,9 +47,13 @@ describe('book-text: material per layer', () => {
         expect(nothingToGenerate(b, ['audio'])).to.equal(true);
         expect(nothingToGenerate(b, ['audio', 'image'])).to.equal(false);
     });
-    it('a cover scene is image material; video.action is video material', () => {
-        const cover = { manifest: {}, chapters: [{ chapter_id: 'ch-c', type: 'cover', scenes: [{ scene_id: 'sc-c', units: [blankUnit()] }] }] };
-        expect(nothingToGenerate(cover, ['image'])).to.equal(false);
+    it('a page is image material (audio when it has audio); video.action is video material', () => {
+        const pg = (id, audio) => ({ page_id: id, kind: 'cover', text: 'Книга', audio, image: { prompt: 'p' } });
+        const withCover = (audio) => ({ ...bookWith([blankUnit()]), book: { cover: pg('pg-00000001', audio) } });
+        expect(nothingToGenerate(withCover(null), ['image'])).to.equal(false);
+        expect(nothingToGenerate(withCover(null), ['audio'])).to.equal(true);
+        expect(nothingToGenerate(withCover({ voice: 'narrator', text: 'Книга.' }), ['audio'])).to.equal(false);
+        expect(nothingToGenerate(withCover(null), ['video'])).to.equal(true);   // pages are not animated
         expect(nothingToGenerate(bookWith([{ id: 'iu-1', video: { action: 'Pan.' } }]), ['video'])).to.equal(false);
     });
     it('a scene-less book and unknown layers are not this guard\'s business', () => {

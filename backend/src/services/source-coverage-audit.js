@@ -1,6 +1,7 @@
 const lazyBook = require('../book/lazy-book');
 // source-coverage: adopted into @animastor/parser — host copy deleted (2026-09-25)
 const sourceCoverage = require('@animastor/parser/source-coverage');
+const { collectPages } = require('@animastor/vbook-runtime');
 
 function sceneText(scene) {
     return scene?.audio?.full_text || scene?.text || '';
@@ -10,8 +11,6 @@ function collectNarrativeScenes(draft) {
     const out = [];
     for (const chapter of draft?.chapters || []) {
         for (const scene of chapter.scenes || []) {
-            // v5 step 3: cover / chapter_intro scenes no longer exist (dead filter); page ranges are excluded in step 3.
-            if (scene.type === 'cover' || scene.type === 'chapter_intro') continue;
             const text = sceneText(scene);
             if (!text.trim()) continue;
             out.push({
@@ -24,6 +23,33 @@ function collectNarrativeScenes(draft) {
                 text,
             });
         }
+    }
+    return out;
+}
+
+/**
+ * VBook 5 §6: the source ranges of the pages (title / author line of the
+ * cover, part header, epigraph, chapter header) — narrated by pages, not by
+ * scenes, so text inside them is not a coverage gap.
+ * @returns {Array<[number, number]>} raw [start, end) ranges
+ */
+function collectPageRanges(draft) {
+    let entries = [];
+    try { entries = collectPages(draft) || []; } catch (_) { entries = []; }
+    return entries
+        .map((e) => e.page)
+        .filter((p) => p && Number.isInteger(p.source_start) && Number.isInteger(p.source_end) && p.source_end > p.source_start)
+        .map((p) => [p.source_start, p.source_end]);
+}
+
+/** The gap text without the characters inside page ranges. */
+function gapTextOutsidePages(sourceIndex, fromNorm, toNorm, pageRanges) {
+    if (!pageRanges.length) return sourceIndex.normalized.slice(fromNorm, toNorm);
+    let out = '';
+    for (let i = fromNorm; i < toNorm; i++) {
+        const raw = sourceIndex.rawStarts[i];
+        if (Number.isInteger(raw) && pageRanges.some(([a, b]) => raw >= a && raw < b)) continue;
+        out += sourceIndex.normalized[i];
     }
     return out;
 }
@@ -77,6 +103,7 @@ function auditBookCoverage(bookId) {
     const auditStartOffset = findAuditStartOffset(draft.sourceText);
     const auditStartNorm = sourceCoverage.rawOffsetToNormalizedIndex(sourceIndex, auditStartOffset);
     const scenes = collectNarrativeScenes(draft);
+    const pageRanges = collectPageRanges(draft);
     const sceneReports = [];
     const gaps = [];
     const overlaps = [];
@@ -95,7 +122,7 @@ function auditBookCoverage(bookId) {
         }
 
         if (span.normalized_start > cursorNorm) {
-            const gapText = sourceIndex.normalized.slice(cursorNorm, span.normalized_start);
+            const gapText = gapTextOutsidePages(sourceIndex, cursorNorm, span.normalized_start, pageRanges);
             if (gapText.trim()) {
                 gaps.push({
                     from: sourceIndex.rawStarts[cursorNorm] ?? null,
@@ -132,6 +159,7 @@ function auditBookCoverage(bookId) {
         source_chars: draft.sourceText.length,
         audit_start_offset: auditStartOffset,
         scene_count: scenes.length,
+        page_ranges: pageRanges.length,
         covered_chars: coveredChars,
         gap_count: gaps.length,
         overlap_count: overlaps.length,
@@ -145,5 +173,6 @@ function auditBookCoverage(bookId) {
 module.exports = {
     auditBookCoverage,
     collectNarrativeScenes,
+    collectPageRanges,
     findAuditStartOffset,
 };
