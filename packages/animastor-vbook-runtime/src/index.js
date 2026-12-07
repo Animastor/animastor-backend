@@ -1,15 +1,17 @@
 // ======================================================
-// Book Module — VBook 4
+// Book Module — VBook 5
 // ======================================================
 // Handles book loading, saving, and bundle operations.
 // NOT stateful - just pure file/book operations.
 //
-// Format (architecture/VBOOK_FORMAT_V4.md §3) — the same flat layout on disk
-// and inside a .vbook archive, addressed by EXACT path:
+// Format (architecture/VBOOK_FORMAT_V5.md §3; heroes, behaviour and the
+// archive rules are unchanged from VBOOK_FORMAT_V4.md) — the same flat layout
+// on disk and inside a .vbook archive, addressed by EXACT path:
 //
 //   /data/books/<bookId>/
-//     manifest.json         vbook_version: 4
-//     book.json             structure.chapters_order + structure.characters_order
+//     manifest.json         vbook_version: 5
+//     book.json             cover (a page), structure.parts[] (with their pages),
+//                           structure.chapters_order + structure.characters_order
 //     bible.json            (optional)
 //     locations.json        (optional)
 //     behaviour.json        book-level behaviour: defaults + global rules (§6.3)
@@ -17,7 +19,8 @@
 //       narrator.json       the narrator is a hero; created with the book
 //       <id>.json           one file per hero — animastor.character/1 (§4)
 //     chapters/
-//       ch-XXXXXXXX.json    one per chapter; the cover is a regular chapter
+//       ch-XXXXXXXX.json    one per REAL chapter of the text (chapter.title_page;
+//                           there is no cover chapter and no title-card scene)
 //     source.txt            (optional) source text, needed to continue analysis
 //
 // In memory (§8.1):
@@ -25,9 +28,14 @@
 // There are no characters / voices / behaviors / mentions maps: readers use the
 // helpers in ./heroes.cjs, ./looks.cjs and the voice port (./voice).
 //
-// VBook 3.1 is not readable and there is no migration (§9): every loader and
-// the importer call assertSupportedVbookVersion and fail with
+// VBook 4 and 3.1 are not readable and there is no migration (V5 решение 12):
+// every loader and the importer call assertSupportedVbookVersion and fail with
 // BookModelError('UNSUPPORTED_VBOOK_VERSION').
+//
+// Pages (§4) live inside book.json and the chapter files — the archive
+// whitelist is unchanged. Reading order for players, merges and exports is
+// collectPlaybackOrder (§5); collectScenes returns scenes only, collectPages
+// pages only.
 //
 // One serializer: bundleFilesFromBook(book) turns the model into the exact
 // file set. saveBookBundle writes that set, exportBookBundle zips it — so
@@ -56,6 +64,8 @@ const heroes = require('./heroes.cjs');
 const characterStore = require('./character-store.cjs');
 const { HeroStoreError } = characterStore;
 const { getBooksRoot } = require('./books-root');
+const pages = require('./pages.cjs');
+const labels = require('./labels.cjs');
 
 function isPlainObject(v) {
     return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -124,7 +134,7 @@ function assertBundleFilesWritable(book, bookDir) {
     }
     for (const key of ['characters', 'voices', 'behaviors', 'mentions']) {
         if (book[key] !== undefined) {
-            throw new Error(`Bundle validation failed: book.${key} is not part of VBook 4 — heroes live in book.heroes`);
+            throw new Error(`Bundle validation failed: book.${key} is not part of VBook 5 — heroes live in book.heroes`);
         }
     }
 
@@ -469,7 +479,7 @@ function buildBookFromBundle(files) {
  * The canonical files of a book: { <exact path>: <text> }, in archive order.
  * Used by saveBookBundle (what gets written) and exportBookBundle (what gets
  * zipped). Rules:
- *  - manifest.vbook_version "4" is written as the integer 4;
+ *  - manifest.vbook_version "5" is written as the integer 5;
  *  - book.json: chapters_order follows book.chapters (when there are any) and
  *    characters_order follows book.heroes (when heroes are given);
  *  - bible.json is written without `locations`, and neither bible.json nor
@@ -550,7 +560,7 @@ function lstatOrNull(p) {
 function saveBookBundle(book, ...rest) {
     if (rest.length > 0 && rest[0] !== undefined && rest[0] !== null) {
         // The raw-files mode of 3.1 wrote archive entries to disk verbatim.
-        throw new Error('saveBookBundle(book, files) is gone: VBook 4 saves the book object only');
+        throw new Error('saveBookBundle(book, files) is gone: VBook 5 saves the book object only');
     }
     const bookId = book.manifest?.book_id;
     if (!bookId) {
@@ -704,7 +714,7 @@ function loadBook(bookId) {
         return loadBookFromDir(bookId, bookDir);
     }
 
-    // Pre-3.1 single-file books (<bookId>.json): never VBook 4.
+    // Pre-3.1 single-file books (<bookId>.json): never VBook 5.
     const fileStat = lstatOrNull(bookPath);
     if (fileStat && fileStat.isFile()) {
         let legacy = null;
@@ -921,60 +931,24 @@ async function resetBook(bookId) {
 }
 
 // ======================================================
-// SCENE COLLECTION
+// SCENES, PAGES, PLAYBACK ORDER (VBOOK_FORMAT_V5 §5)
 // ======================================================
 
 /**
- * Collect a flat scene list in book order (server-computed, thin-client contract).
- *
- * Every client (Android, Web, ...) builds playback queues and navigation from
- * this list instead of re-implementing chapter→scene traversal. Cover detection
- * is also centralized: the first entry with type "cover" is the book cover.
- *
- * @param {Object} book - The loaded book object
- * @returns {Array} - [{ chapter_id, scene_id, type }] in book order
- */
-function collectSceneList(book) {
-    const list = [];
-    if (!book || !Array.isArray(book.chapters)) return list;
-    for (const ch of book.chapters) {
-        if (!ch.scenes || !Array.isArray(ch.scenes)) continue;
-        for (const sc of ch.scenes) {
-            list.push({
-                // chapter_id for modern lazy-book chapters, `chapter` for legacy.
-                chapter_id: ch.chapter_id ?? ch.chapter,
-                scene_id: sc.scene_id,
-                type: sc.type || 'narration',
-            });
-        }
-    }
-    return list;
-}
-
-/**
- * Collect all scenes from book chapters.
- * Cover is now a regular chapter (chapters[0]), no special handling needed.
+ * All scenes of the book in chapter order — scenes only, never pages.
  * @param {Object} book - The loaded book object
  * @returns {Array} - Array of scene runtime entries
  */
 function collectScenes(book) {
     const scenes = [];
-    
-    if (!book || !Array.isArray(book.chapters)) {
-        return scenes;
-    }
-
+    if (!book || !Array.isArray(book.chapters)) return scenes;
     for (const chapter of book.chapters) {
-        if (!chapter.scenes || !Array.isArray(chapter.scenes)) {
-            continue;
-        }
-        
+        if (!chapter.scenes || !Array.isArray(chapter.scenes)) continue;
         for (let scIndex = 0; scIndex < chapter.scenes.length; scIndex++) {
             const scene = chapter.scenes[scIndex];
             scenes.push({
                 book_id: book.manifest?.book_id,
-                // chapter_id for modern lazy-book chapters, `chapter` for legacy.
-                chapter_id: chapter.chapter_id ?? chapter.chapter,
+                chapter_id: chapter.chapter_id,
                 scene_id: scene.scene_id,
                 runtime_type: 'scene',
                 scene_type: scene.type || 'narration',
@@ -988,8 +962,122 @@ function collectScenes(book) {
             });
         }
     }
-    
     return scenes;
+}
+
+function bookParts(book) {
+    const parts = book && book.book && book.book.structure && book.book.structure.parts;
+    return Array.isArray(parts) ? parts.filter(isPlainObject) : [];
+}
+
+/**
+ * For every chapter in chapters_order: the part whose pages go right before
+ * it (the chapter is the first of its part in the reading order).
+ * @returns {Map<string, {part: object, index: number}>} chapter_id → part
+ */
+function partOpenings(book) {
+    const parts = bookParts(book);
+    const byId = new Map(parts.map((p, i) => [p.part_id, { part: p, index: i }]));
+    const opened = new Set();
+    const out = new Map();
+    for (const ch of (book && Array.isArray(book.chapters)) ? book.chapters : []) {
+        const pid = ch && ch.part_id;
+        if (!pid || opened.has(pid) || !byId.has(pid)) continue;
+        opened.add(pid);
+        out.set(ch.chapter_id, byId.get(pid));
+    }
+    return out;
+}
+
+/**
+ * Every page of the book, in playback order; pages of a part that no chapter
+ * opens come last.
+ * @param {Object} book
+ * @returns {Array<{ page: object, owner: { kind: 'book'|'part'|'chapter', id: string|null } }>}
+ */
+function collectPages(book) {
+    const out = [];
+    if (!book) return out;
+    const cover = book.book && book.book.cover;
+    if (isPlainObject(cover)) out.push({ page: cover, owner: { kind: 'book', id: book.manifest?.book_id ?? null } });
+    const openings = partOpenings(book);
+    const emitted = new Set();
+    const partPages = (part) => {
+        emitted.add(part.part_id);
+        for (const key of ['title_page', 'epigraph_page']) {
+            if (isPlainObject(part[key])) out.push({ page: part[key], owner: { kind: 'part', id: part.part_id } });
+        }
+    };
+    for (const ch of Array.isArray(book.chapters) ? book.chapters : []) {
+        const opening = openings.get(ch.chapter_id);
+        if (opening) partPages(opening.part);
+        if (isPlainObject(ch.title_page)) out.push({ page: ch.title_page, owner: { kind: 'chapter', id: ch.chapter_id } });
+    }
+    for (const part of bookParts(book)) {
+        if (!emitted.has(part.part_id)) partPages(part);
+    }
+    return out;
+}
+
+/**
+ * The one list for the player, mp3/mp4 merges, chunks, from_current_scene,
+ * exports and fronts (ADR §5 + решение 17):
+ *   cover → for each chapter in chapters_order:
+ *     [part.title_page → part.epigraph_page, when the chapter opens its part]
+ *     → chapter.title_page → scenes
+ * Element:
+ *   { kind: 'page', page_id, page_kind, chapter_id, gen_chapter_id: '_pages', gen_scene_id: page_id, label }
+ *   { kind: 'scene', scene_id, chapter_id, gen_chapter_id: chapter_id, gen_scene_id: scene_id, label }
+ * chapter_id of a part page = the chapter that opens the part; of the cover —
+ * null. Labels come from ./labels.cjs in the book language (or opts.lang).
+ * @param {Object} book
+ * @param {{ lang?: string }} [opts]
+ */
+function collectPlaybackOrder(book, opts = {}) {
+    const order = [];
+    if (!book) return order;
+    const lang = opts.lang || (book.book && book.book.language);
+    const pageItem = (page, chapterId, owner) => ({
+        kind: 'page',
+        page_id: page.page_id,
+        page_kind: page.kind,
+        chapter_id: chapterId,
+        gen_chapter_id: pages.PAGES_CHAPTER,
+        gen_scene_id: page.page_id,
+        label: labels.pageLabel(page, owner, lang),
+    });
+    const cover = book.book && book.book.cover;
+    if (isPlainObject(cover)) order.push(pageItem(cover, null, { kind: 'book' }));
+    const openings = partOpenings(book);
+    for (const ch of Array.isArray(book.chapters) ? book.chapters : []) {
+        const opening = openings.get(ch.chapter_id);
+        if (opening) {
+            for (const key of ['title_page', 'epigraph_page']) {
+                const page = opening.part[key];
+                if (isPlainObject(page)) order.push(pageItem(page, ch.chapter_id, { kind: 'part', part: opening.part, partIndex: opening.index }));
+            }
+        }
+        if (isPlainObject(ch.title_page)) order.push(pageItem(ch.title_page, ch.chapter_id, { kind: 'chapter', chapter: ch }));
+        (Array.isArray(ch.scenes) ? ch.scenes : []).forEach((sc, i) => {
+            order.push({
+                kind: 'scene',
+                scene_id: sc.scene_id,
+                chapter_id: ch.chapter_id,
+                gen_chapter_id: ch.chapter_id,
+                gen_scene_id: sc.scene_id,
+                label: labels.sceneLabel(i + 1, lang),
+            });
+        });
+    }
+    return order;
+}
+
+/**
+ * A page of the book by its id.
+ * @returns {{ page: object, owner: { kind: 'book'|'part'|'chapter', id: string|null } }|null}
+ */
+function findPage(book, pageId) {
+    return collectPages(book).find((e) => e.page.page_id === pageId) || null;
 }
 
 // ======================================================
@@ -1051,7 +1139,7 @@ function findSceneRuntimeData(loadedBook, chapterId, sceneId) {
                 return {
                     runtime_type: 'scene',
                     book_id: bookId,
-                    chapter_id: chapter.chapter_id ?? chapter.chapter,
+                    chapter_id: chapter.chapter_id,
                     scene_id: scene.scene_id,
                     scene_type: scene.type || 'narration',
                     location: scene.location || null,
@@ -1089,13 +1177,19 @@ module.exports = {
     readBookHead,
     readBookBody,
 
-    // Scene collection
+    // Scenes, pages, playback order and labels (VBOOK_FORMAT_V5 §4, §5)
     collectScenes,
-    collectSceneList,
+    collectPages,
+    collectPlaybackOrder,
+    findPage,
     collectSceneUnits,
     findSceneRuntimeData,
+    pages,
+    labels,
+    PAGE_HOLD_SECONDS_DEFAULT: pages.PAGE_HOLD_SECONDS_DEFAULT,
+    PAGES_CHAPTER: pages.PAGES_CHAPTER,
 
-    // format version gate (also at ./vbook-version.cjs) — VBOOK_FORMAT_V4 §9
+    // format version gate (also at ./vbook-version.cjs) — VBOOK_FORMAT_V5 решение 12
     vbookVersion,
     assertSupportedVbookVersion,
     BookModelError,
