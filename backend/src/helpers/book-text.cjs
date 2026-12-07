@@ -42,6 +42,7 @@ function bookMaterial(book) {
             const units = unitsOf(sc);
             const text = isText(sc.audio && sc.audio.full_text)
                 || units.some((u) => isText(u.text) || isText(u.audio && u.audio.text));
+            // v5 step 3: no cover chapter/scene in v5 — the cover is book.cover (a page); counted with pages in step 3.
             const cover = ch.type === 'cover' || sc.type === 'cover';
             const prompt = units.some((u) => isText(u.image && u.image.prompt));
             const action = units.some((u) => isText(u.video && u.video.action));

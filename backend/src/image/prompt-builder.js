@@ -278,6 +278,7 @@ function buildImagePrompt(iuPayload, scenePayload, chapterPayload, bookPayload, 
         return "cinematic illustration";
     }
 
+    // v5 step 3: typography units are gone; page prompts come from page.image.prompt (step 3).
     if (iuPayload?.type === "typography") {
         // Programmatic title cards store a SELF-CONTAINED prompt — English
         // instructions (page kind, style, layout, quality) followed by the

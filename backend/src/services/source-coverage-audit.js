@@ -10,6 +10,7 @@ function collectNarrativeScenes(draft) {
     const out = [];
     for (const chapter of draft?.chapters || []) {
         for (const scene of chapter.scenes || []) {
+            // v5 step 3: cover / chapter_intro scenes no longer exist (dead filter); page ranges are excluded in step 3.
             if (scene.type === 'cover' || scene.type === 'chapter_intro') continue;
             const text = sceneText(scene);
             if (!text.trim()) continue;

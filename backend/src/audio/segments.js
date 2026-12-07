@@ -181,6 +181,7 @@ function extractNarrationFromDialogueUnit(unit) {
 }
 
 function buildSegments(runtimeEntry) {
+    // v5 step 3: chapter_intro / cover scenes no longer exist; page audio (page.audio) is generated in step 3.
     if (runtimeEntry.runtime_type === "scene" && (runtimeEntry.scene_type === "narration" || runtimeEntry.scene_type === "chapter_intro" || runtimeEntry.scene_type === "cover")) {
         const rawText = runtimeEntry.payload?.audio?.full_text || "";
         const isPadded = rawText.length < 40;
@@ -212,6 +213,7 @@ function buildSegments(runtimeEntry) {
         let segmentIdx = 0;
 
         for (const unit of units) {
+            // v5 step 3: typography units are refused by the v5 validator — branch is dead, removed with page generation.
             if (unit.type === 'typography') continue;
 
             if (unit.type === 'dialogue') {

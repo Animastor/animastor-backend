@@ -71,6 +71,7 @@ function rebuildFullText(scene) {
     // from individual units[].audio.text — full_text is a preview, not the
     // TTS source. But we still sync it so the Audio tab shows current text.
     const isNarration = !scene.type || scene.type === 'narration'
+        // v5 step 4: chapter_intro / cover scenes are gone (dead condition).
         || scene.type === 'chapter_intro' || scene.type === 'cover'
         || scene.type === 'perception' || scene.type === 'description'
         || scene.type === 'action' || scene.type === 'transition';

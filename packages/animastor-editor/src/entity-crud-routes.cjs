@@ -36,6 +36,9 @@ const { chapterId, sceneId, unitId, generateBookId } = require('@animastor/vbook
 // created and deleted through ./hero-routes.cjs.
 const { emptyBehaviourGlobals } = require('@animastor/vbook-runtime/character-validator.cjs');
 const { defaultNarrator } = require('@animastor/vbook-runtime/lazy-book/draft');
+// The format version the installed runtime writes and reads (4 on vbook-runtime
+// ≤0.9, 5 from 0.10.0 — VBOOK_FORMAT_V5): a blank book is never born unreadable.
+const { SUPPORTED_VBOOK_VERSION } = require('@animastor/vbook-runtime/vbook-version.cjs');
 
 // (redis is not destructured: purge/ownership legs arrive via editorPorts)
 module.exports = function (app, redis, deps) {
@@ -181,6 +184,7 @@ module.exports = function (app, redis, deps) {
             const seedUnitId = unitId();
             const newChapter = {
                 chapter_id: newId,
+                // v5 step 4: v5 chapter field is `title` (+ title_page).
                 chapter_title: title && String(title).trim() ? String(title).trim() : null,
                 type: 'chapter',
                 scenes: [{
@@ -500,7 +504,7 @@ module.exports = function (app, redis, deps) {
 
             const blankBook = {
                 manifest: {
-                    vbook_version: 4,
+                    vbook_version: SUPPORTED_VBOOK_VERSION,
                     book_id: bookId,
                     // One build id per book (post171): `manual_<ms>` repeated
                     // for two blank books created in the same millisecond, and
@@ -526,6 +530,7 @@ module.exports = function (app, redis, deps) {
                 locations: {},
                 chapters: [{
                     chapter_id: chFile.replace('.json', ''),
+                    // v5 step 4: v5 chapter field is `title`.
                     chapter_title: labels.chapter,
                     type: 'chapter',
                     scenes: [{

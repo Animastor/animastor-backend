@@ -162,6 +162,7 @@ module.exports = function(app, redis, deps) {
                 let displayNum = 0;
                 for (const ch of bookData.chapters) {
                     // F7: Fill chapter_title from chapter.intro.text if missing.
+                    // v5 step 4: chapter.intro / chapter_title are gone (title, label, title_page); GET /book gets labels + playback_order.
                     if (!ch.chapter_title && ch.intro && ch.intro.text) {
                         const separators = [' — ', ' – ', '. ', '! ', '? '];
                         for (const sep of separators) {
@@ -179,6 +180,7 @@ module.exports = function(app, redis, deps) {
                     // F5/N3: "special" chapters (cover/prologue) are not numbered and
                     // are labelled by type instead of "Chapter N". This business rule
                     // lives on the server; the client renders is_special, not the type.
+                    // v5 step 4: no cover chapter in v5.
                     ch.is_special = (ch.type === 'cover' || ch.type === 'prologue');
                     // F5: Compute display_number (1-based, excludes cover/prologue).
                     if (!ch.is_special) {
@@ -198,6 +200,7 @@ module.exports = function(app, redis, deps) {
             // Clients build playback queues and navigation from this list instead
             // of re-implementing chapter→scene traversal themselves. Cover is the
             // first entry with type "cover" — detection is centralized here too.
+            // v5 step 4: collectSceneList removed in vbook-runtime 0.10.0 → scene_list is [] until playback_order (collectPlaybackOrder).
             bookData.scene_list = book.collectSceneList ? book.collectSceneList(bookData) : [];
 
             // 0.6.0 (ORCHESTRATION_V2 этап 4): GET /book is read-only — the
@@ -493,6 +496,7 @@ module.exports = function(app, redis, deps) {
             }
 
             if (chapter_title !== undefined && chapter_title !== null && targetChapter) {
+                // v5 step 4: v5 chapter field is `title`.
                 targetChapter.chapter_title = chapter_title;
             }
 
@@ -671,6 +675,7 @@ module.exports = function(app, redis, deps) {
             if (!bookData) {
                 return res.status(404).json({ error: 'Book not found' });
             }
+            // v5 step 4: the cover is book.cover (a page) — this route answers 404 until step 4.
             const coverCh = (bookData.chapters || []).find(ch => ch.type === 'cover');
             if (!coverCh || !coverCh.scenes || coverCh.scenes.length === 0) {
                 return res.status(404).json({ error: 'Cover not found for this book' });
