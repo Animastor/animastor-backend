@@ -25,7 +25,7 @@
 // the book timeline (export / merged audio and video). One function, so the
 // player, the generator, the export and the editor never disagree.
 //
-// Read only: one SELECT of scene_assets per book view; the video hash runs the
+// Read only: one SELECT of scene_assets per book view (scene-assets-repo); the video hash runs the
 // video planner (read-only SELECTs of gen_jobs / scene_assets / image_units).
 
 'use strict';
@@ -51,7 +51,8 @@ function result(state, extra = {}) {
  * @param {object} o.audioPorts    orchestration-v2 audio ports (_sceneUnits)
  * @param {object} o.imagePorts    orchestration-v2 image ports (_sceneUnits)
  * @param {object} [o.videoPorts]  orchestration-v2 video ports (_planScene); absent → video never ready
- * @param {Function} o.query       (sql, params) → {rows}
+ * @param {Function} o.loadAssets  (bookId, buildId) → Promise<rows> (scene-assets-repo.listLayerAssetsOfBuild)
+ * @param {Function} [o.db]        () → {query} for the video planner (read-only SELECTs)
  * @param {string|Function} o.outputDir   artifact root (or a getter)
  * @param {object} o.artifactNaming       @animastor/generation artifactNaming
  * @param {object} o.segments      audio/segments (buildSegments)
@@ -77,10 +78,7 @@ function createReadiness(o) {
         const dir = path.join(outDir(), buildId);
         let rows = [];
         try {
-            rows = (await o.query(
-                `SELECT chapter_id, scene_id, asset_type, status, scene_hash, path, duration_sec, sha256, metadata
-                   FROM scene_assets WHERE book_id = $1 AND build_id = $2 AND asset_type IN ('audio','image','video')`,
-                [bookId, buildId])).rows || [];
+            rows = (await o.loadAssets(bookId, buildId)) || [];
         } catch (err) {
             // no PG → nothing is accepted → nothing is ready (never a false READY)
             log(`[READINESS] ${bookId}: scene_assets unreadable (${err.message}) — nothing ready`);
@@ -176,9 +174,9 @@ function createReadiness(o) {
                 if (!has) return result('missing', { ...base, reason: 'file_absent' });
                 let current = null;
                 let why = 'hash_unavailable';
-                if (o.videoPorts && typeof o.videoPorts._planScene === 'function') {
+                if (o.videoPorts && typeof o.videoPorts._planScene === 'function' && typeof o.db === 'function') {
                     try {
-                        const plan = await o.videoPorts._planScene({ query: o.query }, bookId, loaded, entry, buildId);
+                        const plan = await o.videoPorts._planScene(o.db(), bookId, loaded, entry, buildId);
                         if (plan && plan.groups && plan.groups.length) current = plan.groups[0].scene_hash;
                         else why = plan && plan.skip ? plan.skip : (plan && plan.wait ? 'inputs_in_work' : why);
                     } catch (err) { why = 'hash_unavailable'; }

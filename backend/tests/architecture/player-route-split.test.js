@@ -19,7 +19,7 @@
 //        no middleware, no waveform-service, no config, no ioredis/pg, and
 //        no possible cycle with the generation contour.
 //   P3 — Reverse direction: generation-routes.cjs never requires a player
-//        module and contains none of the 17 player route literals (the
+//        module and contains none of the player route literals (the
 //        generation contour cannot register Player endpoints); nothing
 //        requires into the package by path (only the package entrypoint is
 //        consumed, via '@animastor/player').
@@ -68,11 +68,8 @@ const PLAYER_PACKAGE_JSON = path.join(PLAYER_DIR, 'package.json');
 
 // ── The frozen playback HTTP surface (pre-split inventory, 17 endpoints) ──
 const PLAYER_ROUTES = [
-    ['get', '/api/v1/chunk/:id'],
-    ['get', '/api/v1/chunk/:id/audio'],
-    ['get', '/api/v1/chunk/:id/image'],
-    ['get', '/api/v1/chunk/:id/video'],
-    ['get', '/api/v1/chunk/:id/storyboard'],
+    // player 0.3.0 (VBook 5 step 4c): /chunk/:id and /chunk/:id/{audio,image,video,storyboard}
+    // are removed with the Redis chunk records (решение 22)
     ['get', '/api/v1/scene/:bookId/:chapterId/:sceneId/audio'],
     ['get', '/api/v1/scene/:bookId/:chapterId/:sceneId/video'],
     ['get', '/api/v1/scene/:bookId/:chapterId/:sceneId/image'],
@@ -111,19 +108,13 @@ function stubDeps(tmpDir) {
     const noop = () => {};
     return {
         outputRoot: tmpDir,
-        state: {}, audio: {}, image: {}, video: {},
+        image: {},
         playerModel: { loadBook: () => null },
-        playerPorts: {
-            assertBookAccess: async () => ({}),
-            computeVideoStartMs: async () => false,
-            computeWaveform: async () => [],
-        },
-        activeScenes: {}, placeholderAudio: {}, layerConfig: {},
+        playerPorts: { computeVideoStartMs: async () => false, computeWaveform: async () => [] },
         utils: { log: noop },
-        getChunk: async () => null, getAllChunks: async () => [],
         getBookWindowStatus: async () => ({}),
-        iuRepo: {}, sceneAssetsRepo: {},
-        computeIuReady: async () => 0,
+        iuRepo: {},
+        readiness: { forBook: async () => null },
         bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [], collectPlaybackOrder: () => [], findPage: () => null },
     };
 }
@@ -157,7 +148,7 @@ describe('P1: player registrar registers exactly the frozen playback surface', (
         return registered;
     }
 
-    it('registers exactly the 17 frozen method+path pairs (nothing more)', () => {
+    it('registers exactly the 12 frozen method+path pairs (nothing more)', () => {
         const registered = register();
         const got = registered.map((r) => [r.method, r.path]).sort();
         expect(got, 'playback route surface changed').to.deep.equal([...PLAYER_ROUTES].sort());
@@ -175,7 +166,7 @@ describe('P1: player registrar registers exactly the frozen playback surface', (
         const registered = register();
         const byPath = (p) => registered.filter((r) => r.path === p).map((r) => r.method);
         expect(byPath('/api/v1/scene/:bookId/:chapterId/:sceneId/timings')).to.deep.equal(['get', 'put']);
-        expect(byPath('/api/v1/chunk/:id/video')).to.deep.equal(['get']);
+        expect(byPath('/api/v1/scene/:bookId/:chapterId/:sceneId/video')).to.deep.equal(['get']);
         expect(byPath('/api/v1/book/:bookId/assets-state')).to.deep.equal(['get']);
     });
 });
@@ -223,7 +214,7 @@ describe('P3: generation contour does not import or register Player endpoints', 
         expect(playerRequires, 'generation contour must not require player implementation').to.deep.equal([]);
     });
 
-    it('generation-routes.cjs contains none of the 17 player route literals', () => {
+    it('generation-routes.cjs contains none of the player route literals', () => {
         const code = codeOf(readSource(GENERATION_ROUTES));
         const offenders = PLAYER_ROUTES
             .map(([, p]) => p)
@@ -265,7 +256,7 @@ describe('P4: the player package never reads config directly (outputRoot seam)',
 });
 
 // ── P5 — seam shape: playerPorts is the only host-port object ────────────
-describe('P5: host seams stay minimal (playerPorts, outputRoot, computeIuReady, bookProjections)', () => {
+describe('P5: host seams stay minimal (playerPorts, outputRoot, readiness, bookProjections)', () => {
     it('playerPorts carries exactly { assertBookAccess, computeVideoStartMs, computeWaveform }', () => {
         const backend = readSource(BACKEND_ROOT);
         const block = backend.match(/playerPorts:\s*\{([\s\S]*?)\},/);
@@ -286,10 +277,11 @@ describe('P5: host seams stay minimal (playerPorts, outputRoot, computeIuReady, 
         expect(src).to.not.match(/require\([^)]*video-timeline/);
     });
 
-    it('computeIuReady is still injected (pure IU math consumed via DI)', () => {
+    it('readiness is injected (0.3.0: the ONE readiness function, VBook 5 решение 20); computeIuReady is gone', () => {
         const backend = readSource(BACKEND_ROOT);
-        expect(backend).to.match(/computeIuReady\s*[,:]/);
-        expect(readSource(path.join(PLAYER_SRC_DIR, 'playback-queue.cjs'))).to.match(/computeIuReady/);
+        expect(backend).to.match(/readiness:\s*readinessService/);
+        expect(backend).to.not.match(/computeIuReady/);
+        expect(readSource(path.join(PLAYER_SRC_DIR, 'playback-queue.cjs'))).to.match(/ctx\.readinessOf\(/);
     });
 
     it('bookProjections is a narrow injected port (four pure runtime projections)', () => {
@@ -318,7 +310,8 @@ describe('P6: the player package reaches the Book Model only via playerModel', (
     });
 
     it('book content reads in the package go through playerModel.loadBook', () => {
-        for (const f of ['iu-media.cjs', 'scene-data.cjs', 'playback-queue.cjs', 'player-shared.cjs']) {
+        // 0.3.0: iu-media no longer reads the book; the queue reads it through readinessOf (player-shared)
+        for (const f of ['scene-data.cjs', 'player-shared.cjs']) {
             expect(readSource(path.join(PLAYER_SRC_DIR, f)), `${f} must read via playerModel`).to.match(/playerModel\.loadBook\(/);
         }
     });

@@ -13,7 +13,7 @@
 //   registry.js        - saveIURegistry, getIURegistry, probeIUImage, resolveCanonicalSceneImage, collectSceneUnits
 //   character-utils.js - normalizeCharacterRefs, buildCharacterAliases, buildSafeAliasIndex
 //   prompt-builder.js  - buildImagePrompt, buildIUImageWorkflow, generateIUImageWorkflow, resolveVisualStyle, resolveLocationFromPrompt, buildCharacters
-//   iu-workflow.js     - buildIUWorkflow, getSceneDuration (iu-processor.js — the legacy IU dispatch — removed 2026-11-28)
+//   iu-workflow.js     - buildIUWorkflow (getSceneDuration → services/readiness, v5 step 4c; iu-processor.js — the legacy IU dispatch — removed 2026-11-28)
 //   preview.js         - getOrCreatePreview, getImageMetadata
 
 const helpers = require('./helpers');
@@ -58,7 +58,6 @@ module.exports = {
     buildCharacters: promptBuilder.buildCharacters,
 
     // iu-workflow
-    getSceneDuration: iuWorkflow.getSceneDuration,
 
     // preview
     getOrCreatePreview: preview.getOrCreatePreview,

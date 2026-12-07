@@ -1,359 +1,40 @@
 // ======================================================
-// PLAYER ROUTES — IU MEDIA (iu-image / preview / chunk storyboard+status)
+// PLAYER ROUTES — IU MEDIA (iu-image / preview)
 // ======================================================
-// Byte-for-byte relocation from the host routes/generation-routes.cjs
-// (Player route split, then physical move to packages/animastor-player — no
-// behavior change). The preview route may
-// GENERATE a preview via the injected image.getOrCreatePreview dep
-// (host image-pipeline internal — documented hidden write, audit §4 R3).
-// Consumers: web Edit zoom/Navigate thumbs/player IU, Android Repository,
-// tests.
+// The picture of an image unit and its thumbnail.
+//
+// 0.3.0 (VBook 5 step 4c):
+//   - GET /iu-image serves the EXACT file `{prefix}_{iuId}.png` (the name the
+//     orchestration v2 image port writes) with ETag / Last-Modified /
+//     Cache-Control like the audio and the video; the storyboard hands out
+//     its URL with `?v=<sha256 prefix of the accepted picture>`;
+//   - the versioned-pointer branch (IU_IMAGE_VERSIONED, gone with the legacy
+//     orchestration — its resolver answered null since 2026-11-28) is removed;
+//   - the chunk-keyed GET /chunk/:id and /chunk/:id/storyboard are removed
+//     with the Redis chunk records (решение 22).
+// The preview route may GENERATE a preview via the injected
+// image.getOrCreatePreview dep (host image-pipeline internal — documented
+// hidden write, audit §4 R3).
 
 const fs = require('fs');
 const path = require('path');
 const naming = require('./artifact-naming.cjs');
 
 module.exports = function(app, ctx, deps) {
-    const { image, placeholderAudio } = deps;
+    const { image } = deps;
 
-    // ── Stage 143a (phase 2a) — published-pointer proof ─────────────────
-    // The legacy scans in this file run FIRST; this helper is only consulted
-    // when they came up empty. The facade is flag-gated, so flag OFF returns
-    // "absent" with ZERO PostgreSQL calls and behavior stays byte-identical.
-    //
-    //   present → a live versioned pointer exists for the scene build
-    //   absent  → nothing published (legacy semantics apply)
-    //   error   → the pointer store could not be read; callers must NOT read
-    //             this as "file exists" (that would block a real repair) and
-    //             must NOT read it as "no publication" either (that would
-    //             trigger a silent regeneration) — they leave state as-is.
-    async function versionedImageProof(bookId, chapterId, sceneId, buildId) {
-        if (!image || typeof image.resolveVersionedSceneProof !== 'function') {
-            return { status: 'absent' };
-        }
-        try {
-            const proof = await image.resolveVersionedSceneProof(
-                ctx.outputRoot, buildId, bookId, chapterId, sceneId);
-            return proof ? { status: 'present', path: proof } : { status: 'absent' };
-        } catch (pgErr) {
-            ctx.log(`versioned image proof unavailable for ${bookId}/${chapterId}/${sceneId}: ${pgErr.message}`);
-            return { status: 'error' };
-        }
-    }
-
-    // ── Chunk status (playback readiness, auto-redispatch repair) ────────
-    app.get('/api/v1/chunk/:id', async (req, res) => {
-        try {
-            const c = await ctx.getChunk(req.params.id);
-            if (!c) return res.json({ status: 'processing' });
-            if (await ctx.rejectIfChunkBookDenied(req, res, c.book_id)) return;
-
-            const buildDir = ctx.buildDir(c.build_id);
-            const audioPath = path.join(buildDir, naming.sceneAudioName(c.book_id, c.chapter_id, c.scene_id));
-            const imagePath = path.join(buildDir, naming.sceneImageName(c.book_id, c.chapter_id, c.scene_id));
-            const videoPath = path.join(buildDir, naming.sceneVideoName(c.book_id, c.chapter_id, c.scene_id));
-
-            // Auto-redispatch if audio flag says ready but file is missing
-            if (c.audio && !fs.existsSync(audioPath)) {
-                try {
-                    const phResult = await placeholderAudio.ensurePlaceholderAudio(
-                        c.build_id || 'default', c.book_id, c.chapter_id, c.scene_id
-                    );
-                    const phOk = !!phResult && (phResult.created || (phResult.reason === 'already_exists' && phResult.path));
-                    if (phOk && fs.existsSync(audioPath)) {
-                        ctx.log(`Placeholder audio on-demand for ${req.params.id} — keeping chunk ready`);
-                        c.audio_status = 'placeholder';
-                        await ctx.redis.set(`animastor:chunk:${req.params.id}`, JSON.stringify(c));
-                    } else {
-                        // Don't reset c.audio = false — the chunk has audio:
-                        // true, and audio_ready is computed as !!(c.audio ||
-                        // fileExists). Resetting permanently breaks the
-                        // scene for the player.
-                        ctx.log(`Placeholder audio generation returned ${JSON.stringify(phResult)} for ${req.params.id} — keeping chunk as-is`);
-                    }
-                } catch (phErr) {
-                    // 0.1.6: no legacy re-dispatch (hub dedup key + active index) —
-                    // generation starts only by an explicit command (orchestration v2).
-                    ctx.log(`Placeholder audio check failed for ${req.params.id}: ${phErr.message} — keeping chunk as-is`);
-                }
-            }
-
-            // Reverse: file exists but flag says not ready
-            if (!c.audio && fs.existsSync(audioPath)) {
-                ctx.log(`Audio file exists for ${req.params.id} — updating flag`);
-                c.audio = true;
-                c.audio_status = 'ready';
-                await ctx.redis.set(`animastor:chunk:${req.params.id}`, JSON.stringify(c));
-            }
-
-            // Auto-redispatch for image
-            if (c.image && !fs.existsSync(imagePath)) {
-                const iuPrefix = naming.iuImagePrefix(c.book_id, c.chapter_id, c.scene_id);
-                let hasIuFiles = false;
-                try {
-                    const dirFiles = fs.readdirSync(buildDir);
-                    hasIuFiles = dirFiles.some(f => f.startsWith(iuPrefix) && f.endsWith('.png'));
-                } catch {}
-                // Stage 143a (phase 2a · N3): a versioned-only build keeps its
-                // IU files under {build}/.versions/**, invisible to the scan
-                // above. Only when the legacy scan is empty do we ask for the
-                // published pointer: a LIVE pointer proves the image exists
-                // (no reset, no re-dispatch). An UNREADABLE pointer store
-                // blocks the repair too — never a silent regeneration on an
-                // outage.
-                let pointerBlocksRepair = false;
-                if (!hasIuFiles) {
-                    const proof = await versionedImageProof(c.book_id, c.chapter_id, c.scene_id, c.build_id);
-                    if (proof.status === 'present') hasIuFiles = true;
-                    else if (proof.status === 'error') pointerBlocksRepair = true;
-                }
-                if (!hasIuFiles && !pointerBlocksRepair) {
-                    // 0.1.6: the chunk flag is reset; no legacy re-dispatch (generation
-                    // starts only by an explicit command — orchestration v2).
-                    ctx.log(`Missing image file for ${req.params.id} — image flag reset`);
-                    c.image = false;
-                    await ctx.redis.set(`animastor:chunk:${req.params.id}`, JSON.stringify(c));
-                }
-            }
-
-            const audioReady = !!(c.audio || fs.existsSync(audioPath));
-            let imageReady = !!c.image;
-            if (!imageReady && c.chapter_id && c.scene_id) {
-                // (0.1.6: the legacy per-asset Redis state is gone — disk only.)
-                {
-                    imageReady = fs.existsSync(imagePath);
-                    if (!imageReady) {
-                        const iuPrefix = naming.iuImagePrefix(c.book_id, c.chapter_id, c.scene_id);
-                        try {
-                            const dirFiles = fs.readdirSync(buildDir);
-                            imageReady = dirFiles.some(f => f.startsWith(iuPrefix) && f.endsWith('.png'));
-                        } catch {}
-                    }
-                    // Stage 143a (phase 2a · N4): versioned-only builds are
-                    // proven by the published pointer. Flag OFF ⇒ the helper
-                    // answers "absent" with zero PG calls; a pointer-store
-                    // error stays NOT ready (never a false READY).
-                    if (!imageReady) {
-                        const proof = await versionedImageProof(c.book_id, c.chapter_id, c.scene_id, c.build_id);
-                        if (proof.status === 'present') imageReady = true;
-                    }
-                }
-            }
-            const videoReady = !!(c.video && fs.existsSync(videoPath));
-            const allReady = audioReady;
-
-            res.json({
-                status: allReady ? 'ready' : 'processing', image_ready: imageReady,
-                audio_ready: audioReady, video_ready: videoReady,
-                audio_status: c.audio_status || 'pending',
-                video_status: c.video_status || 'pending',
-                scene_type: c.scene_type || 'narration',
-                scene_id: c.scene_id,
-                chapter_id: c.chapter_id,
-            });
-        } catch (err) {
-            console.error('❌ CHUNK STATUS ERROR:', err.message);
-            res.status(500).json({ error: 'Internal error fetching chunk status' });
-        }
-    });
-
-    // ── Chunk-keyed storyboard (Android legacy) ──────────────────────────
-    app.get('/api/v1/chunk/:id/storyboard', async (req, res) => {
-        try {
-            const { id } = req.params;
-            const c = await ctx.getChunk(id);
-            if (!c) return res.status(404).json({ error: 'chunk not found' });
-            if (await ctx.rejectIfChunkBookDenied(req, res, c.book_id)) return;
-
-            const { build_id, book_id, chapter_id, scene_id } = c;
-            const dir = ctx.buildDir(build_id);
-            if (!fs.existsSync(dir)) return res.status(404).json({ error: 'build directory not found' });
-
-            let ius = [];
-            try {
-                const pgRows = await ctx.iuRepo.getImageUnitsForScene(build_id, book_id, chapter_id, scene_id);
-                if (pgRows && pgRows.length > 0) {
-                    ius = pgRows.map(r => ({
-                        unit_id: r.unit_id, scene_id: r.scene_id, text: r.text,
-                        text_proportion: r.text_proportion, estimated_duration_sec: r.estimated_duration_sec,
-                        audio_file: r.scene_audio_file,
-                        // Note: start_ms=0 maps to null here, but unlike the
-                        // timings GET route this is self-corrected by the pgMap
-                        // merge below (rows with end_ms>0 override the nulls).
-                        start_ms: r.start_ms != null && (Number(r.start_ms) || 0) > 0 ? Number(r.start_ms) : null,
-                        end_ms: r.end_ms != null && (Number(r.end_ms) || 0) > 0 ? Number(r.end_ms) : null,
-                    }));
-                }
-            } catch (dbErr) {
-                console.warn('[STORYBOARD] PG read failed, falling back to book data:', dbErr.message);
-            }
-
-            if (ius.length === 0) {
-                try {
-                    const b = ctx.playerModel.loadBook(book_id);
-                    if (b) {
-                        for (const ch of b.chapters || []) {
-                            if (ch.chapter_id !== chapter_id) continue;
-                            for (const sc of ch.scenes || []) {
-                                if (sc.scene_id !== scene_id) continue;
-                                let order = 0;
-                                for (const u of sc.units || []) {
-                                    ius.push({ unit_id: u.id, scene_id, text: u.text, text_proportion: 0, estimated_duration_sec: 0, audio_file: null, start_ms: null, end_ms: null, _order: order });
-                                    order++;
-                                }
-                                for (const db of sc.dialogue_blocks || []) {
-                                    for (const u of db.units || []) {
-                                        ius.push({ unit_id: u.id, scene_id, text: u.text, text_proportion: 0, estimated_duration_sec: 0, audio_file: null, start_ms: null, end_ms: null, _order: order });
-                                        order++;
-                                    }
-                                }
-                                const totalTextLen = ius.reduce((s, i) => s + (i.text || '').length, 0);
-                                ius.sort((a, b) => a._order - b._order);
-                                for (const iu of ius) {
-                                    iu.text_proportion = totalTextLen > 0 ? (iu.text || '').length / totalTextLen : 1;
-                                    delete iu._order;
-                                    delete iu._text;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                } catch (bookErr) {
-                    console.warn('[STORYBOARD] Book data fallback failed:', bookErr.message);
-                }
-            }
-
-            const needsDuration = ius.every(iu => !iu.estimated_duration_sec || iu.estimated_duration_sec === 0);
-            if (needsDuration && ius.length > 0) {
-                const sceneDuration = await image.getSceneDuration(build_id, book_id, chapter_id, scene_id);
-                if (sceneDuration > 0) {
-                    for (const iu of ius) {
-                        iu.estimated_duration_sec = parseFloat((sceneDuration * (iu.text_proportion || 0)).toFixed(3));
-                    }
-                }
-                // Compute timing boundaries (start_ms/end_ms) from cumulative durations
-                const sceneDurationMs = Math.round(sceneDuration * 1000);
-                let cursorMs = 0;
-                for (const iu of ius) {
-                    const durMs = Math.max(200, Math.round((iu.estimated_duration_sec || 1) * 1000));
-                    iu._start_ms = cursorMs;
-                    let endMs = cursorMs + durMs;
-                    if (sceneDurationMs > 0 && endMs > sceneDurationMs) endMs = sceneDurationMs;
-                    iu._end_ms = endMs;
-                    cursorMs = endMs;
-                }
-                for (const [idx, iu] of ius.entries()) {
-                    try {
-                        await ctx.iuRepo.upsertImageUnit(build_id, book_id, chapter_id, scene_id, iu.unit_id, {
-                            scene_order: idx, text: iu.text, text_length: (iu.text || '').length,
-                            text_proportion: iu.text_proportion || 0, scene_duration_sec: sceneDuration || 0,
-                            estimated_duration_sec: iu.estimated_duration_sec || 0,
-                            scene_audio_file: naming.sceneAudioName(book_id, chapter_id, scene_id),
-                            start_ms: iu._start_ms != null ? iu._start_ms : null,
-                            end_ms: iu._end_ms != null ? iu._end_ms : null,
-                        });
-                    } catch (pgErr) {
-                        console.warn('[STORYBOARD] Failed to persist IU to PG:', pgErr.message);
-                    }
-                }
-            }
-
-            try {
-                const pgRows = await ctx.iuRepo.getImageUnitsForScene(build_id, book_id, chapter_id, scene_id);
-                if (pgRows && pgRows.length > 0) {
-                    const pgMap = {};
-                    for (const r of pgRows) {
-                        if ((r.start_ms || 0) > 0 || (r.end_ms || 0) > 0) pgMap[r.unit_id] = r;
-                    }
-                    for (const iu of ius) {
-                        const pg = pgMap[iu.unit_id];
-                        if (pg) { iu.start_ms = pg.start_ms; iu.end_ms = pg.end_ms; }
-                    }
-                }
-            } catch (dbErr) {
-                console.warn('[STORYBOARD] DB timing merge failed:', dbErr.message);
-            }
-
-            // Server-computed playback duration per IU so clients never
-            // re-derive it. Rule: real interval (end-start) if positive, else
-            // estimated_duration_sec, else a 2000ms default. Mirrors the
-            // former client fallbackDurationMs().
-            for (const iu of ius) {
-                const real = (iu.start_ms != null && iu.end_ms != null) ? (iu.end_ms - iu.start_ms) : 0;
-                if (real > 0) {
-                    iu.duration_ms = real;
-                } else if (iu.estimated_duration_sec && iu.estimated_duration_sec > 0) {
-                    iu.duration_ms = Math.round(iu.estimated_duration_sec * 1000);
-                } else {
-                    iu.duration_ms = 2000;
-                }
-            }
-
-            res.json({ chunk_id: id, book_id, chapter_id, scene_id, build_id, scene_type: c.scene_type || 'narration', ius });
-        } catch (err) {
-            res.status(500).json({ error: err.message });
-        }
-    });
-
-    // ── IU image ─────────────────────────────────────────────────────────
     app.get('/api/v1/iu-image/:bookId/:chapterId/:sceneId/:iuId', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId, iuId } = req.params;
             const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-            // Stage 143a — published versioned pointer first. The resolver
-            // is a host seam on the injected image facade and returns null
-            // IMMEDIATELY while IU_IMAGE_VERSIONED is off (zero PG calls), so
-            // with the flag off this block behaves exactly like Phase 1.
-            //
-            // Phase 2a — three verdicts instead of one null:
-            //   ok      → serve the immutable versioned bytes (ETag below),
-            //   absent  → no pointer for this key → the legacy branch runs
-            //             unchanged,
-            //   missing → a PUBLISHED pointer whose target is unsafe/absent:
-            //             404 with a log, never a silent fallback to the
-            //             legacy file (the pointer is the authority and it is
-            //             broken — legacy bytes here would be stale).
-            // A pointer-store ERROR is also fail-closed: 503 + log, no legacy
-            // fallback, because an outage must not serve a superseded image.
-            let published = null;
-            if (image && typeof image.resolveIuImagePath === 'function') {
-                try {
-                    published = await image.resolveIuImagePath(ctx.outputRoot, buildId, bookId, chapterId, sceneId, iuId);
-                } catch (pgErr) {
-                    ctx.log(`/iu-image pointer lookup failed for ${bookId}/${chapterId}/${sceneId}/${iuId}: ${pgErr.message}`);
-                    res.status(503).json({ error: 'image pointer store unavailable' });
-                    return;
-                }
-            }
-            if (published && published.status === 'ok') {
-                let stat = null;
-                try { stat = fs.statSync(published.path); } catch (_) { stat = null; }
-                if (stat && stat.isFile()) {
-                    res.setHeader('Content-Type', 'image/png');
-                    res.setHeader('ETag', `W/"${published.fence}-${stat.size}-${stat.mtimeMs}"`);
-                    fs.createReadStream(published.path).pipe(res);
-                    return;
-                }
-                ctx.log(`/iu-image published target vanished (${published.relativePath}) — 404`);
-                res.status(404).json({ error: 'IU image not found' });
-                return;
-            }
-            if (published && published.status === 'missing') {
-                ctx.log(`/iu-image published target unusable (${published.relativePath}: ${published.reason}) — 404`);
-                res.status(404).json({ error: 'IU image not found' });
-                return;
-            }
-            // null (flag OFF) or {status:'absent'} → legacy branch, unchanged.
             const imagePath = path.join(ctx.buildDir(buildId), naming.iuImageName(bookId, chapterId, sceneId, iuId));
             if (!fs.existsSync(imagePath)) return res.status(404).json({ error: 'IU image not found' });
-            res.setHeader('Content-Type', 'image/png');
-            fs.createReadStream(imagePath).pipe(res);
+            ctx.streamFileWithRange(req, res, imagePath, 'image/png');
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
     });
 
-    // ── Preview (may generate via injected image.getOrCreatePreview) ─────
     app.get('/api/v1/preview/:bookId/:chapterId/:sceneId/:iuId', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId, iuId } = req.params;

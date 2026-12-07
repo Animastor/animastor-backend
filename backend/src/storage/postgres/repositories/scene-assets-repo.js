@@ -855,7 +855,20 @@ async function markPendingAssetsFailed(bookId, assetTypes, scenes = null, reason
     return updatePendingAssets(bookId, assetTypes, scenes, 'failed', reason);
 }
 
+/**
+ * VBook 5 step 4c (services/readiness): the audio / image / video rows of one
+ * build of a book — what orchestration v2 accepted. Read only.
+ */
+async function listLayerAssetsOfBuild(bookId, buildId) {
+    const r = await query(
+        `SELECT chapter_id, scene_id, asset_type, status, scene_hash, path, duration_sec, sha256, metadata
+           FROM scene_assets WHERE book_id = $1 AND build_id = $2 AND asset_type IN ('audio','image','video')`,
+        [bookId, buildId]);
+    return r.rows;
+}
+
 module.exports = {
+    listLayerAssetsOfBuild,
     cancelPendingAssets,
     markPendingAssetsFailed,
     upsertAsset,

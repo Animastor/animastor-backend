@@ -11,9 +11,10 @@
 //                         by the composition root; the player must not
 //                         import auth middleware, video-timeline (which
 //                         knows workflows/), or waveform-service directly)
-//   - deps.redis / deps.getChunk / ... (runtime state — infrastructural,
-//                         stays host-side; a full playback-projection port
-//                         is deliberately premature at this stage)
+//   - deps.readiness     (0.3.0 — the ONE readiness function of the host,
+//                         services/readiness: ready ⇔ accepted + hash of the
+//                         current content + file on disk; VBook 5 решение 20)
+// The Redis chunk records are gone (0.3.0, решение 22): no chunk reads here.
 //
 // Grammar for artifact filenames comes from artifact-naming.cjs — never
 // reconstructed ad-hoc in route handlers.
@@ -37,7 +38,7 @@ const naming = require('./artifact-naming.cjs');
  *   - playerPorts: { assertBookAccess, computeVideoStartMs, computeWaveform }
  */
 function createPlayerShared(deps) {
-    const { playerModel, playerPorts, redis, getChunk, iuRepo, isBookRegistered, log } = deps;
+    const { playerModel, playerPorts, iuRepo, readiness, log } = deps;
     const outputRoot = deps.outputRoot;
     const ports = playerPorts || {};
 
@@ -73,24 +74,6 @@ function createPlayerShared(deps) {
     }
     function sceneImagePath(buildId, bookId, chapterId, sceneId) {
         return path.join(buildDir(buildId), naming.sceneImageName(bookId, chapterId, sceneId));
-    }
-
-    // ── Book ownership guard for chunk-keyed routes ──────────────────────
-    // The target book comes from the chunk record, not the URL, so it is
-    // verified in-handler after the chunk is loaded. Pre-auth passes
-    // through (existing behaviour); authenticated requests must own the
-    // book. Returns true (and responds 403) when access is denied.
-    // The host middleware implementation arrives via playerPorts
-    // .assertBookAccess (middleware/auth-context.checkBookAccess injected
-    // at the composition root — the player package must not own auth).
-    async function rejectIfChunkBookDenied(req, res, bookId) {
-        if (!ports.assertBookAccess) return false; // no auth host → legacy open behaviour
-        const ws = await ports.assertBookAccess(req, bookId);
-        if (!ws) {
-            res.status(403).json({ error: 'Access denied: not a member of the book\'s workspace' });
-            return true;
-        }
-        return false;
     }
 
     // ── Video file resolution ──────────────────────────────────────────
@@ -207,22 +190,42 @@ function createPlayerShared(deps) {
         fs.createReadStream(filePath, { start, end }).pipe(res);
     }
 
+    // ── Versioned media URLs (0.3.0) ────────────────────────────────────
+    // A media URL carries the version of its CONTENT (`?v=<sha256 prefix>` of
+    // the accepted artifact): a client caches by this URL, never by build_id,
+    // so a regenerated file — same name, new bytes — is a new URL.
+    function withVersion(url, version) {
+        if (!url) return null;
+        return version ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(version)}` : url;
+    }
+
+    /**
+     * Readiness view of a book (null when the book is absent). The book is read
+     * HERE through the Player boundary (playerModel.loadBook) and handed to the
+     * host readiness — the player never lets the host pick its book loader.
+     */
+    async function readinessOf(bookId) {
+        if (!readiness || typeof readiness.forBook !== 'function') return null;
+        const loaded = playerModel.loadBook(bookId);
+        if (!loaded) return null;
+        return readiness.forBook(bookId, { loaded });
+    }
+
     return {
         getEffectiveBuildId,
+        withVersion,
+        readinessOf,
         buildDir,
         sceneAudioPath,
         sceneVideoPath,
         sceneImagePath,
-        rejectIfChunkBookDenied,
         resolveSceneVideoFile,
         streamFileWithRange,
         // direct access to the injected seams (read-only for sub-modules)
         get playerModel() { return playerModel; },
         get playerPorts() { return ports; },
-        get redis() { return redis; },
-        get getChunk() { return getChunk; },
         get iuRepo() { return iuRepo; },
-        get isBookRegistered() { return isBookRegistered; },
+        get readiness() { return readiness; },
         get outputRoot() { return outputRoot; },
         get log() { return log; },
     };

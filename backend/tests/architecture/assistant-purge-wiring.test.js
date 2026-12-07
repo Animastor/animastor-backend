@@ -146,7 +146,7 @@ function buildComposition({ sessionRepo, order }) {
         chatEngine: { AI_API_BASE_URL: 'http://stub.local' },
         iuRepo: {},
         computeWaveform: async () => {},
-        computeIuReady: () => ({}),
+        readinessService: { forBook: async () => null },
         wfManager: {}, sceneAssetsRepo: {},
         bookModel: { loadBook: async () => ({}) },
         // The seam under test — REAL host factories from the composition root.

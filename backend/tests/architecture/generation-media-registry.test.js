@@ -345,6 +345,7 @@ describe('architecture: Generation media registry (S-2)', () => {
             'state/scene-state-ops.js',           // S-5: guarded restore writes per-asset READY hash {audio,image,video} — FSM data contract (moved from orchestrator facade)
             'services/profile-override.js',       // connector profile field names (media implementation: connector/skill layer, not a capability map)
             'services/prompt-profile-loader.js',  // skill-file grouping by type (media implementation: prompt/skill layer)
+            'services/readiness.js',              // LAYERS of the readiness answer = scene_assets.asset_type values (v5 step 4c)
         ].map(p => path.join(BACKEND_SRC, p)));
 
         it('core runtime/orchestration/metrics/storage files contain no hardcoded media maps', () => {

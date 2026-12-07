@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 (2026-12-07, VBook 5 step 4c — не опубликован)
+
+One readiness for the whole system (animastor-docs `VBOOK_FORMAT_V5.md` решения 20–22).
+
+- New REQUIRED port `readiness { forBook(bookId) → view }` (host `services/readiness`):
+  ready ⇔ accepted by orchestration v2 + hash of the current content + file on disk;
+  placeholder audio is never ready. `/status`, `/playback-queue`, `/assets-state`,
+  storyboard / timings / waveform durations answer from it.
+- `GET /playback-queue` — the only source of the player queue: every item has
+  `state {audio,image,video}`, `playable` (a scene ⇔ ready audio; a page ⇔ ready audio or
+  ready picture → hold), `duration_sec` (exact, null when not playable), media URLs with
+  `?v=<content version>`; `chunk_id` removed; scenes carry `video` and a versioned
+  `storyboard` URL; `playable` count at the top.
+- `GET /assets-state` — counters from readiness over the playback order (scope book /
+  chapter / scene, pages included); `total_chunks`, `audio_ready_real`,
+  `scope_audio_ready_real` removed; `total`, `audio_placeholder`, `states` added.
+- Storyboard and timings: units, text, order from the book JSON only; PG `image_units`
+  only for the timings of a unit_id (a row of an unknown unit is ignored); GET never writes
+  (the self-heal upserts are gone). Storyboard units carry `image {url?v=, state}`.
+- `/scene/.../image` and `/iu-image` serve the exact file name (page: `pageImageName`,
+  unit: `{prefix}_{iuId}.png`) with ETag / Last-Modified / Cache-Control.
+- Removed: `GET /chunk/:id`, `/chunk/:id/{audio,image,video,storyboard}` (Redis chunk
+  records are gone), the versioned IU pointer branch. Deps no longer read: `redis` use,
+  `getChunk`, `getAllChunks`, `computeIuReady`, `sceneAssetsRepo`, `placeholderAudio`,
+  `layerConfig`, `isBookRegistered`, `image.getSceneDuration`.
+
 ## 0.1.6 (2026-11-28, не опубликован — готов к публикации)
 
 Removed with the legacy orchestration (animastor-docs `ORCHESTRATION_V2.md` §12 stage 4):

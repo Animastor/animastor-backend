@@ -126,7 +126,6 @@ describe('orchestration v2 — images (2a): fake image worker over HTTP + player
             playerModel: { loadBook: vbook.loadBook },
             isBookRegistered: async () => false,                 // reads only: no storyboard self-heal writes
             outputRoot: config.OUTPUT_DIR, playerPorts: {},
-            computeIuReady: require('../src/routes/book/iu-progress-utils.cjs').computeIuReady,
             bookProjections: { findSceneRuntimeData: require('../src/book').findSceneRuntimeData, collectSceneUnits: require('../src/book').collectSceneUnits, collectPlaybackOrder: require('../src/book').collectPlaybackOrder, findPage: require('../src/book').findPage },
         });
     }

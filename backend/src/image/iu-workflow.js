@@ -20,67 +20,10 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
 const promptBuilder = require('./prompt-builder');
 const assemblyProfile = require('@animastor/generation').promptProfiles.assemblyProfile;
 
-async function getSceneDuration(buildId, bookId, chapterId, sceneId) {
-    // Priority 1: Real audio file on disk (GROUND TRUTH)
-    const audioPath = helpers.getOutputPath(buildId, artifactNaming.sceneAudioName(bookId, chapterId, sceneId));
-    if (fs.existsSync(audioPath)) {
-        try {
-            const mm = require('music-metadata');
-            const metadata = await mm.parseFile(audioPath);
-            if (metadata.format.duration > 0) return metadata.format.duration;
-        } catch {}
-    }
-
-    // Priority 2: scene_assets with status='ready' (real audio registered in DB)
-    try {
-        const { query } = require('../storage/postgres/database');
-        const result = await query(`
-            SELECT duration_sec FROM scene_assets
-            WHERE book_id = $1 AND chapter_id = $2 AND scene_id = $3
-              AND asset_type = 'audio' AND build_id = $4 AND status = 'ready'
-            LIMIT 1
-        `, [bookId, chapterId, sceneId, buildId]);
-        if (result.rows.length > 0 && result.rows[0].duration_sec > 0) return result.rows[0].duration_sec;
-    } catch {}
-
-    // Priority 3: image_units.scene_duration_sec (may be stale placeholder-based value)
-    try {
-        const { query } = require('../storage/postgres/database');
-        const result = await query(`
-            SELECT scene_duration_sec FROM image_units
-            WHERE build_id = $1 AND book_id = $2 AND chapter_id = $3 AND scene_id = $4
-            LIMIT 1
-        `, [buildId, bookId, chapterId, sceneId]);
-        if (result.rows.length > 0 && result.rows[0].scene_duration_sec > 0) return result.rows[0].scene_duration_sec;
-    } catch {}
-
-    // Priority 4: scene_assets with status='placeholder' (original word-count estimate)
-    try {
-        const { query } = require('../storage/postgres/database');
-        const result = await query(`
-            SELECT duration_sec FROM scene_assets
-            WHERE book_id = $1 AND chapter_id = $2 AND scene_id = $3
-              AND asset_type = 'audio' AND build_id = $4 AND status = 'placeholder'
-            LIMIT 1
-        `, [bookId, chapterId, sceneId, buildId]);
-        if (result.rows.length > 0 && result.rows[0].duration_sec > 0) return result.rows[0].duration_sec;
-    } catch {}
-
-    // Priority 5: estimate from the scene text — no audio of any kind yet (no
-    // file, no placeholder: GET /book no longer creates placeholders since
-    // 37fd376). The players play such a scene as a placeholder on the
-    // storyboard timeline (animastor-docs PLAYER_STATE_MACHINE_DESIGN.md
-    // §«Сцена без готового аудио»); without this every unit got a flat 1 s.
-    // Same heuristic as the placeholder audio length
-    // (placeholder-audio.estimateDurationFromSceneText → estimateSpeechDurationSec).
-    try {
-        const placeholderAudio = require('../services/placeholder-audio');
-        const estimated = await placeholderAudio.estimateDurationFromSceneText(bookId, chapterId, sceneId);
-        if (estimated > 0) return estimated;
-    } catch {}
-
-    return 0;
-}
+// getSceneDuration — removed (VBook 5 step 4c, §4): the playback duration of an
+// element is services/readiness view.duration() — ready audio (exact length,
+// measured on the file at acceptance) → a page's hold → 0; placeholder audio
+// and image_units are no longer a source of duration.
 
 /**
  * The ComfyUI workflow of ONE image unit, exactly as it is sent to the GPU:
@@ -111,4 +54,4 @@ function buildIUWorkflow(unit, sceneData, loadedBook) {
     return { workflow: wfImg, profile: imageProfileName, prompt: finalPrompt, negative };
 }
 
-module.exports = { buildIUWorkflow, getSceneDuration };
+module.exports = { buildIUWorkflow };

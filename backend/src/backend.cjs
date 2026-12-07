@@ -91,7 +91,6 @@ const { createEditorModel, createEditorPorts } = require('@animastor/editor');
 const videoTimeline = require('./video/video-timeline');
 const authContextMiddleware = require('./middleware/auth-context');
 const { computeWaveform } = require('./services/waveform-service');
-const { computeIuReady } = require('./routes/book/iu-progress-utils.cjs');
 const genSessionRepo = require('./storage/postgres/repositories/gen-session-repo');
 const bookSourceRepo = require('./storage/postgres/repositories/book-source-repo');
 // Assistant extraction: the chat-session repository is the ONLY
@@ -411,6 +410,36 @@ const orchV2 = createV2Routes({
 });
 orchV2.mountInternal(app);
 
+// ── Readiness (VBook 5 step 4c, решение 20): ONE answer to «is this element
+// ready?» for the player, assets-state, progress, export and editor. It calls
+// the planning ports of orchestration v2 for the hash of the current content
+// (own instances: planning is read only; the voice references are the host's).
+const readinessService = (() => {
+    const { createReadiness } = require('./services/readiness');
+    const { createAudioPorts } = require('./orchestration-v2/audio-ports');
+    const { createImagePorts } = require('./orchestration-v2/image-ports');
+    const { createVideoPorts } = require('./orchestration-v2/video-ports');
+    const quiet = () => {};
+    const imagePorts = createImagePorts({ log: quiet, deps: { book } });
+    return createReadiness({
+        book,
+        audioPorts: createAudioPorts({ log: quiet, deps: { book, voiceRefs: orchV2Host.voiceRefs() } }),
+        imagePorts,
+        videoPorts: createVideoPorts({ log: quiet, deps: { book, imagePorts } }),
+        loadAssets: (bookId, buildId) => sceneAssetsRepo.listLayerAssetsOfBuild(bookId, buildId),
+        // the video planner reads gen_jobs / scene_assets / image_units on a db handle (as in the gen core)
+        db: () => storage.postgres.getPool(),
+        outputDir: () => config.OUTPUT_DIR,
+        artifactNaming: require('@animastor/generation').artifactNaming,
+        segments: require('./audio/segments'),
+        marker: require('./audio/placeholder-marker'),
+        probe: require('./audio/ffmpeg').probeDuration,
+        pageHold: (page) => require('./services/book-timeline').pageHoldSeconds(page),
+        estimate: (bookId, ch, sc) => placeholderAudio.estimateDurationFromSceneText(bookId, ch, sc),
+        log: utils.log,
+    });
+})();
+
 const assistantPorts = createAssistantPorts({
     bookModel, book, lazyBook,
     bundleValidator: require('./book/bundle-validator.cjs'),
@@ -486,7 +515,6 @@ const routeDeps = {
     //                    host-infra knowledge the player must not import:
     //                    auth (checkBookAccess), video-timeline (ffprobe +
     //                    workflows alignment tax), waveform (ffmpeg)
-    //   computeIuReady — pure IU progress math (routes/book/iu-progress-utils)
     //   bookProjections — the two pure VBook-runtime read projections
     //                    (findSceneRuntimeData / collectSceneUnits), passed
     //                    as a narrow port; the whole book module surface
@@ -496,12 +524,13 @@ const routeDeps = {
     // video-timeline module (which imports workflows/ + config) never enters
     // the playback contour object graph.
     outputRoot: config.OUTPUT_DIR,
+    // the ONE readiness function (player 0.3.0 port; progress / export use it too)
+    readiness: readinessService,
     playerPorts: {
         assertBookAccess: authContextMiddleware.checkBookAccess,
         computeVideoStartMs: videoTimeline.computeVideoStartMs,
         computeWaveform,
     },
-    computeIuReady,
     bookProjections: {
         findSceneRuntimeData: book.findSceneRuntimeData,
         collectSceneUnits: book.collectSceneUnits,

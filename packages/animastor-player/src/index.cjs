@@ -8,7 +8,7 @@
 //
 // The package owns: route registration, Range/206/ETag/If-Range media
 // streaming, scene status/storyboard/timings handlers, IU media, the
-// playback queue (chunk dedup, cover_chunk_id, chunk_positions) and the
+// playback queue (playback_order, readiness, versioned media URLs) and the
 // assets-state readiness projection, plus the artifact-naming grammar
 // (read-side expression of the generation⇄player filename contract).
 //
@@ -28,12 +28,12 @@
 //                       computeVideoStartMs(ius, buildId, bookId, ch, sc,
 //                       outputRoot) → Promise<boolean>,
 //                       computeWaveform(audioPath) → Promise<number[]> }
-//   computeIuReady    (redis, sceneAssetsRepo, bookId, ch, sc, total)
+//   readiness         { forBook(bookId) → view{get, item, duration, estimate, loaded} }
+//                     (0.3.0 — the ONE readiness function, VBook 5 решение 20)
 //   bookProjections   { findSceneRuntimeData(loadedBook, ch, sc),
 //                       collectSceneUnits(scenePayload) } (pure VBook reads)
-//   redis/getChunk/getAllChunks/getBookWindowStatus             (runtime state)
-//   iuRepo/sceneAssetsRepo/layerConfig/image/
-//   placeholderAudio/utils ({ log })                            (host seams)
+//   getBookWindowStatus                                        (bootstrap window counters)
+//   iuRepo (timings by unit_id only) / image (preview) / utils ({ log })  (host seams)
 //
 // Public API:
 //   const { createPlayerModel, createPlayerRoutes } = require('@animastor/player');

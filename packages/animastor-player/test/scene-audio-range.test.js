@@ -36,22 +36,14 @@ function makeResponse() {
 function stubDeps(tmpDir) {
     const noop = () => {};
     return {
-        // Seams (composition-root contract): outputRoot replaces any direct
-        // config read; book content is reachable only via playerModel
-        // (no `book` / `config` keys exist in the package API).
         outputRoot: tmpDir,
-        state: {}, audio: {}, image: {}, video: {},
+        image: {},
         playerModel: { loadBook: () => ({ manifest: { build_id: 'b1' } }) }, // Phase 6 Player boundary fake
-        playerPorts: { assertBookAccess: async () => ({}), computeVideoStartMs: async () => false, computeWaveform: async () => [] },
-        orchestrator: {}, storage: {}, runtime: {}, activeScenes: {},
-        layerConfig: {}, genScope: {}, placeholderAudio: {},
+        playerPorts: { computeVideoStartMs: async () => false, computeWaveform: async () => [] },
         utils: { log: noop },
-        saveChunk: noop, getChunk: async () => null, getAllChunks: async () => [],
-        getBookWindowStatus: noop, detectAvailableMode: noop,
-        recoverChunksFromDisk: noop, recoverAllBooksFromDisk: noop,
-        cleanupService: {}, iuRepo: {}, computeWaveform: noop,
-        computeIuReady: async () => 0,
-        sceneAssetsRepo: {},
+        getBookWindowStatus: async () => ({}),
+        iuRepo: {},
+        readiness: { forBook: async () => null },
         bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [], collectPlaybackOrder: () => [], findPage: () => null },
     };
 }

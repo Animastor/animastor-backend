@@ -9,8 +9,8 @@
 //   scene media:    /api/v1/scene/:b/:ch/:sc/audio|video|image  (+ Range)
 //   scene data:     /api/v1/scene/:b/:ch/:sc/status|storyboard|waveform|timings
 //   iu media:       /api/v1/iu-image/*, /api/v1/preview/*
-//   chunk-keyed:    /api/v1/chunk/:id (status), /api/v1/chunk/:id/audio|image|video|storyboard
-//   playback queue: /api/v1/book/:bookId/chunks, /api/v1/book/:bookId/assets-state
+//   playback queue: /api/v1/book/:bookId/playback-queue, /api/v1/book/:bookId/assets-state
+//   (0.3.0: the chunk-keyed /chunk/:id… routes are removed with the Redis chunks)
 //
 // Dependencies arrive EXCLUSIVELY through deps (composition root — host
 // backend.cjs):
@@ -25,10 +25,10 @@
 //                   and must not receive the video-timeline MODULE — only the
 //                   port functions (final boundary audit: the module seam was
 //                   narrowed away; scene-data reads ports via playerPorts)
-//   redis/getChunk/getAllChunks/iuRepo — runtime state (infrastructural,
+//   iuRepo/readiness — runtime state (infrastructural,
 //                   host-side; a full playback-projection port is
 //                   deliberately premature — recorded in the split checklist)
-//   image/state/activeScenes/placeholderAudio/layerConfig — host
+//   image (preview only) — host
 //                   generation-pipeline seams (documented intentional deps)
 //   bookProjections — the two pure VBook-runtime read projections
 //                   (findSceneRuntimeData / collectSceneUnits); the package
@@ -47,20 +47,11 @@ const { createPlayerShared } = require('./player-shared.cjs');
 
 module.exports = function(app, redis, deps) {
     const {
-        image, utils,
-        getChunk, getAllChunks, getBookWindowStatus,
-        placeholderAudio, layerConfig, iuRepo,
-        sceneAssetsRepo, playerModel,
-        // Book-registry gate (read-time self-heal must not persist for a
-        // deleted/unregistered book):
-        isBookRegistered,
-        // Player-route seams (composition root provides them):
+        image, utils, getBookWindowStatus, iuRepo, playerModel,
         outputRoot,            // = config.OUTPUT_DIR (injected)
-        playerPorts,           // { assertBookAccess, computeVideoStartMs, computeWaveform }
-        computeIuReady,        // pure IU math (host routes/book/iu-progress-utils.cjs)
-        bookProjections,       // { findSceneRuntimeData, collectSceneUnits, collectPlaybackOrder,
-                               // findPage } — pure VBook-runtime read projections; the whole book
-                               // module surface is NOT handed to the package
+        playerPorts,           // { computeVideoStartMs, computeWaveform }
+        readiness,             // 0.3.0: { forBook(bookId) → view } — the ONE readiness function of the host
+        bookProjections,       // { findSceneRuntimeData, collectSceneUnits, collectPlaybackOrder, findPage }
     } = deps;
     const { log } = utils;
 
@@ -68,35 +59,20 @@ module.exports = function(app, redis, deps) {
         || typeof bookProjections.collectSceneUnits !== 'function') {
         throw new Error('createPlayerRoutes: bookProjections { findSceneRuntimeData, collectSceneUnits } is a required port');
     }
-    // VBook 5: the playback queue walks the book playback order and finds pages.
     if (typeof bookProjections.collectPlaybackOrder !== 'function' || typeof bookProjections.findPage !== 'function') {
         throw new Error('createPlayerRoutes: bookProjections { collectPlaybackOrder, findPage } is a required port (VBook 5)');
     }
+    if (!readiness || typeof readiness.forBook !== 'function') {
+        throw new Error('createPlayerRoutes: readiness { forBook } is a required port (0.3.0, VBook 5 решение 20)');
+    }
 
-    const ctx = createPlayerShared({
-        playerModel,
-        playerPorts,
-        outputRoot,
-        redis,
-        getChunk,
-        iuRepo,
-        isBookRegistered,
-        log,
-    });
+    const ctx = createPlayerShared({ playerModel, playerPorts, outputRoot, iuRepo, readiness, log });
 
     require('./scene-media.cjs')(app, ctx);
-    require('./scene-data.cjs')(app, ctx, {
-        image,
-        // Pure read projections over the Canonical Book Model (VBook runtime);
-        // the whole book module surface is NOT handed to the player contour.
-        bookProjections,
-    });
-    require('./iu-media.cjs')(app, ctx, {
-        image, placeholderAudio,
-    });
+    require('./scene-data.cjs')(app, ctx, { bookProjections });
+    require('./iu-media.cjs')(app, ctx, { image });
     require('./playback-queue.cjs')(app, ctx, {
-        getAllChunks, getBookWindowStatus, layerConfig, sceneAssetsRepo, computeIuReady, image,
-        bookProjections, pageHoldSeconds: deps.pageHoldSeconds,
+        getBookWindowStatus, bookProjections, pageHoldSeconds: deps.pageHoldSeconds,
     });
 
     log('[ROUTES] Player routes loaded');
