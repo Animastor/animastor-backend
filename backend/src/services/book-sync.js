@@ -158,6 +158,8 @@ async function reconcileFromDiff(bookId, dirtyScenes, loadedBook) {
  * Find raw scene data in loadedBook for hash computation.
  */
 function findSceneData(loadedBook, chapterId, sceneId) {
+    // VBook 5 §6.4: a page is the pair '_pages' / page_id
+    if (chapterId === require('@animastor/vbook-runtime').PAGES_CHAPTER) return require('./page-dirty.cjs').findPage(loadedBook, sceneId);
     if (!loadedBook?.chapters) return null;
     for (const ch of loadedBook.chapters) {
         if (ch.chapter_id !== chapterId) continue;
