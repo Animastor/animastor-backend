@@ -28,6 +28,7 @@ const book = require('@animastor/vbook-runtime');
 const { configureBooksRoot } = require('@animastor/vbook-runtime/books-root');
 const { normalizeForMatch } = require('@animastor/vbook-runtime/character-identity');
 const { isValidHeroId, buildAliasIndex, passportHeroes } = require('@animastor/vbook-runtime/heroes.cjs');
+const { SUPPORTED_VBOOK_VERSION } = require('@animastor/vbook-runtime/vbook-version.cjs');
 
 const DEFAULT_BASELINE = path.join(__dirname, '..', 'tests', 'fixtures', 'vbook-v4', 'mim-baseline.json');
 const LEGACY_FILES = ['characters.json', 'voices.json', 'behavior.json', 'mentions.json'];
@@ -60,8 +61,10 @@ function checkBook(loaded, baseline, options = {}) {
     const add = (name, details, warnings = []) => checks.push({ name, ok: details.length === 0, details, warnings });
     const heroes = Array.isArray(loaded.heroes) ? loaded.heroes : [];
 
-    add('книга в формате VBook 4, файлов 3.1 нет', [
-        ...(loaded.manifest && loaded.manifest.vbook_version === 4 ? [] : [`manifest.vbook_version = ${JSON.stringify(loaded.manifest && loaded.manifest.vbook_version)}`]),
+    // The heroes acceptance of VBook 4 step 2 holds in v5 unchanged: the book is
+    // the version the runtime writes (5 since VBOOK_FORMAT_V5), no 3.1 files.
+    add(`книга в формате VBook ${SUPPORTED_VBOOK_VERSION}, файлов 3.1 нет`, [
+        ...(loaded.manifest && loaded.manifest.vbook_version === SUPPORTED_VBOOK_VERSION ? [] : [`manifest.vbook_version = ${JSON.stringify(loaded.manifest && loaded.manifest.vbook_version)}`]),
         ...(options.legacyFiles || []).map((f) => `в каталоге книги лежит файл 3.1: ${f}`),
     ]);
     add('файлы героев читаются (нет блокирующих проблем)',

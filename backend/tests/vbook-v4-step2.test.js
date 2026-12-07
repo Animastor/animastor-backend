@@ -271,7 +271,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
             expect(loaded.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'yura', 'anna_sergeevna', 'zhenshchina_v_budochke', 'book_2', 'boris', 'boris_2']);
             expect(loaded.hero_issues).to.deep.equal([]);
             for (const legacy of LEGACY) expect(fs.existsSync(path.join(first.dir, legacy)), legacy).to.equal(false);
-            expect(loaded.manifest.vbook_version).to.equal(4);
+            expect(loaded.manifest.vbook_version).to.equal(5);
         });
 
         it('every speaking hero has timbre and manner as separate fields; nothing is called instruction', async () => {
@@ -441,7 +441,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
         const voice = (t = 'A low male voice. Native Russian pronunciation.', m = 'Speaks slowly.') => ({ timbre: t, manner: m, timbre_source: 'analysis' });
         const passport = { appearance: 'a man', clothes: 'a suit', video_tokens: ['man'] };
         const goodBook = () => ({
-            manifest: { vbook_version: 4, book_id: 'mim' },
+            manifest: { vbook_version: 5, book_id: 'mim' },
             hero_issues: [],
             heroes: [
                 { schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: voice() },
@@ -512,7 +512,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
 
         it('a 3.1 book, a broken hero file, a non-canonical id fail their own checks', () => {
             const b = goodBook(); b.manifest.vbook_version = '3.1';
-            expect(failed(checkBook(b, baseline, { legacyFiles: ['voices.json'] }))).to.deep.equal(['книга в формате VBook 4, файлов 3.1 нет']);
+            expect(failed(checkBook(b, baseline, { legacyFiles: ['voices.json'] }))).to.deep.equal(['книга в формате VBook 5, файлов 3.1 нет']);
             const c = goodBook(); c.hero_issues = [{ file: 'characters/x.json', code: 'invalid_json', message: 'm', blocking: true }, { code: 'narrator_missing', message: 'm', blocking: false }];
             expect(failed(checkBook(c, baseline))).to.deep.equal(['файлы героев читаются (нет блокирующих проблем)']);
             const d = goodBook(); d.heroes[4].id = 'Аннушка';

@@ -144,9 +144,9 @@ describe('provider reasoning settings — one helper for analysis, chat and the 
     });
 });
 
-describe('VBook version gate (VBOOK_FORMAT_V4 §9, step 4)', () => {
+describe('VBook version gate (VBOOK_FORMAT_V4 §9; supported = 5 since VBOOK_FORMAT_V5)', () => {
     const gate = require('../src/middleware/vbook-version-gate');
-    const manifests = { old31: { vbook_version: '3.1', book_id: 'old31' }, v4: { vbook_version: 4, book_id: 'v4' }, newer: { vbook_version: 5, book_id: 'newer' } };
+    const manifests = { old31: { vbook_version: '3.1', book_id: 'old31' }, v4: { vbook_version: 4, book_id: 'v4' }, v5: { vbook_version: 5, book_id: 'v5' }, newer: { vbook_version: 6, book_id: 'newer' } };
     const getBookManifest = (id) => manifests[id] || null;
     function run(mw, req) {
         return new Promise((resolve) => {
@@ -154,13 +154,14 @@ describe('VBook version gate (VBOOK_FORMAT_V4 §9, step 4)', () => {
             mw({ headers: {}, params: {}, path: '/x', method: 'POST', ...req }, res, () => resolve({ next: true }));
         });
     }
-    it('book routes: a 3.1 / newer book → 409 unsupported_vbook_version; v4 and unknown books pass', async () => {
+    it('book routes: a 3.1 / v4 / newer book → 409 unsupported_vbook_version; v5 and unknown books pass', async () => {
         const mw = gate.createBookVersionGate({ getBookManifest });
         const r = await run(mw, { params: { bookId: 'old31' } });
         expect(r.status).to.equal(409);
-        expect(r.body).to.include({ error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4 });
+        expect(r.body).to.include({ error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5 });
         expect((await run(mw, { params: { bookId: 'newer' } })).status).to.equal(409);
-        expect(await run(mw, { params: { bookId: 'v4' } })).to.deep.equal({ next: true });
+        expect((await run(mw, { params: { bookId: 'v4' } })).status).to.equal(409);
+        expect(await run(mw, { params: { bookId: 'v5' } })).to.deep.equal({ next: true });
         expect(await run(mw, { params: { bookId: 'nope' } })).to.deep.equal({ next: true });
     });
     it('deleting the 3.1 book itself is let through (the only action left, §9)', async () => {
@@ -173,7 +174,7 @@ describe('VBook version gate (VBOOK_FORMAT_V4 §9, step 4)', () => {
         const r = await run(mw, { scopedBookId: 'old31', headers: { 'accept-language': 'ru' } });
         expect(r.status).to.equal(409);
         expect(r.body.message).to.match(/^Книга сохранена в формате VBook 3\.1/);
-        expect(await run(mw, { scopedBookId: 'v4' })).to.deep.equal({ next: true });
+        expect(await run(mw, { scopedBookId: 'v5' })).to.deep.equal({ next: true });
         expect(await run(mw, { scopedBookId: 'old31', method: 'DELETE' })).to.deep.equal({ next: true });
     });
     it('backend.cjs mounts both gates (book routes after the access guard, assistant after the AI book guard)', () => {

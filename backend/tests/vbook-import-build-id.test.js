@@ -27,7 +27,7 @@ const CH = 'ch-2a7fee78';
 
 function archive(bookId, buildId) {
     const files = {
-        'manifest.json': { vbook_version: 4, book_id: bookId, ...(buildId ? { build_id: buildId } : {}) },
+        'manifest.json': { vbook_version: 5, book_id: bookId, ...(buildId ? { build_id: buildId } : {}) },
         'book.json': { book_id: bookId, title: bookId, structure: { chapters_order: [`${CH}.json`] } },
         'behaviour.json': { schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [] },
         'characters/narrator.json': { schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: { timbre: 'Deep.' } },

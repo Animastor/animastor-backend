@@ -5,7 +5,7 @@ const TEST_BOOK_ID = 'test-book-phaseB-sync';
 
 function buildBook({ bookId, chapters }) {
     return {
-        manifest: { book_id: bookId, vbook_version: 4 },
+        manifest: { book_id: bookId, vbook_version: 5 },
         book: { book_id: bookId, title: bookId, structure: { chapters_order: [] } },
         bible: { version: '3.0' },
         heroes: [],

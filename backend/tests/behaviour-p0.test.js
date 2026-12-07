@@ -667,7 +667,7 @@ describe('VBook 4 — behaviour on disk / in memory / at import', () => {
 
     it('.vbook import (buildBookFromBundle) carries behaviour.json and the hero behaviour', () => {
         const files = {
-            'manifest.json': JSON.stringify({ book_id: 'imp', vbook_version: 4 }),
+            'manifest.json': JSON.stringify({ book_id: 'imp', vbook_version: 5 }),
             'book.json': JSON.stringify({ book_id: 'imp', structure: { chapters_order: ['ch-00000001.json'] } }),
             'chapters/ch-00000001.json': JSON.stringify({ chapter_id: 'ch-00000001', scenes: [{ scene_id: 'sc-00000001', units: [{ id: 'iu-00000001', text: 'x' }] }] }),
             'behaviour.json': JSON.stringify({ schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 1 }, rules: [RULE] }),
@@ -778,7 +778,7 @@ describe('assistant edit_book — hero behaviour at /heroes/<id>/behaviour', () 
     });
     const RULE = { id: 'own', when: { emotion: ['sad'] }, then: { action: 'sighs' } };
     const book = () => ({
-        manifest: { book_id: 'b', vbook_version: 4 },
+        manifest: { book_id: 'b', vbook_version: 5 },
         book: { book_id: 'b', structure: { chapters_order: [] } },
         behaviour: { schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [RULE] },
         heroes: [

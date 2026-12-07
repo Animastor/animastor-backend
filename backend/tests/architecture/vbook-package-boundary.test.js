@@ -46,7 +46,6 @@ const SHIM_PATHS = [
     'backend/src/book/lazy-book/paths.js',
     'backend/src/book/lazy-book/constants.js',
     'backend/src/book/lazy-book/draft.js',
-    'backend/src/book/lazy-book/parse.js',
     'backend/src/book/lazy-book/create.js',
     'backend/src/book/lazy-book/status.js',
     'backend/src/book/lazy-book/metadata.js',

@@ -191,8 +191,8 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
                     bookId, title: 'BA', author: null, language: 'ru', state: 'bootstrapped',
                     characters: 1, locations: 0, scenes: 2, session_id: 'sess-A',
                     window_source_range: { start: 56, end: 788 },
-                    chapter: { chapter_id: 'ch-0000abcd', chapter_title: 'Пролог', chapter_index: 0, status: 'parsed',
-                        scenes: [{ scene_id: 'sc-1', type: 'chapter_intro' }, { scene_id: 'sc-2', type: 'narration' }] },
+                    chapter: { chapter_id: 'ch-0000abcd', title: null, segment_index: 0, status: 'parsed',
+                        scenes: [{ scene_id: 'sc-1', type: 'narration' }, { scene_id: 'sc-2', type: 'narration' }] },
                 };
             },
             bootstrapNextWindow: async () => { throw new bootstrapLock.BootstrapInProgressError(bookId); },
@@ -265,7 +265,7 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
                 expect(r.body.already_bootstrapped).to.equal(true);
                 expect(r.body.state).to.equal(lazyBook.BookState.BOOTSTRAPPED);
                 expect(r.body.chapters).to.have.length(1);
-                expect(r.body.chapters[0].chapter_index).to.equal(0);
+                expect(r.body.chapters[0].segment_index).to.equal(0); // VBook 5 (was chapter_index)
                 expect(r.body.chapters[0].chapter).to.equal(r.body.chapters[0].chapter_id);
             }
             expect(fs.readdirSync(chDir).sort()).to.deep.equal(filesBefore);

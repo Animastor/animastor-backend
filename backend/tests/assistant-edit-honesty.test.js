@@ -48,7 +48,7 @@ const ORIG_BOOKS_DIR = config.BOOKS_DIR;
 
 function blankV4Book(bookId) {
     return {
-        manifest: { vbook_version: 4, book_id: bookId, build_id: `manual_${Date.now()}`, created_at: new Date().toISOString() },
+        manifest: { vbook_version: 5, book_id: bookId, build_id: `manual_${Date.now()}`, created_at: new Date().toISOString() },
         book: {
             book_id: bookId, title: 'New book', author: '', language: 'en',
             structure: { chapters_order: ['ch-9927d41b.json'], characters_order: ['narrator'] },

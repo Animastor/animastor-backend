@@ -75,10 +75,10 @@ const SHA = 'a'.repeat(64);
 const NO_VERSION = Symbol('manifest without vbook_version');
 
 /**
- * A VBook 4 archive. `replace` swaps the data of an entry by name, `drop`
+ * A VBook 5 archive. `replace` swaps the data of an entry by name, `drop`
  * removes entries, `extra` appends entries, `prefix` puts everything under a folder.
  */
-function bundle({ bookId = 'guard_book_1', buildId = 'build_guard_book_1', version = 4, extra = [], replace = {}, drop = [], prefix = '' } = {}) {
+function bundle({ bookId = 'guard_book_1', buildId = 'build_guard_book_1', version = 5, extra = [], replace = {}, drop = [], prefix = '' } = {}) {
     const manifest = { book_id: bookId, build_id: buildId };
     if (version !== NO_VERSION) manifest.vbook_version = version;
     const entries = [
@@ -426,7 +426,8 @@ describe('Book input guard (routes)', function () {
             ['archive without manifest.json at all', { drop: ['manifest.json'] }, 400, 'manifest_not_in_root'],
             ['vbook_version 3.1', { version: '3.1' }, 422, 'unsupported_vbook_version'],
             ['no vbook_version', { version: NO_VERSION }, 422, 'unsupported_vbook_version'],
-            ['a newer vbook_version', { version: 5 }, 422, 'unsupported_vbook_version'],
+            ['vbook_version 4 (a v4 book)', { version: 4 }, 422, 'unsupported_vbook_version'],
+            ['a newer vbook_version', { version: 6 }, 422, 'unsupported_vbook_version'],
             ['broken behaviour.json', { replace: { 'behaviour.json': JSON.stringify({ schema: 'animastor.behaviour-globals/1', rules: [{ id: 'r', scope: 'global' }] }) } }, 400, null],
             ['scene.look_patch with a foreign field', { replace: { [`chapters/${CH}.json`]: JSON.stringify({ chapter_id: CH, scenes: [{ scene_id: 'sc-1a2b3c4d', look_patch: { yura: { hat: 'x' } } }] }) } }, 400, null],
         ];
@@ -505,7 +506,7 @@ describe('Book input guard (routes)', function () {
             ownedBookIds.push(bookId);
         }
 
-        it('1.1 TXT import creates a VBook 4 book: §3 layout, vbook_version 4, narrator file, behaviour.json, no 3.1 files', async () => {
+        it('1.1 TXT import creates a VBook 5 book: §3 layout, vbook_version 5, narrator file, behaviour.json, no 3.1 files', async () => {
             const text = 'Глава 1. Встреча\n\nЮра вошёл в комнату и остановился у окна. За стеклом шёл снег.\n';
             const r = await req('POST', '/api/v1/book/import', { cookie: userCookie, file: Buffer.from(text, 'utf8'), fileName: 'zima.txt' });
             expect(r.status, JSON.stringify(r.body)).to.equal(200);
@@ -517,7 +518,7 @@ describe('Book input guard (routes)', function () {
             for (const f of LEGACY_FILES) expect(fs.existsSync(path.join(dir, f)), f).to.equal(false);
 
             const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-            expect(manifest.vbook_version).to.be.a('number').and.equal(4);
+            expect(manifest.vbook_version).to.be.a('number').and.equal(5);
             expect(manifest.import_meta.original_filename).to.equal('zima.txt');
             const narrator = JSON.parse(fs.readFileSync(path.join(dir, 'characters', 'narrator.json'), 'utf8'));
             expect(narrator).to.include({ schema: 'animastor.character/1', id: 'narrator', role: 'narrator' });
@@ -526,10 +527,10 @@ describe('Book input guard (routes)', function () {
                 .to.deep.equal({ schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [] });
             expect(fs.readFileSync(path.join(dir, 'source.txt'), 'utf8')).to.equal(text);
 
-            // and it opens as a v4 book through the API
+            // and it opens as a v5 book through the API
             const got = await req('GET', `/api/v1/book/${bookId}`, { cookie: userCookie });
             expect(got.status, JSON.stringify(got.body)).to.equal(200);
-            expect(got.body.manifest.vbook_version).to.equal(4);
+            expect(got.body.manifest.vbook_version).to.equal(5);
             expect(got.body.heroes.map((h) => h.id)).to.deep.equal(['narrator']);
             expect(got.body.hero_issues).to.deep.equal([]);
             expect(got.body.behaviour.schema).to.equal('animastor.behaviour-globals/1');
@@ -574,8 +575,8 @@ describe('Book input guard (routes)', function () {
                 const r = await req('POST', route, { cookie: userCookie, file: mim, lang: 'ru' });
                 expect(r.status).to.equal(422);
                 expect(r.body).to.deep.equal({
-                    error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4,
-                    message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 4.',
+                    error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5,
+                    message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 5.',
                 });
                 expect(contents(sandbox)).to.deep.equal(before);
                 expect(fs.existsSync(path.join(booksDir, 'master_margarita_demo'))).to.equal(false);
@@ -585,7 +586,7 @@ describe('Book input guard (routes)', function () {
                 const before = contents(sandbox);
                 const r = await req('POST', route, { cookie: userCookie, file: bundle({ bookId: 'no_version_book', version: NO_VERSION }) });
                 expect(r.status).to.equal(422);
-                expect(r.body).to.include({ error: 'unsupported_vbook_version', vbook_version: null, supported: 4 });
+                expect(r.body).to.include({ error: 'unsupported_vbook_version', vbook_version: null, supported: 5 });
                 expect(r.body.message).to.be.a('string').and.not.equal('');
                 expect(contents(sandbox)).to.deep.equal(before);
             });
@@ -609,8 +610,8 @@ describe('Book input guard (routes)', function () {
             const r = await req('GET', '/api/v1/book/old_book_31', { cookie: userCookie, lang: 'ru' });
             expect(r.status).to.equal(409);
             expect(r.body).to.deep.equal({
-                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4,
-                message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 4.',
+                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5,
+                message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 5.',
             });
             // the download of such a book is refused the same way
             const d = await req('GET', '/api/v1/book/old_book_31/download', { cookie: userCookie, lang: 'ru' });
@@ -621,7 +622,7 @@ describe('Book input guard (routes)', function () {
             const again = await req('POST', '/api/v1/book/import', { cookie: userCookie, file: bundle({ bookId: 'old_book_31', buildId: 'build_old_book_31' }), lang: 'ru' });
             expect(again.status).to.equal(409);
             expect(again.body).to.deep.equal({
-                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4,
+                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5,
                 existing_book_id: 'old_book_31', hint: 'delete_existing_book',
                 message: 'На сервере уже есть книга с этим идентификатором (old_book_31) в формате VBook 3.1, который больше не поддерживается. Удалите старую книгу и повторите импорт.',
             });

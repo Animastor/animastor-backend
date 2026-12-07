@@ -25,7 +25,7 @@ function createResponse() {
 
 const blankUnit = () => ({ id: 'iu-409eacdd', type: 'narration', text: '' });
 const bookWith = (units, extra = {}) => ({
-    manifest: { vbook_version: 4, build_id: 'manual_1' },
+    manifest: { vbook_version: 5, build_id: 'manual_1' },
     chapters: [{ chapter_id: 'ch-1', type: 'chapter', scenes: [{ scene_id: 'sc-1', type: 'narration', units, ...extra }] }],
 });
 

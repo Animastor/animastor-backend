@@ -48,7 +48,7 @@ describe('AI Editor Mode — edit_book tool', () => {
         // Create manifest.json
         fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
             book_id: bookId,
-            vbook_version: 4,
+            vbook_version: 5,
             build_id: 'build-test',
             state: 'BOOTSTRAPPED',
             created_at: new Date().toISOString(),
