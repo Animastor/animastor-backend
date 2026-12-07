@@ -301,7 +301,7 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
             // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
             title: result.chapter.title ?? null,
             segment_index: result.chapter.segment_index ?? null,
-            display_label: chapterDisplayLabel(require('../book').loadBook, bookId, result.chapter.chapter_id),
+            display_label: chapterDisplayLabel(lazyBook.loadDraftBook, bookId, result.chapter.chapter_id),
             status: result.chapter.status,
             scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
         }] : [],
