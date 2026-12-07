@@ -103,7 +103,7 @@ function writeBook(booksDir, bookId, { heroes = [NARRATOR(), YURA(), SVETA()], e
  * Start a server with the editor registrars. Returns helpers; `calls` records
  * the dirty fan-out (bumpSceneVersions).
  */
-async function startHeroServer() {
+async function startHeroServer({ ports = {} } = {}) {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'hero-api-'));
     const booksDir = path.join(sandbox, 'books');
     const outputDir = path.join(sandbox, 'output');
@@ -129,6 +129,7 @@ async function startHeroServer() {
             resolveOwnership: async () => 'ws',
             rollbackOwnership: async () => {},
             outputRoot: outputDir,
+            ...ports, // 0.9.0: persist / layerConfig (v5-step4c.test.js)
         },
         utils: { log: () => {} },
     };
