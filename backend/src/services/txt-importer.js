@@ -174,7 +174,8 @@ function _chapterFiles(bookId) {
 
 /** The book as it is now — the no-op answer of a repeated bootstrap. */
 function _currentState(bookId, draft) {
-    const chapters = (draft.chapters || []).filter(ch => ch && ch.type !== 'cover');
+    // VBook 5: chapters are real chapters only (no cover chapter), scenes only scenes.
+    const chapters = (draft.chapters || []).filter(Boolean);
     const scenes = (draft.chapters || []).reduce((sum, ch) => sum + ((ch && ch.scenes) ? ch.scenes.length : 0), 0);
     return {
         bookId,
@@ -188,8 +189,8 @@ function _currentState(bookId, draft) {
         already_bootstrapped: true,
         chapters_summary: chapters.map(ch => ({
             chapter_id: ch.chapter_id,
-            chapter_title: ch.chapter_title || null,
-            chapter_index: ch.chapter_index,
+            title: ch.title ?? null,               // v5 step 4: API shape with GET /book
+            segment_index: ch.segment_index ?? null,
             status: ch.status,
             scene_count: ch.scenes ? ch.scenes.length : 0,
         })),
@@ -293,42 +294,14 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
         cached: result.cached || false,
         chapters: result.chapter ? [{
             chapter_id: result.chapter.chapter_id,
-            chapter_title: result.chapter.chapter_title,
-            chapter_index: result.chapter.chapter_index,
+            // v5 step 4: the API shape of the import summary (title / segment_index
+            // instead of the v4 chapter_title / chapter_index) is settled with GET /book.
+            title: result.chapter.title ?? null,
+            segment_index: result.chapter.segment_index ?? null,
             status: result.chapter.status,
             scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
         }] : [],
     };
-}
-
-// ======================================================
-// LAZY PARSE WRAPPERS
-// ======================================================
-
-function lazyParseNext(bookId, windowSize) {
-    return lazyBook.lazyParseNextWindow(bookId, windowSize || lazyBook.DEFAULT_WINDOW_SIZE);
-}
-
-function lazyParseToPosition(bookId, chapterIndex, windowSize) {
-    const ws = windowSize || lazyBook.DEFAULT_WINDOW_SIZE;
-    const result = lazyBook.lazyParseChapter(bookId, chapterIndex);
-
-    if (!result.wasExisting) {
-        const draft = lazyBook.loadDraftBook(bookId);
-        const parsedIndices = new Set(
-            draft.chapters.filter(c => c.chapter_index !== undefined).map(c => c.chapter_index)
-        );
-        let parsed = 1;
-        for (let i = chapterIndex + 1; i < chapterIndex + ws && i < (draft.sourceText ? lazyBook.splitIntoChapters(draft.sourceText).length : 0); i++) {
-            if (!parsedIndices.has(i)) {
-                lazyBook.lazyParseChapter(bookId, i);
-                parsed++;
-            }
-        }
-        return { chapter: result.chapter, wasExisting: false, preParsedAhead: parsed - 1 };
-    }
-
-    return result;
 }
 
 function getParsedChaptersSummary(bookId) {
@@ -349,7 +322,5 @@ module.exports = {
     bootstrapImportedTextUnderLock,
     bootstrapNextWindow,
     bootstrapNextWindowUnderLock,
-    lazyParseNext,
-    lazyParseToPosition,
     getParsedChaptersSummary,
 };

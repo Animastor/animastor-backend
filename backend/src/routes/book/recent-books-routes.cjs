@@ -35,7 +35,7 @@ const fs = require('fs');
 const DEFAULT_LIMIT = 20;
 /** «Мои книги» asks for the whole workspace list; a hard cap keeps one call bounded. */
 const MAX_LIMIT = 500;
-const SUPPORTED_VBOOK_VERSION = 4;
+const { SUPPORTED_VBOOK_VERSION } = require('@animastor/vbook-runtime/vbook-version.cjs');
 
 /**
  * A timestamp of any shape the sources use → epoch ms, or null.
@@ -53,7 +53,7 @@ function toEpochMs(v) {
     return Number.isFinite(t) ? t : null;
 }
 
-/** vbook_version of a supported book, from its manifest; 4 when unreadable. */
+/** vbook_version of a supported book, from its manifest; the supported version (5) when unreadable. */
 function supportedVersionOf(lazyBook, bookId) {
     try {
         const manifest = readJsonQuiet(lazyBook.getManifestPath(lazyBook.getBookDir(bookId)));
@@ -84,7 +84,7 @@ function readJsonQuiet(file) {
 
 /**
  * Resolve book status; never throws for a single missing/corrupt book.
- * A book that exists but is not VBook 4 (3.1, no version, newer — see
+ * A book that exists but is not VBook 5 (4, 3.1, no version, newer — see
  * VBOOK_FORMAT_V4 §9) is still listed: `unsupported: true`, the title from
  * its own files, nothing else. The only thing a client can do with it is
  * delete it.

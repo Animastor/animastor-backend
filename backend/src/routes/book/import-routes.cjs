@@ -597,8 +597,9 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 // `chapter_id` is the canonical field.
                 chapters: result.chapter ? [{
                     chapter: result.chapter.chapter_id, chapter_id: result.chapter.chapter_id,
-                    chapter_title: result.chapter.chapter_title,
-                    chapter_index: result.chapter.chapter_index, status: result.chapter.status,
+                    // v5 step 4: API shape settled with GET /book (title / segment_index)
+                    title: result.chapter.title ?? null,
+                    segment_index: result.chapter.segment_index ?? null, status: result.chapter.status,
                     scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
                 }] : [],
             };
@@ -690,6 +691,7 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                     const allContentScenes = [];
                     for (const ch of chapters) {
                         for (const sc of (ch.scenes || [])) {
+                            // v5 step 4: dead filter (no cover / chapter_intro scenes in v5).
                             if (sc.type !== 'cover' && sc.type !== 'chapter_intro') {
                                 allContentScenes.push({ chapter: ch.chapter_id, sceneId: sc.scene_id });
                             }

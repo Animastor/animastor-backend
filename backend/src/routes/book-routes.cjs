@@ -22,7 +22,7 @@
 //
 // Previously extracted sub-registrars:
 //   status-routes.cjs    - status endpoints
-//   parse-routes.cjs     - parse/source/snapshot endpoints
+//   source-routes.cjs    - source/snapshot endpoints (lazy-parse removed, VBook 5)
 //   cache-routes.cjs     - cache inspection + teardown
 //   versions-routes.cjs  - version endpoints
 //   chunks-routes.cjs    - GET chunks, GET assets-state → moved to the
@@ -77,7 +77,7 @@ module.exports = function(app, redis, deps) {
 
     // Already-extracted sub-registrars (kept as-is)
     const registerStatusRoutes = require('./book/status-routes.cjs');
-    const registerParseRoutes = require('./book/parse-routes.cjs');
+    const registerSourceRoutes = require('./book/source-routes.cjs');
     const registerCacheRoutes = require('./book/cache-routes.cjs');
 
     const { log } = deps.utils;
@@ -90,12 +90,9 @@ module.exports = function(app, redis, deps) {
         log,
     });
 
-    // Parse / source / snapshot routes
-    registerParseRoutes(app, {
-        config: deps.config,
-        txtImporter: deps.txtImporter,
+    // Source / snapshot routes
+    registerSourceRoutes(app, {
         lazyBook: deps.lazyBook,
-        placeholderAudio: deps.placeholderAudio,
         bookSnapshot: deps.bookSnapshot,
         log,
     });
