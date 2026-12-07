@@ -72,6 +72,10 @@ const PARSER_MAP_SOURCES = Object.freeze(['detect', 'ai']);
  *                                "Пролог", ...) or null for plain segments.
  * @property {string|null} title  Clean segment title or null.
  * @property {number|null} number Chapter number (positive integer) or null.
+ *                                Reading-order counter, NOT the book's number.
+ * @property {string|null} [numberText] Number as written in the book ("3",
+ *                                "III", "первая", "one"); null/absent when the
+ *                                header has no number (additive, v5 step 1).
  * @property {string|null} headerLine Verbatim header line text or null.
  * @property {number} startOffset Char offset INTO THE EXACT source Text
  *                                instance passed to the Parser. Invariant:
@@ -114,6 +118,23 @@ const PARSER_MAP_SOURCES = Object.freeze(['detect', 'ai']);
  */
 
 /**
+ * @typedef {Object} ParserPart
+ * Part header ("Часть первая"). Part segments are decorative and never appear
+ * in `segments`; the part keeps its position here. Only name/order are
+ * required (v1); the rest is additive (v5 step 1) and optional.
+ * @property {string} name                   Full part line as in the book.
+ * @property {number} order                  1-based reading order.
+ * @property {string|null} [label]           Structural word as written ("Часть").
+ * @property {string|null} [number_text]     Number as written ("первая", "II").
+ * @property {string|null} [title]           Own part title or null.
+ * @property {string|null} [header_line]     Verbatim part line.
+ * @property {number|null} [start_offset]    Offset of the part line in the
+ *                                           exact source text (segment offsets).
+ * @property {number|null} [first_segment_index] Index in `segments` of the
+ *                                           first segment of the part.
+ */
+
+/**
  * @typedef {Object} ParserResult
  * Canonical Parser output (≈ ChapterMap). Deterministic producers emit
  * `source: 'detect'`; the AI merge emits `source: 'ai'`.
@@ -122,7 +143,7 @@ const PARSER_MAP_SOURCES = Object.freeze(['detect', 'ai']);
  * @property {TextMetaField|null} author
  * @property {boolean} hasPrologue
  * @property {boolean} hasEpilogue
- * @property {{ name: string, order: number }[]} parts
+ * @property {ParserPart[]} parts
  * @property {ParserSegment[]} segments   Offsets anchor the EXACT input Text.
  *                                        Typically ≥ 1 (body fallback);
  *                                        may legitimately be empty only when
@@ -215,7 +236,7 @@ function validateParserSegment(seg) {
     if (!PARSER_SEGMENT_TYPES.includes(seg.type)) {
         push('INVALID_SEGMENT_TYPE', `type must be one of [${PARSER_SEGMENT_TYPES.join(', ')}], got ${JSON.stringify(seg.type)}`);
     }
-    for (const field of ['label', 'title', 'headerLine']) {
+    for (const field of ['label', 'title', 'headerLine', 'numberText']) {
         const v = seg[field];
         if (v !== null && v !== undefined && typeof v !== 'string') {
             push('INVALID_SEGMENT_FIELD', `${field} must be a string or null, got ${typeof v}`);
@@ -292,10 +313,30 @@ function validateParserResult(map, opts = {}) {
     if (!Array.isArray(map.parts)) {
         push('INVALID_FIELD_TYPE', 'parts must be an array', 'parts');
     } else {
+        const segCount = Array.isArray(map.segments) ? map.segments.length : null;
+        const srcLen = typeof opts.sourceText === 'string' ? opts.sourceText.length : null;
         map.parts.forEach((p, i) => {
             if (!p || typeof p !== 'object' || typeof p.name !== 'string' || p.name.length === 0 ||
                 typeof p.order !== 'number' || !Number.isInteger(p.order)) {
                 push('INVALID_PART', 'part must be { name: string, order: integer }', `parts[${i}]`);
+                return;
+            }
+            // Additive v5 fields — optional; when present they must be well-typed.
+            for (const field of ['label', 'number_text', 'title', 'header_line']) {
+                const v = p[field];
+                if (v !== null && v !== undefined && typeof v !== 'string') {
+                    push('INVALID_PART_FIELD', `${field} must be a string or null, got ${typeof v}`, `parts[${i}].${field}`);
+                }
+            }
+            const so = p.start_offset;
+            if (so !== null && so !== undefined &&
+                (!Number.isInteger(so) || so < 0 || (srcLen !== null && so > srcLen))) {
+                push('INVALID_PART_OFFSET', 'start_offset must be null or an integer offset within the source text', `parts[${i}].start_offset`);
+            }
+            const fi = p.first_segment_index;
+            if (fi !== null && fi !== undefined &&
+                (!Number.isInteger(fi) || fi < 0 || (segCount !== null && fi >= segCount))) {
+                push('INVALID_PART_SEGMENT_INDEX', 'first_segment_index must be null or an index into segments', `parts[${i}].first_segment_index`);
             }
         });
     }

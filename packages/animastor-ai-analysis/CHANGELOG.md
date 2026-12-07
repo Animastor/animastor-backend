@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.4.0 (2026-12-06, unpublished)
+
+VBook v5, step 1 — structure detector (animastor-docs
+`architecture/VBOOK_FORMAT_V5.md` §7). Additive for v4 consumers, except two
+owner-approved changes marked **behavior**.
+
+- **Fix:** a chapter right below a part header ("Часть первая" / "ЧАСТЬ
+  ПЕРВАЯ" + "Глава 1") is no longer absorbed as the part's title line. Before,
+  the chapter vanished together with the dropped part segment — its text was
+  in no segment at all. Same guard in the AI merge (header continuation and
+  the adjacent-line rule). New export `isStructuralHeaderLine(candidate)`.
+- **Fix:** chapter titles after a Roman or word number: "Глава III. Земля" /
+  "Глава первая. Земля" → title "Земля" (was "III. Земля" / "первая. Земля").
+- New `number_text` — the number as written in the book ("3", "III",
+  "первая", "Первая", "one"), null without a number (prologue, epilogue,
+  unnumbered chapter): `numberText` on segments, `number_text` on
+  `structure.chapters[]`. New export `parseHeaderNumber(rest, { words })`.
+  `number` (integer) keeps its meaning — the reading-order counter.
+- **Behavior:** `mapToStructureChapters` keeps `body` / `poem` (no longer
+  collapsed into `chapter`). In v4 `create.js` still maps `body` to a
+  `chapter`, but `buildSegmentIntro` returns null for it: text without
+  structure gets no title card (ADR §1 item 8).
+- **Behavior:** `parts[].name` is the full part line as in the book
+  ("Часть первая", was "первая"). New part fields: `label`, `number_text`,
+  `title`, `header_line`, `start_offset` (offset in the source text, as
+  segments), `first_segment_index`. New export `buildParts(partSegs, segments)`.
+- AI merge: keeps the LLM's `number_text` only when it is written verbatim in
+  the anchored line (else parses the line); `number` is still renumbered 1..N,
+  `number_text` never. Parts: LLM part elements, LLM `parts[]` anchored to a
+  line, and deterministic parts all keep their position; the merge no longer
+  drops deterministic parts. Base boundaries are anchored by offset (same
+  "Глава 1" text in two parts no longer maps to the first line). `label` is
+  the book's own word or null (no invented "Глава" for "1. Земля").
+- Structure prompt (`structureTask.buildMessages`): asks for `number_text`
+  verbatim and part lines as `kind: "part"` + `parts[].header_line`.
+- `has_prologue` / `has_epilogue` unchanged (removed in step 2).
+
 ## 0.3.2 (2026-12-01, unpublished)
 
 A passport is the permanent look (animastor-docs `architecture/VBOOK_FORMAT_V4.md`

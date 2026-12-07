@@ -41,11 +41,14 @@ bare narrative paragraph must NOT be forced into a structure.
   "author": { "text": "С.А. Хабаров", "candidate_id": "c1", "confidence": 0.7 },
   "has_prologue": true,
   "has_epilogue": false,
-  "parts": [],
+  "parts": [
+    { "header_line": "Часть первая", "number_text": "первая", "title": null, "candidate_id": "c4" }
+  ],
   "elements": [
-    { "candidate_id": "c3", "kind": "prologue", "title": "Мир на переломе эпох", "number": null, "confidence": 0.95 },
-    { "candidate_id": "c5", "kind": "chapter", "title": "Земля", "number": 1, "confidence": 0.98 },
-    { "candidate_id": "c9", "kind": "chapter", "title": "Первый полёт", "number": 2, "confidence": 0.98 }
+    { "candidate_id": "c3", "kind": "prologue", "title": "Мир на переломе эпох", "number": null, "number_text": null, "confidence": 0.95 },
+    { "candidate_id": "c4", "kind": "part", "title": null, "number": null, "number_text": "первая", "confidence": 0.95 },
+    { "candidate_id": "c5", "kind": "chapter", "title": "Земля", "number": 1, "number_text": "1", "confidence": 0.98 },
+    { "candidate_id": "c9", "kind": "chapter", "title": "Первый полёт", "number": 2, "number_text": "II", "confidence": 0.98 }
   ],
   "country": null,
   "epoch": null
@@ -71,7 +74,13 @@ bare narrative paragraph must NOT be forced into a structure.
   not an author.
 - **has_prologue / has_epilogue** — true only if the corresponding element
   was actually found.
-- **parts** — part/section headers (e.g. "ЧАСТЬ ПЕРВАЯ") with their order.
+- **parts** — part/section headers (e.g. "ЧАСТЬ ПЕРВАЯ"), in reading order.
+  For each part give `header_line` — the part line VERBATIM as in the text
+  ("ЧАСТЬ ПЕРВАЯ", not "первая"), `number_text` (see rule 3), `title` if the
+  part has its own name, and its `candidate_id`. Also classify the same line
+  as an element with `kind: "part"` — that is how the program knows where
+  the part starts. A chapter heading right below a part heading ("Часть
+  первая" + "Глава 1") is a SEPARATE chapter element, never the part's title.
 - **elements** — one entry per candidate you classify. `kind` is one of:
   - `chapter` — a real chapter heading (number + optional title)
   - `prologue` / `epilogue` / `introduction` / `preface` / `afterword` / `appendix` / `part`
@@ -89,7 +98,13 @@ bare narrative paragraph must NOT be forced into a structure.
 2. **title** in an element = the chapter/prologue title WITHOUT the structural
    word ("Глава", "Chapter", "Пролог", "Prologue", ...) and WITHOUT the number:
    `"Земля"`, not `"Глава 1. Земля"`.
-3. **number** = integer chapter number, or `null` for prologue/epilogue/parts.
+3. **number_text** = the chapter/part number EXACTLY as written in the line:
+   `"3"`, `"III"`, `"первая"`, `"Первая"`, `"one"`. Copy it, do not convert
+   ("III" stays "III", "первая" stays "первая") and do not renumber: if
+   chapter numbers restart in every part, the second part starts again from
+   its own "1". `null` when the line has no number (prologue, epilogue,
+   preface, an unnumbered chapter).
+   **number** = integer chapter number, or `null` for prologue/epilogue/parts.
 4. **confidence** 0.0–1.0: answers below 0.5 are treated as `reject`.
 5. Do not invent a title/author for a document that starts directly with prose,
    a poem, or a few sentences.

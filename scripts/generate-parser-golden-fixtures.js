@@ -1,12 +1,13 @@
 // One-off generator: emits golden fixtures from the REAL deterministic
 // detector (structure-detector.buildDeterministicMap) + the C13 legacy
 // projection. Run: node scripts/generate-parser-golden-fixtures.js
-// The output is committed; re-run only when the contract version bumps.
+// The output is committed; re-run only when the contract version bumps or
+// the contract gains fields (v5 step 1: numberText, positioned parts).
 const fs = require('fs');
 const path = require('path');
 
 const { buildDeterministicMap } = require('../backend/src/services/structure-detector');
-const { mapToLegacyChapters } = require('../packages/animastor-vbook-runtime/src/contracts/legacy-projection');
+const { mapToLegacyChapters } = require('../packages/animastor-parser/src/contracts/legacy-projection');
 
 const prose = (t) => t.repeat(3);
 
@@ -89,6 +90,50 @@ const FIXTURES = [
             'Chapter 2. Arrival',
             '',
             prose('By the time the letter reached him, the road home had already changed its shape, and the house at the end of it no longer waited for anyone. '),
+        ].join('\n'),
+    },
+    {
+        name: 'parts-ru',
+        description: 'v5 step 1: two parts; chapter numbering restarts in part 2; the first chapter of each part keeps its own segment; parts carry their position.',
+        text: [
+            'Мастер и Маргарита',
+            '',
+            'Часть первая',
+            '',
+            'Глава 1. Никогда не разговаривайте',
+            '',
+            prose('Однажды весною, в час небывало жаркого заката, в Москве, на Патриарших прудах, появились два гражданина. '),
+            '',
+            'Глава 2. Понтий Пилат',
+            '',
+            prose('В белом плаще с кровавым подбоем, шаркающей кавалерийской походкой, вышел прокуратор Иудеи. '),
+            '',
+            'ЧАСТЬ ВТОРАЯ',
+            '',
+            'Глава 1. Маргарита',
+            '',
+            prose('За мной, читатель! Кто сказал тебе, что нет на свете настоящей, верной, вечной любви? '),
+        ].join('\n'),
+    },
+    {
+        name: 'number-forms-ru',
+        description: 'v5 step 1: chapter numbers as written — word, Roman, Arabic, and an unnumbered chapter (numberText null).',
+        text: [
+            'Глава первая. Земля',
+            '',
+            prose('Юра, инженер по искусственному интеллекту, всё чаще замечал странный парадокс. '),
+            '',
+            'Глава II. Полёт',
+            '',
+            prose('Пока большинство людей спорило о будущем, небольшая группа инженеров начала его строить. '),
+            '',
+            'Глава 3',
+            '',
+            prose('Прошли годы. Кольцевая станция превратилась в живой научный город. '),
+            '',
+            'Глава без номера',
+            '',
+            prose('Город встретил новый рассвет, и никто уже не помнил, с чего всё началось. '),
         ].join('\n'),
     },
 ];

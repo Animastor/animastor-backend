@@ -30,11 +30,28 @@ function stripStructureFromText(sourceText, structure) {
             continue;
         }
 
+        // Part header: cut by header_line (the full line as in the book, v5
+        // step 1). `name` is the fallback for older structures, where it held
+        // only the number word ("первая") and never matched a real line.
+        let isPartLine = false;
         for (const part of structure.parts || []) {
-            if (line === (part.name || '').trim()) {
-                linesToRemove.add(i);
+            const hl = String(part.header_line || part.name || '').trim();
+            if (!hl) continue;
+            if (hl.split('\n').some(p => p.trim() && line === p.trim())) {
+                isPartLine = true;
                 break;
             }
+            // Separate part title line ("ЧАСТЬ ПЕРВАЯ" + "ДОРОГА"), same rule as
+            // chapter titles below.
+            const partTitle = String(part.title || '').trim();
+            if (partTitle.length > 2 && line === partTitle) {
+                isPartLine = true;
+                break;
+            }
+        }
+        if (isPartLine) {
+            linesToRemove.add(i);
+            continue;
         }
 
         for (const ch of structure.chapters || []) {

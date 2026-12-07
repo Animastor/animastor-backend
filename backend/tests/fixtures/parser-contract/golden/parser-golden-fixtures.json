@@ -18,6 +18,7 @@
             "label": "Глава",
             "title": "Начало",
             "number": 1,
+            "numberText": "1",
             "headerLine": "Глава 1. Начало",
             "startOffset": 0,
             "endOffset": 491,
@@ -56,6 +57,7 @@
             "label": "Глава",
             "title": "Земля",
             "number": 1,
+            "numberText": "1",
             "headerLine": "Глава 1. Земля",
             "startOffset": 0,
             "endOffset": 510,
@@ -66,6 +68,7 @@
             "label": "Глава",
             "title": "Первый полёт",
             "number": 2,
+            "numberText": "2",
             "headerLine": "Глава 2. Первый полёт",
             "startOffset": 510,
             "endOffset": 1024,
@@ -76,6 +79,7 @@
             "label": "Глава",
             "title": "Процветание",
             "number": 3,
+            "numberText": "3",
             "headerLine": "Глава 3. Процветание",
             "startOffset": 1024,
             "endOffset": 1454,
@@ -144,6 +148,7 @@
             "label": "Пролог",
             "title": "Мир на переломе эпох",
             "number": null,
+            "numberText": null,
             "headerLine": "Пролог. Мир на переломе эпох",
             "startOffset": 40,
             "endOffset": 618,
@@ -154,6 +159,7 @@
             "label": "Глава",
             "title": "Земля",
             "number": 1,
+            "numberText": "1",
             "headerLine": "Глава 1. Земля",
             "startOffset": 618,
             "endOffset": 1128,
@@ -164,6 +170,7 @@
             "label": "Глава",
             "title": "Первый полёт",
             "number": 2,
+            "numberText": "2",
             "headerLine": "Глава 2. Первый полёт",
             "startOffset": 1128,
             "endOffset": 1516,
@@ -174,6 +181,7 @@
             "label": "Эпилог",
             "title": "Новый рассвет",
             "number": null,
+            "numberText": null,
             "headerLine": "Эпилог. Новый рассвет",
             "startOffset": 1516,
             "endOffset": 1836,
@@ -245,6 +253,7 @@
             "label": null,
             "title": null,
             "number": null,
+            "numberText": null,
             "headerLine": null,
             "startOffset": 0,
             "endOffset": 429,
@@ -287,6 +296,7 @@
             "label": null,
             "title": null,
             "number": null,
+            "numberText": null,
             "headerLine": null,
             "startOffset": 27,
             "endOffset": 455,
@@ -333,6 +343,7 @@
             "label": "Chapter",
             "title": "Departure",
             "number": 1,
+            "numberText": "1",
             "headerLine": "Chapter 1. Departure",
             "startOffset": 32,
             "endOffset": 512,
@@ -343,6 +354,7 @@
             "label": "Chapter",
             "title": "Arrival",
             "number": 2,
+            "numberText": "2",
             "headerLine": "Chapter 2. Arrival",
             "startOffset": 512,
             "endOffset": 955,
@@ -373,6 +385,219 @@
           "startOffset": 512,
           "endOffset": 955,
           "length": 443
+        }
+      ]
+    },
+    {
+      "name": "parts-ru",
+      "description": "v5 step 1: two parts; chapter numbering restarts in part 2; the first chapter of each part keeps its own segment; parts carry their position.",
+      "text": "Мастер и Маргарита\n\nЧасть первая\n\nГлава 1. Никогда не разговаривайте\n\nОднажды весною, в час небывало жаркого заката, в Москве, на Патриарших прудах, появились два гражданина. Однажды весною, в час небывало жаркого заката, в Москве, на Патриарших прудах, появились два гражданина. Однажды весною, в час небывало жаркого заката, в Москве, на Патриарших прудах, появились два гражданина. \n\nГлава 2. Понтий Пилат\n\nВ белом плаще с кровавым подбоем, шаркающей кавалерийской походкой, вышел прокуратор Иудеи. В белом плаще с кровавым подбоем, шаркающей кавалерийской походкой, вышел прокуратор Иудеи. В белом плаще с кровавым подбоем, шаркающей кавалерийской походкой, вышел прокуратор Иудеи. \n\nЧАСТЬ ВТОРАЯ\n\nГлава 1. Маргарита\n\nЗа мной, читатель! Кто сказал тебе, что нет на свете настоящей, верной, вечной любви? За мной, читатель! Кто сказал тебе, что нет на свете настоящей, верной, вечной любви? За мной, читатель! Кто сказал тебе, что нет на свете настоящей, верной, вечной любви? ",
+      "expectedMap": {
+        "title": {
+          "text": "Мастер и Маргарита",
+          "source": "detect",
+          "candidateId": "c0"
+        },
+        "author": null,
+        "hasPrologue": false,
+        "hasEpilogue": false,
+        "parts": [
+          {
+            "name": "Часть первая",
+            "order": 1,
+            "label": "Часть",
+            "number_text": "первая",
+            "title": null,
+            "header_line": "Часть первая",
+            "start_offset": 20,
+            "first_segment_index": 0
+          },
+          {
+            "name": "ЧАСТЬ ВТОРАЯ",
+            "order": 2,
+            "label": "ЧАСТЬ",
+            "number_text": "ВТОРАЯ",
+            "title": null,
+            "header_line": "ЧАСТЬ ВТОРАЯ",
+            "start_offset": 688,
+            "first_segment_index": 2
+          }
+        ],
+        "segments": [
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "Никогда не разговаривайте",
+            "number": 1,
+            "numberText": "1",
+            "headerLine": "Глава 1. Никогда не разговаривайте",
+            "startOffset": 34,
+            "endOffset": 387,
+            "source": "detect"
+          },
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "Понтий Пилат",
+            "number": 2,
+            "numberText": "2",
+            "headerLine": "Глава 2. Понтий Пилат",
+            "startOffset": 387,
+            "endOffset": 688,
+            "source": "detect"
+          },
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "Маргарита",
+            "number": 3,
+            "numberText": "1",
+            "headerLine": "Глава 1. Маргарита",
+            "startOffset": 702,
+            "endOffset": 980,
+            "source": "detect"
+          }
+        ],
+        "source": "detect"
+      },
+      "expectedLegacyChapters": [
+        {
+          "title": "Никогда не разговаривайте",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 1,
+          "startLine": 4,
+          "endLine": 8,
+          "startOffset": 34,
+          "endOffset": 387,
+          "length": 353
+        },
+        {
+          "title": "Понтий Пилат",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 2,
+          "startLine": 8,
+          "endLine": 12,
+          "startOffset": 387,
+          "endOffset": 688,
+          "length": 301
+        },
+        {
+          "title": "Маргарита",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 3,
+          "startLine": 14,
+          "endLine": 16,
+          "startOffset": 702,
+          "endOffset": 980,
+          "length": 278
+        }
+      ]
+    },
+    {
+      "name": "number-forms-ru",
+      "description": "v5 step 1: chapter numbers as written — word, Roman, Arabic, and an unnumbered chapter (numberText null).",
+      "text": "Глава первая. Земля\n\nЮра, инженер по искусственному интеллекту, всё чаще замечал странный парадокс. Юра, инженер по искусственному интеллекту, всё чаще замечал странный парадокс. Юра, инженер по искусственному интеллекту, всё чаще замечал странный парадокс. \n\nГлава II. Полёт\n\nПока большинство людей спорило о будущем, небольшая группа инженеров начала его строить. Пока большинство людей спорило о будущем, небольшая группа инженеров начала его строить. Пока большинство людей спорило о будущем, небольшая группа инженеров начала его строить. \n\nГлава 3\n\nПрошли годы. Кольцевая станция превратилась в живой научный город. Прошли годы. Кольцевая станция превратилась в живой научный город. Прошли годы. Кольцевая станция превратилась в живой научный город. \n\nГлава без номера\n\nГород встретил новый рассвет, и никто уже не помнил, с чего всё началось. Город встретил новый рассвет, и никто уже не помнил, с чего всё началось. Город встретил новый рассвет, и никто уже не помнил, с чего всё началось. ",
+      "expectedMap": {
+        "title": null,
+        "author": null,
+        "hasPrologue": false,
+        "hasEpilogue": false,
+        "parts": [],
+        "segments": [
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "Земля",
+            "number": 1,
+            "numberText": "первая",
+            "headerLine": "Глава первая. Земля",
+            "startOffset": 0,
+            "endOffset": 260,
+            "source": "detect"
+          },
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "Полёт",
+            "number": 2,
+            "numberText": "II",
+            "headerLine": "Глава II. Полёт",
+            "startOffset": 260,
+            "endOffset": 546,
+            "source": "detect"
+          },
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": null,
+            "number": 3,
+            "numberText": "3",
+            "headerLine": "Глава 3",
+            "startOffset": 546,
+            "endOffset": 758,
+            "source": "detect"
+          },
+          {
+            "type": "chapter",
+            "label": "Глава",
+            "title": "без номера",
+            "number": 4,
+            "numberText": null,
+            "headerLine": "Глава без номера",
+            "startOffset": 758,
+            "endOffset": 998,
+            "source": "detect"
+          }
+        ],
+        "source": "detect"
+      },
+      "expectedLegacyChapters": [
+        {
+          "title": "Земля",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 1,
+          "startLine": 0,
+          "endLine": 4,
+          "startOffset": 0,
+          "endOffset": 260,
+          "length": 260
+        },
+        {
+          "title": "Полёт",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 2,
+          "startLine": 4,
+          "endLine": 8,
+          "startOffset": 260,
+          "endOffset": 546,
+          "length": 286
+        },
+        {
+          "title": "Глава",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 3,
+          "startLine": 8,
+          "endLine": 12,
+          "startOffset": 546,
+          "endOffset": 758,
+          "length": 212
+        },
+        {
+          "title": "без номера",
+          "type": "chapter",
+          "label": "Глава",
+          "number": 4,
+          "startLine": 12,
+          "endLine": 14,
+          "startOffset": 758,
+          "endOffset": 998,
+          "length": 240
         }
       ]
     }

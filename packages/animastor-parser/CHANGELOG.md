@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2 (2026-12-06, unpublished)
+
+VBook v5, step 1 (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §7).
+Additive contract change — `PARSER_CONTRACT_VERSION` stays 1; old maps stay valid.
+Patch, not minor: `@animastor/vbook-runtime` 0.8.x depends on `^0.1.0`; a 0.2.0
+would install a second, unbound parser copy under vbook-runtime.
+
+- `validateParserSegment`: optional `numberText` (string or null) — the
+  chapter number as written in the book.
+- `validateParserResult`: optional part fields `label`, `number_text`,
+  `title`, `header_line` (string or null), `start_offset` (integer within the
+  source text, or null), `first_segment_index` (index into `segments`, or
+  null). New error codes `INVALID_PART_FIELD`, `INVALID_PART_OFFSET`,
+  `INVALID_PART_SEGMENT_INDEX`. New typedef `ParserPart`.
+- Legacy chapter DTO (`legacy-projection.js`, `splitIntoChapters`) unchanged.
+
 ## 0.1.1 (2026-09-26)
 
 Text-ingest analysis tier adopted from the Animastor host
