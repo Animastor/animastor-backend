@@ -71,4 +71,22 @@ describe('VBook 5 step 4 — progress labels', () => {
         expect(c.labels).to.include({ chapter_label: null, scene_label: 'Обложка', scene_count: 1 });
         expect(c.scenes[0].label).to.equal('Обложка');
     });
+
+    it('by_layer.items: scenes and pages apart; an item is done when all its jobs are', async () => {
+        const ch = loaded.chapters[2];
+        const part = loaded.book.structure.parts[0];
+        const cmd = command({ level: 'chapter', chapter_id: ch.chapter_id }, []);
+        cmd.scenes = [
+            { chapter_id: '_pages', scene_id: part.title_page.page_id, layer: 'audio', done: 1 },
+            { chapter_id: '_pages', scene_id: ch.title_page.page_id, layer: 'audio', queued: 1 },
+            { chapter_id: ch.chapter_id, scene_id: ch.scenes[0].scene_id, layer: 'audio', done: 2 },
+            { chapter_id: ch.chapter_id, scene_id: ch.scenes[1].scene_id, layer: 'audio', done: 1, running: 1 },
+            { chapter_id: '_voices', scene_id: 'narrator', layer: 'audio', running: 1 },
+        ];
+        const c = await run(cmd);
+        expect(c.by_layer.audio.items).to.deep.equal({ scenes: { done: 1, total: 2 }, pages: { done: 1, total: 2 } });
+        cmd.status = 'done';
+        const d = await run(cmd);
+        expect(d.by_layer.audio.items).to.deep.equal({ scenes: { done: 2, total: 2 }, pages: { done: 2, total: 2 } });
+    });
 });

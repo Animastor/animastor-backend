@@ -92,6 +92,25 @@ function layerCounts(c, layer) {
     return { ready, total, percent: done ? 100 : Math.round(ready * 100 / Math.max(1, total)), scenes: scenes.length };
 }
 
+/**
+ * Scenes and pages of one layer apart (VBOOK_FORMAT_V5 §5, step 4b): «22 audio»
+ * of a book with 12 scenes and 10 pages reads as { scenes: 12, pages: 10 }.
+ * An item (a scene or a page) is done when all its jobs are done; a finished
+ * command counts every item done.
+ */
+function itemCounts(c, layer) {
+    const out = { scenes: { done: 0, total: 0 }, pages: { done: 0, total: 0 } };
+    const finished = c.status === 'done';
+    for (const s of c.scenes) {
+        if (s.layer !== layer || s.chapter_id === VOICES_CHAPTER) continue;
+        const bucket = s.chapter_id === PAGES_CHAPTER ? out.pages : out.scenes;
+        bucket.total++;
+        const open = (s.queued || 0) + (s.running || 0) + (s.failed || 0) + (s.cancelled || 0) + (s.retrying || 0);
+        if (finished || (open === 0 && (s.done || 0) > 0)) bucket.done++;
+    }
+    return out;
+}
+
 function sceneOf(scope) {
     if (!scope) return { chapter_id: null, scene_id: null };
     if (scope.level === 'scenes') return { chapter_id: null, scene_id: Array.isArray(scope.scene_ids) ? scope.scene_ids[0] || null : null };
@@ -124,7 +143,7 @@ function createProgressAdapter({ orch, book = null }) {
             const chapterId = at.chapter_id || findChapter(at.scene_id);
             const lab = labelsOf(bookLab, chapterId, scope.level === 'chapter' ? null : at.scene_id);
             const byLayer = {};
-            for (const layer of c.layers) byLayer[layer] = { ...pick(c.by_layer[layer]), ...layerCounts(c, layer) };
+            for (const layer of c.layers) byLayer[layer] = { ...pick(c.by_layer[layer]), ...layerCounts(c, layer), items: itemCounts(c, layer) };
             return {
                 command_id: c.command_id,
                 kind: c.kind,
