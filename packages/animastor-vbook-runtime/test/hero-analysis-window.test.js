@@ -272,7 +272,7 @@ describe('the analysis writes heroes (step 2)', () => {
         function twoWindows({ between } = {}) {
             const first = firstWindow();
             if (between) between(first);
-            const second = lazyBook.appendToBook(first.bookId, windowTwo(), { chapterIndex: 1, chapterTitle: 'Дорога' });
+            const second = lazyBook.appendToBook(first.bookId, windowTwo(), { segmentIndex: 1, chapterTitle: 'Дорога' });
             return { ...first, second };
         }
 
@@ -330,7 +330,7 @@ describe('the analysis writes heroes (step 2)', () => {
             w.characters = [{ id: 'Юра', name: 'Юра Живаго', appearance: 'a tired man', clothes: 'grey coat' }];
             w.mentions = {};
             w.scenes[0].characters_present = ['Юра'];
-            const second = lazyBook.appendToBook(first.bookId, w, { chapterIndex: 1, chapterTitle: 'Дорога' });
+            const second = lazyBook.appendToBook(first.bookId, w, { segmentIndex: 1, chapterTitle: 'Дорога' });
             expect(second.newHeroes).to.deep.equal([]);
             expect(heroFiles(first.bookId)).to.not.include('yura_2.json');
             expect(hero(first.bookId, 'yura').aliases).to.deep.equal(['Юрий', 'Юрка', 'доктор', 'Юра Живаго']);
@@ -381,7 +381,7 @@ describe('the analysis writes heroes (step 2)', () => {
             const dir = path.join(first.dir, 'characters');
             const inode = (name) => fs.statSync(path.join(dir, name)).ino;
             const before = { anna: inode('anna_sergeevna.json'), book: inode('book_2.json'), narrator: inode('narrator.json') };
-            lazyBook.appendToBook(first.bookId, windowTwo(), { chapterIndex: 1, chapterTitle: 'Дорога' });
+            lazyBook.appendToBook(first.bookId, windowTwo(), { segmentIndex: 1, chapterTitle: 'Дорога' });
             // an atomic write replaces the inode — these three were not written at all
             expect({ anna: inode('anna_sergeevna.json'), book: inode('book_2.json'), narrator: inode('narrator.json') }).to.deep.equal(before);
         });
@@ -428,7 +428,7 @@ describe('the analysis writes heroes (step 2)', () => {
             const first = firstWindow();
             const snapshot = () => heroFiles(first.bookId).map((n) => [n, fs.readFileSync(path.join(first.dir, 'characters', n), 'utf8')]);
             const before = snapshot();
-            const again = lazyBook.appendToBook(first.bookId, windowOne(), { chapterIndex: 1, chapterTitle: 'Повтор' });
+            const again = lazyBook.appendToBook(first.bookId, windowOne(), { segmentIndex: 1, chapterTitle: 'Повтор' });
             expect(snapshot()).to.deep.equal(before);
             expect(again.newHeroes).to.deep.equal([]);
             expect(again.heroIdMap).to.deep.equal({ 'Юра': 'yura', 'Анна Сергеевна': 'anna_sergeevna', 'Женщина в будочке': 'zhenshchina_v_budochke', book: 'book_2' });
@@ -454,7 +454,7 @@ describe('the analysis writes heroes (step 2)', () => {
         it('the comparison is with the RESOLVED look: under a chapter look the look\'s tokens are "current"', () => {
             const first = firstWindow();
             const book = vbook.loadBook(first.bookId);
-            const chapter = book.chapters.find((c) => c.chapter_index === 0);
+            const chapter = book.chapters.find((c) => c.segment_index === 0);
             vbook.characterStore.updateCharacter(first.dir, 'yura', (h) => ({ ...h, looks: [{ id: 'coat', label: 'В пальто', fields: { video_tokens: ['man', 'grey coat'] } }] }));
             chapter.looks = { yura: 'coat' };
             vbook.saveBookBundle({ ...vbook.loadBook(first.bookId), chapters: book.chapters.map((c) => (c.chapter_id === chapter.chapter_id ? chapter : c)) });
@@ -464,7 +464,7 @@ describe('the analysis writes heroes (step 2)', () => {
                 scene('Тот же облик', { characters_present: ['yura'], look_patch: { yura: { video_tokens: ['man', 'grey coat'] } } }),
                 scene('Базовые токены поверх облика', { characters_present: ['yura'], look_patch: { yura: { video_tokens: ['man', 'dark hair'] } } }),
             ];
-            lazyBook.appendToBook(first.bookId, w, { chapterIndex: 0 });
+            lazyBook.appendToBook(first.bookId, w, { segmentIndex: 0 });
             expect(sceneByTitle(first.bookId, 'Тот же облик')).to.not.have.property('look_patch');
             // the base tokens DIFFER from what the chapter look gives → they are a real override here
             expect(sceneByTitle(first.bookId, 'Базовые токены поверх облика').look_patch).to.deep.equal({ yura: { video_tokens: ['man', 'dark hair'] } });

@@ -121,7 +121,7 @@ describe('draft lifecycle → bundle round-trip (standalone boot smoke)', () => 
     it('createDraftBook writes manifest + book.json with detected language', () => {
         const draft = lazyBook.createDraftBook(STUB_TEXT, lazyBook.SourceType.TXT, 'probe.txt');
         bookId = draft.bookId;
-        expect(draft.manifest.vbook_version).to.equal(4);
+        expect(draft.manifest.vbook_version).to.equal(5);
         expect(draft.manifest.state).to.equal(lazyBook.BookState.RAW_IMPORTED);
         const meta = JSON.parse(fs.readFileSync(lazyBook.getBookMetaPath(lazyBook.getBookDir(bookId)), 'utf8'));
         expect(meta.language).to.be.a('string').with.lengthOf(2);
@@ -136,11 +136,10 @@ describe('draft lifecycle → bundle round-trip (standalone boot smoke)', () => 
         expect(chapters[chapters.length - 1].endOffset).to.equal(STUB_TEXT.length);
     });
 
-    it('lazyParseNextWindow materializes a draft window', function () {
-            this.timeout(5000);
-            this.retries(0);
-        const win = lazyBook.lazyParseNextWindow(bookId, { maxScenes: 2 });
-        expect(win).to.exist;
+    it('the lazy-parse path is gone (VBOOK_FORMAT_V5 §9)', () => {
+        expect(lazyBook.lazyParseNextWindow).to.equal(undefined);
+        expect(lazyBook.lazyParseChapter).to.equal(undefined);
+        expect(() => require('@animastor/vbook-runtime/lazy-book/parse')).to.throw();
     });
 
     it('updateBookState persists the state machine', () => {
@@ -209,7 +208,7 @@ describe('Book Model facade (C2 internal-v1)', () => {
 describe('bundle-validator (C1 guard)', () => {
     it('validates a canonical bundle object (no errors) and rejects a broken manifest', () => {
         const good = {
-            manifest: { book_id: 'roundtrip-ok', vbook_version: 4 },
+            manifest: { book_id: 'roundtrip-ok', vbook_version: 5 },
             book: { book_id: 'roundtrip-ok', structure: { chapters_order: [] } },
             heroes: [{ schema: 'animastor.character/1', id: 'narrator', role: 'narrator' }],
             hero_issues: [],

@@ -19,18 +19,8 @@ function updateBookMetadata(bookDir, updates) {
         changed = true;
     }
     if (updates.structure) {
-        if (updates.structure.has_prologue !== undefined) {
-            bookMeta.structure.has_prologue = updates.structure.has_prologue;
-            changed = true;
-        }
-        if (updates.structure.has_epilogue !== undefined) {
-            bookMeta.structure.has_epilogue = updates.structure.has_epilogue;
-            changed = true;
-        }
-        if (updates.structure.parts) {
-            bookMeta.structure.parts = updates.structure.parts;
-            changed = true;
-        }
+        // VBook 5: has_prologue / has_epilogue are gone (V5 решение 10) and
+        // structure.parts (with part_id and pages) is written by create.js.
         if (updates.structure.chapters) {
             bookMeta.structure.chapters = updates.structure.chapters;
             changed = true;

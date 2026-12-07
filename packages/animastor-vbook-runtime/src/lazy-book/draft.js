@@ -90,8 +90,9 @@ function createDraftBook(sourceText, sourceType, title) {
         title: title || 'Imported Book',
         author: null,
         language: null,
+        cover: null,
         structure: {
-            has_prologue: false,
+            parts: [],
             chapters_order: [],
             characters_order: [NARRATOR_ID],
         },
@@ -102,7 +103,6 @@ function createDraftBook(sourceText, sourceType, title) {
             iu: { character_binding: true },
         },
         transitions: {
-            chapter_intro_style: 'soviet_book_page',
             default_transition: 'cut',
             soft_transition: 'fade',
         },

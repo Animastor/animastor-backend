@@ -17,7 +17,7 @@
 //     - Book bundle / VBook content on disk: manifest.json, book.json,
 //       bible.json, locations.json, behaviour.json, characters/<id>.json,
 //       chapters/*.json (chapters, scenes, assets references and other
-//       canonical book data) — VBook 4, architecture/VBOOK_FORMAT_V4.md.
+//       canonical book data) — VBook 5, architecture/VBOOK_FORMAT_V5.md.
 //
 //   Identity / ownership (PostgreSQL — primary, NOT part of the model):
 //     - book identity as an owned resource, ownership, workspace relation,
@@ -45,7 +45,7 @@
 //       identity = manifest.book_id from the one canonical manifest.json.
 //     - Errors: BookModelError with a stable `code` for invalid input
 //       (INVALID_BOOK_ID, INVALID_MODE) and for a book that exists but is
-//       not VBook 4 (UNSUPPORTED_VBOOK_VERSION — VBOOK_FORMAT_V4 §9; hosts
+//       not VBook 5 (UNSUPPORTED_VBOOK_VERSION — VBOOK_FORMAT_V5 решение 12; hosts
 //       answer 409); `null` ONLY when the book does not exist; other
 //       loader-internal failures still resolve to null, as before.
 

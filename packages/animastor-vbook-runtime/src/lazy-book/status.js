@@ -57,14 +57,16 @@ function getChaptersSummary(bookId) {
     const allChapters = d.sourceText ? splitIntoChapters(d.sourceText) : [];
 
     const chapters = allChapters.map((ch, i) => {
-        const parsed = d.chapters.find(c => c.chapter_index === i);
+        // v5: segment_index (the former chapter_index). Legacy splitter index —
+        // the same numbering only when the detector and splitIntoChapters agree.
+        const parsed = d.chapters.find(c => c.segment_index === i);
         return {
             index: i,
             title: ch.title,
             startLine: ch.startLine,
             endLine: ch.endLine,
             status: parsed ? SceneStatus.PARSED : SceneStatus.NOT_PARSED,
-            chapterId: parsed ? parsed.chapter : null,
+            chapterId: parsed ? parsed.chapter_id : null,
             sceneCount: parsed ? (parsed.scenes ? parsed.scenes.length : 0) : null,
             sceneTitles: parsed ? (parsed.scenes || []).map(s => s.scene_title || `Scene ${s.scene_id}`) : [],
         };

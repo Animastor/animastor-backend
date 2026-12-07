@@ -6,10 +6,10 @@
 //
 // Sub-modules:
 //   draft.js        - createDraftBook, loadDraftBook, updateBookState
-//   parse.js        - lazyParseNextWindow, lazyParseChapter
 //   status.js       - getBookStatus, getChaptersSummary
 //   create.js       - createFromAnalysis, appendToBook, createOrAppendScenes
-//   chapter-utils.js - createChapterIntroScene, createCoverChapter, saveCoverChapter, extractSceneTitle, isGenericSceneTitle
+//   chapter-utils.js - chapter files by segment_index, chapters_order insertion, extractSceneTitle, isGenericSceneTitle
+//   (pages — cover, part title, epigraph, chapter title — are ../pages.cjs; VBook 5)
 //   appearance.js   - fragmentAppearanceForVideo, extractClothing, sanitizeVideoTokens, tokensToString
 //   metadata.js     - updateBookMetadata
 //   constants.js    - BookState, SceneStatus, SourceType, UnitType, DEFAULT_WINDOW_SIZE (existing)
@@ -20,7 +20,6 @@ const { BookState, SceneStatus, SourceType, UnitType, DEFAULT_WINDOW_SIZE } = re
 
 // Re-export everything from sub-modules
 const draftModule = require('./draft');
-const parseModule = require('./parse');
 const statusModule = require('./status');
 const createModule = require('./create');
 const chapterUtilsModule = require('./chapter-utils');
@@ -61,10 +60,6 @@ module.exports = {
     loadDraftBook: draftModule.loadDraftBook,
     updateBookState: draftModule.updateBookState,
 
-    // Parse (lazyParseNextWindow, lazyParseChapter)
-    lazyParseNextWindow: parseModule.lazyParseNextWindow,
-    lazyParseChapter: parseModule.lazyParseChapter,
-
     // Status (getBookStatus, getChaptersSummary)
     getBookStatus: statusModule.getBookStatus,
     getChaptersSummary: statusModule.getChaptersSummary,
@@ -75,10 +70,6 @@ module.exports = {
     createOrAppendScenes: createModule.createOrAppendScenes,
 
     // Chapter utilities
-    createChapterIntroScene: chapterUtilsModule.createChapterIntroScene,
-    createCoverChapter: chapterUtilsModule.createCoverChapter,
-    saveCoverChapter: chapterUtilsModule.saveCoverChapter,
-    buildSegmentIntro: chapterUtilsModule.buildSegmentIntro,
     extractSceneTitle: chapterUtilsModule.extractSceneTitle,
     isGenericSceneTitle: chapterUtilsModule.isGenericSceneTitle,
 

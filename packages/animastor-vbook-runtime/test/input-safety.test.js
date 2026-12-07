@@ -67,7 +67,7 @@ const YURA = { schema: 'animastor.character/1', id: 'yura', name: 'Юра', pass
 function validFiles(bookId = 'safety_book_1') {
     const chapter = { chapter_id: CH, scenes: [] };
     return [
-        { name: 'manifest.json', data: JSON.stringify({ vbook_version: 4, book_id: bookId, build_id: 'build_' + bookId }) },
+        { name: 'manifest.json', data: JSON.stringify({ vbook_version: 5, book_id: bookId, build_id: 'build_' + bookId }) },
         { name: 'book.json', data: JSON.stringify({ book_id: bookId, structure: { chapters_order: [`${CH}.json`] } }) },
         { name: 'behaviour.json', data: JSON.stringify({ schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [] }) },
         { name: 'characters/narrator.json', data: JSON.stringify(NARRATOR) },
@@ -170,7 +170,7 @@ describe('vbook-runtime input safety', () => {
         });
         it('refuses manifest.build_id outside the grammar', () => {
             const files = validFiles();
-            files[0].data = JSON.stringify({ vbook_version: 4, book_id: 'safety_book_1', build_id: '../../x' });
+            files[0].data = JSON.stringify({ vbook_version: 5, book_id: 'safety_book_1', build_id: '../../x' });
             const extracted = vbook.extractBookBundle(rawZip(files), { log: () => {} });
             expect(() => vbook.buildBookFromBundle(extracted)).to.throw(/invalid build id/);
         });
@@ -202,8 +202,8 @@ describe('vbook-runtime input safety', () => {
     });
 
     // ── VBook 4 (VBOOK_FORMAT_V4 §3, §9, §10.3) ──────────────────────────
-    describe('VBook 4 archive rules (disk unchanged after every refusal)', () => {
-        it('a healthy v4 archive builds the model with heroes and no 3.1 maps', () => {
+    describe('VBook 5 archive rules (disk unchanged after every refusal)', () => {
+        it('a healthy v5 archive builds the model with heroes and no 3.1 maps', () => {
             const book = build(validFiles());
             expect(Object.keys(book).sort()).to.deep.equal(['behaviour', 'bible', 'book', 'chapters', 'hero_issues', 'heroes', 'locations', 'manifest']);
             expect(book.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'yura']);
@@ -233,7 +233,7 @@ describe('vbook-runtime input safety', () => {
             expect(() => build(prefixedOrder)).to.throw(/chapter file name/);
         });
 
-        for (const version of ['3.1', '3.0', 3, '', null, undefined, '5', 5, '4a', 4.5, [4], { v: 4 }]) {
+        for (const version of ['3.1', '3.0', 3, 4, '4', '4.0', '4.12', '', null, undefined, '6', 6, '5a', 5.5, [5], { v: 5 }]) {
             it(`vbook_version ${JSON.stringify(version)} → UNSUPPORTED_VBOOK_VERSION`, () => {
                 const before = snapshot(sandbox);
                 const files = validFiles();
@@ -242,11 +242,11 @@ describe('vbook-runtime input safety', () => {
                 files[0].data = JSON.stringify(manifest);
                 const err = refusal(() => build(files));
                 expect(err && err.code).to.equal('UNSUPPORTED_VBOOK_VERSION');
-                expect(err.supported).to.equal(4);
+                expect(err.supported).to.equal(5);
                 expect(snapshot(sandbox)).to.equal(before);
             });
         }
-        for (const version of [4, '4', '4.0', '4.12']) {
+        for (const version of [5, '5', '5.0', '5.12']) {
             it(`vbook_version ${JSON.stringify(version)} is readable`, () => {
                 const files = validFiles();
                 files[0].data = JSON.stringify({ vbook_version: version, book_id: 'safety_book_1' });
@@ -254,7 +254,7 @@ describe('vbook-runtime input safety', () => {
             });
         }
 
-        it('3.1 files inside a v4 archive are outside the whitelist: skipped, never on disk', () => {
+        it('3.1 files inside a v5 archive are outside the whitelist: skipped, never on disk', () => {
             const logs = [];
             const legacy = [
                 { name: 'characters.json', data: '[{"id":"evil"}]' }, { name: 'voices.json', data: '{"evil":{}}' },
@@ -381,12 +381,12 @@ describe('vbook-runtime input safety', () => {
                 expect(fs.readdirSync(path.join(sandbox, 'data', 'sibling'))).to.deep.equal(['keep.txt']);
             }
         });
-        it('a book that is not VBook 4, or still carries a 3.1 map, is refused before the first write', () => {
+        it('a book that is not VBook 5, or still carries a 3.1 map, is refused before the first write', () => {
             const book = build(validFiles());
             const before = snapshot(sandbox);
             expect(refusal(() => vbook.saveBookBundle({ ...book, manifest: { ...book.manifest, vbook_version: '3.1' } })).code).to.equal('UNSUPPORTED_VBOOK_VERSION');
             for (const key of ['characters', 'voices', 'behaviors', 'mentions']) {
-                expect(() => vbook.saveBookBundle({ ...book, [key]: {} }), key).to.throw(/not part of VBook 4/);
+                expect(() => vbook.saveBookBundle({ ...book, [key]: {} }), key).to.throw(/not part of VBook 5/);
             }
             const badHero = { ...YURA, id: '../x' };
             expect(() => vbook.saveBookBundle({ ...book, heroes: [badHero] })).to.throw(/invalid hero id/);
@@ -457,7 +457,7 @@ describe('vbook-runtime input safety', () => {
             const err = refusal(() => vbook.buildBookFromBundle(vbook.extractBookBundle(fs.readFileSync(mim), { log: () => {} })));
             expect(err && err.code).to.equal('UNSUPPORTED_VBOOK_VERSION');
             expect(err.vbookVersion).to.equal('3.1');
-            expect(vbook.vbookVersion.unsupportedVersionBody(err, 'en')).to.include({ error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4 });
+            expect(vbook.vbookVersion.unsupportedVersionBody(err, 'en')).to.include({ error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5 });
             expect(snapshot(sandbox)).to.equal(before);
         });
     });
