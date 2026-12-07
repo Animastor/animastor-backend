@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.1 (2026-12-07, unpublished)
+## 0.10.1 (2026-12-07)
 
 Narration of pages (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 18–19, owner 07.12). The picture
 (`text`) and the labels keep the book's layout and case; only `audio.text` changes.
