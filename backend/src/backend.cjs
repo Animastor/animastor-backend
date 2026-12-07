@@ -325,6 +325,10 @@ const chatEngine = createChatEngine(config, {
     // Provider reasoning settings (disable_thinking / reasoning_effort) — the
     // ONE helper the analysis and the provider test use (VBOOK_FORMAT_V4 §12, step 4).
     withReasoning: require('./services/ai-reasoning').withReasoning,
+    // VBook 5 §5: captions of the position (chapter, scene, page) — the one
+    // runtime labels helper and the playback order.
+    chapterLabels: require('@animastor/vbook-runtime/labels').chapterLabels,
+    collectPlaybackOrder: require('@animastor/vbook-runtime').collectPlaybackOrder,
 });
 const windowGenerator = require('./services/window-generator.cjs')({
     redis, txtImporter, genSessionRepo, placeholderAudio, config,

@@ -26,6 +26,7 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
 // pages get records {book}__pages_{page_id}_0001 (runtime_type 'page')
 const genTargets = require('../../orchestration-v2/gen-targets');
 const { pageChunkStubs } = require('../../helpers/chunk-store.cjs');
+const { chapterDisplayLabel } = require('../../helpers/chapter-labels.cjs');
 // VBook agent-session store (host-side domain module): import/bootstrap flows
 // read session state through it, not through the raw storage barrel.
 const agentSessionDefault = require('../../services/agent-session');
@@ -633,9 +634,10 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 // `chapter_id` is the canonical field.
                 chapters: result.chapter ? [{
                     chapter: result.chapter.chapter_id, chapter_id: result.chapter.chapter_id,
-                    // v5 step 4: API shape settled with GET /book (title / segment_index)
+                    // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
                     title: result.chapter.title ?? null,
                     segment_index: result.chapter.segment_index ?? null, status: result.chapter.status,
+                    display_label: chapterDisplayLabel(deps.book && deps.book.loadBook, result.bookId, result.chapter.chapter_id),
                     scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
                 }] : [],
             };
@@ -723,14 +725,11 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 }
 
                 if (found) {
-                    // 1. Content tail check: is this the last non-cover, non-intro scene?
+                    // 1. Content tail check: is this the last scene of the book?
                     const allContentScenes = [];
                     for (const ch of chapters) {
                         for (const sc of (ch.scenes || [])) {
-                            // v5 step 4: dead filter (no cover / chapter_intro scenes in v5).
-                            if (sc.type !== 'cover' && sc.type !== 'chapter_intro') {
-                                allContentScenes.push({ chapter: ch.chapter_id, sceneId: sc.scene_id });
-                            }
+                            allContentScenes.push({ chapter: ch.chapter_id, sceneId: sc.scene_id });
                         }
                     }
                     const contentTail = allContentScenes[allContentScenes.length - 1];

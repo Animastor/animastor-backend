@@ -16,6 +16,7 @@ const lazyBook = require('../book/lazy-book');
 const aiService = require('./ai-service');
 const encodingDetect = require('@animastor/parser/encoding-detect');
 const bootstrapLock = require('./bootstrap-lock');
+const { chapterDisplayLabels, chapterDisplayLabel } = require('../helpers/chapter-labels.cjs');
 
 // ======================================================
 // PROGRESS STAGES
@@ -177,6 +178,7 @@ function _currentState(bookId, draft) {
     // VBook 5: chapters are real chapters only (no cover chapter), scenes only scenes.
     const chapters = (draft.chapters || []).filter(Boolean);
     const scenes = (draft.chapters || []).reduce((sum, ch) => sum + ((ch && ch.scenes) ? ch.scenes.length : 0), 0);
+    const display = chapterDisplayLabels(draft);
     return {
         bookId,
         state: draft.manifest.state,
@@ -189,8 +191,10 @@ function _currentState(bookId, draft) {
         already_bootstrapped: true,
         chapters_summary: chapters.map(ch => ({
             chapter_id: ch.chapter_id,
-            title: ch.title ?? null,               // v5 step 4: API shape with GET /book
+            // VBook 5 §5: the field set of GET /book chapters
+            title: ch.title ?? null,
             segment_index: ch.segment_index ?? null,
+            display_label: display.has(ch.chapter_id) ? display.get(ch.chapter_id) : null,
             status: ch.status,
             scene_count: ch.scenes ? ch.scenes.length : 0,
         })),
@@ -294,10 +298,10 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
         cached: result.cached || false,
         chapters: result.chapter ? [{
             chapter_id: result.chapter.chapter_id,
-            // v5 step 4: the API shape of the import summary (title / segment_index
-            // instead of the v4 chapter_title / chapter_index) is settled with GET /book.
+            // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
             title: result.chapter.title ?? null,
             segment_index: result.chapter.segment_index ?? null,
+            display_label: chapterDisplayLabel(require('../book').loadBook, bookId, result.chapter.chapter_id),
             status: result.chapter.status,
             scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
         }] : [],

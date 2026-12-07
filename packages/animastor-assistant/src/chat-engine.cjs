@@ -37,6 +37,13 @@ module.exports = function(config, deps = {}) {
     // composition root so the chat body is built exactly like the analysis
     // body and the provider connection test. Not injected → extras unchanged.
     const withReasoning = typeof deps.withReasoning === 'function' ? deps.withReasoning : (extras) => ({ ...(extras || {}) });
+    // VBook 5 §5: captions come from the ONE server helper (vbook-runtime
+    // labels / collectPlaybackOrder), injected by the composition root —
+    // the package holds no runtime require. Not injected → the stored chapter
+    // title and «Scene N».
+    const chapterLabels = typeof deps.chapterLabels === 'function' ? deps.chapterLabels : null;
+    const collectPlaybackOrder = typeof deps.collectPlaybackOrder === 'function' ? deps.collectPlaybackOrder : null;
+    const PAGES_CHAPTER = '_pages';
 
     /** Token budget + thinking switch of the model, with the provider's reasoning settings on top. */
     function chatRequestExtras(input, ai) {
@@ -135,37 +142,37 @@ module.exports = function(config, deps = {}) {
         if (bookData) {
             try {
                 const chapters = bookData.chapters || [];
-                // If chapterId is not provided, find the chapter that contains sceneId
-                // Modern lazy-book chapters carry `chapter_id`; legacy parse.js
-                // chapters carry `chapter`. Normalize so position context resolves
-                // for both formats.
-                const chIdOf = c => c.chapter_id ?? c.chapter;
-                const resolvedChapterId = chapterId || (sceneId
-                    ? chIdOf(chapters.find(c => c.scenes?.some(s => s.scene_id === sceneId)))
-                    : null);
-                if (!resolvedChapterId) { positionContext = ''; }
+                const lang = bookData.book && bookData.book.language;
+                // VBook 5: a position may be a page (chapterId '_pages', sceneId
+                // = page_id); its chapter is the owner from the playback order.
+                let order = [];
+                if (collectPlaybackOrder) { try { order = collectPlaybackOrder(bookData) || []; } catch (_) { order = []; } }
+                const item = sceneId ? order.find((it) => it.gen_scene_id === sceneId) : null;
+                const isPage = !!(item && item.kind === 'page') || chapterId === PAGES_CHAPTER;
+                const resolvedChapterId = (chapterId && chapterId !== PAGES_CHAPTER ? chapterId : null)
+                    || (item ? item.chapter_id : null)
+                    || (sceneId ? (chapters.find(c => c.scenes?.some(s => s.scene_id === sceneId)) || {}).chapter_id : null)
+                    || null;
+                if (!resolvedChapterId && !isPage) { positionContext = ''; }
                 else {
-                const ch = chapters.find(c => chIdOf(c) === resolvedChapterId);
-                const isSpecial = ch?.type === 'cover' || ch?.type === 'prologue';
-                const chTitle = ch?.chapter_title || '';
-                let chName = chapterId;
-                if (isSpecial) {
-                    chName = chTitle || ch?.type || chapterId;
-                } else if (chTitle) {
-                    chName = chTitle;
-                } else if (ch?.display_number != null) {
-                    chName = `Chapter ${ch.display_number}`;
+                const ch = resolvedChapterId ? chapters.find(c => c.chapter_id === resolvedChapterId) : null;
+                let chName = null;
+                if (ch && chapterLabels) {
+                    try { chName = chapterLabels(bookData, lang).get(ch.chapter_id) || null; } catch (_) { chName = null; }
                 }
+                if (!chName && ch) chName = (typeof ch.title === 'string' && ch.title.trim()) ? ch.title.trim() : ch.chapter_id;
 
                 let scName = '';
                 let unitDesc = '';
-                if (sceneId) {
+                if (isPage) {
+                    scName = (item && item.label) || 'Page';
+                } else if (sceneId) {
                     const scenes = ch?.scenes || [];
                     const sc = scenes.find(s => s.scene_id === sceneId);
                     const scIdx = scenes.indexOf(sc) + 1;
                     if (scIdx > 0) {
                         const titleSuffix = sc?.scene_title ? ` — ${sc.scene_title}` : '';
-                        scName = `Scene ${scIdx}${titleSuffix}`;
+                        scName = `${(item && item.label) || `Scene ${scIdx}`}${titleSuffix}`;
                     }
                     if (unitIndex != null && unitIndex >= 0) {
                         const units = sc?.units || [];
@@ -180,7 +187,7 @@ module.exports = function(config, deps = {}) {
                     }
                 }
 
-                const parts = [`Current position: ${chName}`];
+                const parts = [`Current position: ${chName || (isPage ? 'Book' : chapterId)}`];
                 if (scName) parts.push(scName);
                 if (unitDesc) parts.push(unitDesc);
                 positionContext = parts.join(' / ');
@@ -590,14 +597,15 @@ module.exports = function(config, deps = {}) {
     // /heroes/<index>/… before the patches run. Refused (with a hint):
     //   - the 3.1 maps /characters, /voices, /behaviors, /behavior_rules,
     //     /mentions, /behavior;
-    //   - computed fields: /hero_issues, /scene_list, /heroes/<id>/rev;
+    //   - computed fields: /hero_issues, /scene_list, /playback_order,
+    //     /heroes/<id>/rev and any …/display_label (VBook 5 §5);
     //   - replacing or removing the whole /heroes list (a stale list would
     //     wipe the cast) and indexes /heroes/-, /heroes/<n> addressing;
     //   - removing the narrator; changing a hero's id or schema;
     //   - writing voice.reference (only the hero card pins a reference).
     // `add /heroes/<new_id>` appends a new hero (its value.id must be <new_id>).
     const LEGACY_ROOTS = ['characters', 'voices', 'behaviors', 'behavior_rules', 'mentions', 'behavior'];
-    const COMPUTED_ROOTS = ['hero_issues', 'scene_list'];
+    const COMPUTED_ROOTS = ['hero_issues', 'scene_list', 'playback_order'];
     const LEGACY_HINT = 'VBook 4 keeps every character in `heroes`: use /heroes/<hero_id>/… (for example /heroes/yura/behaviour/profile)';
     function normalizeHeroPatches(book, patches) {
         const errors = [];
@@ -613,7 +621,7 @@ module.exports = function(config, deps = {}) {
                 errors.push(`Path ${patch.path} is not part of VBook 4. ${LEGACY_HINT}`);
                 continue;
             }
-            if (COMPUTED_ROOTS.includes(root)) {
+            if (COMPUTED_ROOTS.includes(root) || parts.includes('display_label')) {
                 errors.push(`Path ${patch.path} is computed by the server and cannot be written`);
                 continue;
             }

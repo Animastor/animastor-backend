@@ -229,7 +229,6 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
                 const r = await host.orch().cancel({ commandId: String(taskId) }, { cancelledBy: userIdOf(req) || 'cancel-worker' });
                 return res.json({ ok: true, book_id: bookId, cancelled: r.layers || [], task_ids: [String(taskId)], jobs_cancelled: r.jobs_cancelled, kept_shared: r.kept_shared });
             }
-            if (type === 'cover') return res.json({ ok: true, book_id: bookId, cancelled: ['cover'], task_ids: [] }); // nothing to stop: cover has no v2 jobs
             if (['audio', 'image', 'video'].includes(type)) {
                 let n = 0;
                 if (host.isEnabled()) n = (await host.orch().cancel({ bookId, layer: type })).jobs_cancelled;
