@@ -194,7 +194,7 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
             playerModel: { loadBook: vbook.loadBook }, isBookRegistered: async () => false,
             outputRoot: config.OUTPUT_DIR, playerPorts: {},
             computeIuReady: require('../src/routes/book/iu-progress-utils.cjs').computeIuReady,
-            bookProjections: { findSceneRuntimeData: require('../src/book').findSceneRuntimeData, collectSceneUnits: require('../src/book').collectSceneUnits },
+            bookProjections: { findSceneRuntimeData: require('../src/book').findSceneRuntimeData, collectSceneUnits: require('../src/book').collectSceneUnits, collectPlaybackOrder: require('../src/book').collectPlaybackOrder, findPage: require('../src/book').findPage },
         });
         server.removeAllListeners('request');
         server.on('request', app);

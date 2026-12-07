@@ -505,7 +505,11 @@ const routeDeps = {
     bookProjections: {
         findSceneRuntimeData: book.findSceneRuntimeData,
         collectSceneUnits: book.collectSceneUnits,
+        // VBook 5: the playback queue (GET /book/:id/playback-queue)
+        collectPlaybackOrder: book.collectPlaybackOrder,
+        findPage: book.findPage,
     },
+    pageHoldSeconds: config.PAGE_HOLD_SECONDS,
     // Editor contour ports (Phase 1 of the Editor extraction —
     // docs/architecture/editor-module-extraction-audit.md §6/§13): the
     // edit HTTP contour (routes/editor/**) gets its host legs ONLY through

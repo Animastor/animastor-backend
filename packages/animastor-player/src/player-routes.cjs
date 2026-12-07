@@ -58,8 +58,8 @@ module.exports = function(app, redis, deps) {
         outputRoot,            // = config.OUTPUT_DIR (injected)
         playerPorts,           // { assertBookAccess, computeVideoStartMs, computeWaveform }
         computeIuReady,        // pure IU math (host routes/book/iu-progress-utils.cjs)
-        bookProjections,       // { findSceneRuntimeData, collectSceneUnits } — the two
-                               // pure VBook-runtime read projections; the whole book
+        bookProjections,       // { findSceneRuntimeData, collectSceneUnits, collectPlaybackOrder,
+                               // findPage } — pure VBook-runtime read projections; the whole book
                                // module surface is NOT handed to the package
     } = deps;
     const { log } = utils;
@@ -67,6 +67,10 @@ module.exports = function(app, redis, deps) {
     if (!bookProjections || typeof bookProjections.findSceneRuntimeData !== 'function'
         || typeof bookProjections.collectSceneUnits !== 'function') {
         throw new Error('createPlayerRoutes: bookProjections { findSceneRuntimeData, collectSceneUnits } is a required port');
+    }
+    // VBook 5: the playback queue walks the book playback order and finds pages.
+    if (typeof bookProjections.collectPlaybackOrder !== 'function' || typeof bookProjections.findPage !== 'function') {
+        throw new Error('createPlayerRoutes: bookProjections { collectPlaybackOrder, findPage } is a required port (VBook 5)');
     }
 
     const ctx = createPlayerShared({
@@ -92,6 +96,7 @@ module.exports = function(app, redis, deps) {
     });
     require('./playback-queue.cjs')(app, ctx, {
         getAllChunks, getBookWindowStatus, layerConfig, sceneAssetsRepo, computeIuReady, image,
+        bookProjections, pageHoldSeconds: deps.pageHoldSeconds,
     });
 
     log('[ROUTES] Player routes loaded');

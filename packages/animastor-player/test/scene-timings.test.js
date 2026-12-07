@@ -60,7 +60,7 @@ function stubDeps(tmpDir, iuRepo) {
         cleanupService: {}, iuRepo, computeWaveform: noop,
         computeIuReady: async () => 0,
         sceneAssetsRepo: {},
-        bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [] },
+        bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [], collectPlaybackOrder: () => [], findPage: () => null },
     };
 }
 

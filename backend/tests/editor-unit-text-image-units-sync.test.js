@@ -81,6 +81,8 @@ describe('PATCH unit text → image_units.text (player storyboard)', () => {
             bookProjections: {
                 findSceneRuntimeData: book.findSceneRuntimeData,
                 collectSceneUnits: book.collectSceneUnits,
+                collectPlaybackOrder: book.collectPlaybackOrder,
+                findPage: book.findPage,
             },
         });
         await new Promise((resolve) => {

@@ -68,7 +68,13 @@ function sceneArtifactPrefix(bookId, chapterId, sceneId) {
     return `${bookId}_${chapterId}_${sceneId}`;
 }
 
+/** Picture of a page (VBook 5 §6.2): `{book}__pages_{page_id}_page.png`. */
+function pageImageName(bookId, pageId) {
+    return `${sceneArtifactPrefix(bookId, '_pages', pageId)}_page.png`;
+}
+
 module.exports = {
+    pageImageName,
     sceneAudioName,
     sceneVideoName,
     sceneVideoGroupName,

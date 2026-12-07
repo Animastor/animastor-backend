@@ -83,7 +83,7 @@ const PLAYER_ROUTES = [
     ['put', '/api/v1/scene/:bookId/:chapterId/:sceneId/timings'],
     ['get', '/api/v1/iu-image/:bookId/:chapterId/:sceneId/:iuId'],
     ['get', '/api/v1/preview/:bookId/:chapterId/:sceneId/:iuId'],
-    ['get', '/api/v1/book/:bookId/chunks'],
+    ['get', '/api/v1/book/:bookId/playback-queue'],   // VBook 5 (step 4b): replaces GET /chunks
     ['get', '/api/v1/book/:bookId/assets-state'],
 ];
 
@@ -124,7 +124,7 @@ function stubDeps(tmpDir) {
         getBookWindowStatus: async () => ({}),
         iuRepo: {}, sceneAssetsRepo: {},
         computeIuReady: async () => 0,
-        bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [] },
+        bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [], collectPlaybackOrder: () => [], findPage: () => null },
     };
 }
 
@@ -292,12 +292,13 @@ describe('P5: host seams stay minimal (playerPorts, outputRoot, computeIuReady, 
         expect(readSource(path.join(PLAYER_SRC_DIR, 'playback-queue.cjs'))).to.match(/computeIuReady/);
     });
 
-    it('bookProjections is a narrow injected port (findSceneRuntimeData + collectSceneUnits only)', () => {
+    it('bookProjections is a narrow injected port (four pure runtime projections)', () => {
         const backend = readSource(BACKEND_ROOT);
         const block = backend.match(/bookProjections:\s*\{([\s\S]*?)\},/);
         expect(block, 'routeDeps.bookProjections block').to.not.be.null;
         const keys = [...block[1].matchAll(/([a-zA-Z]+)\s*:/g)].map((m) => m[1]).sort();
-        expect(keys).to.deep.equal(['collectSceneUnits', 'findSceneRuntimeData']);
+        // VBook 5 (step 4b): + collectPlaybackOrder and findPage for the playback queue
+        expect(keys).to.deep.equal(['collectPlaybackOrder', 'collectSceneUnits', 'findPage', 'findSceneRuntimeData']);
         // The whole book module must not be handed to the package.
         expect(backend).to.not.match(/bookProjections:\s*book\b/);
     });
