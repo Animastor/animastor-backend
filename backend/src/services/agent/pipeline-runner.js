@@ -113,7 +113,7 @@ function applyWindowBehaviours(enrichedScenes, bookId, characters) {
  * map. runPipeline receives it as options.imaginedPassports; null / enabled
  * false = the pre-feature analysis.
  */
-function imaginedPassportsContext(draft, enabled, { chapterMap, chapterIndex, country, epoch, title, author } = {}) {
+function imaginedPassportsContext(draft, enabled, { chapterMap, segmentIndex, country, epoch, title, author } = {}) {
     if (enabled === false || !draft || typeof draft.sourceText !== 'string' || !draft.sourceText) {
         return { enabled: false };
     }
@@ -124,7 +124,8 @@ function imaginedPassportsContext(draft, enabled, { chapterMap, chapterIndex, co
         enabled: true,
         sourceText: draft.sourceText,
         chapterMap: map,
-        chapterIndex: Number.isInteger(chapterIndex) ? chapterIndex : undefined,
+        // ai-analysis names it chapterIndex: the index into chapterMap (= segment_index)
+        chapterIndex: Number.isInteger(segmentIndex) ? segmentIndex : undefined,
         cache: book.analysis && book.analysis.imagined_passports,
         book: {
             title: title || book.title || null,
@@ -179,7 +180,7 @@ function getWindowText(sourceText, existingChars, existingLocs, windowIndex, sta
         const lastIdx = segments.length > 0 ? segments.length - 1 : 0;
         return {
             text: '',
-            chapterIndex: lastIdx,
+            segmentIndex: lastIdx,
             remainingText: '',
             fullChapter: '',
             chapterTitle: segments[lastIdx]?.title || null,
@@ -271,7 +272,7 @@ function getWindowText(sourceText, existingChars, existingLocs, windowIndex, sta
 
     return {
         text: aiText,
-        chapterIndex: chIdx,
+        segmentIndex: chIdx, // VBook 5: the index into structure.segments (chapter.segment_index)
         chapterType: chType,
         chapterNumber: chNumber,
         remainingText: remaining,

@@ -6,7 +6,7 @@
 //
 // Sub-modules (services/agent/):
 //   ai-caller.js      - callAI, logConversation
-//   text-utils.js     - stripStructureFromText, splitIntoSentences, buildFallbackScenes, splitTextEvenlyByParagraphs, splitIntoSentencesWithOffsets
+//   text-utils.js     - splitIntoSentences, buildFallbackScenes, splitTextEvenlyByParagraphs, splitIntoSentencesWithOffsets
 //   scene-title-utils  - extractSceneTitle, isGenericSceneTitle (shared via utils/scene-title-utils.js)
 //   image-utils.js    - getFallbackImage, buildImageExemplars, formatExamplesForPrompt
 //   coreference.js    - assignUnitParticipants
