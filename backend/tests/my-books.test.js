@@ -197,13 +197,10 @@ describe('«Мои книги»', () => {
                 redis: {},
                 config: { OUTPUT_DIR: out, BOOKS_DIR: booksDir },
                 storage: { postgres: { query: async (sql) => { pgDeleted.push(sql.split(' ')[2]); return { rowCount: 0 }; } } },
-                path, fs,
-                getAllChunks: async () => [],
-                getChunk: async () => null,
                 cleanBookRedisKeys: async () => ({ deleted: 0 }),
                 purgeAssistantForBook: async () => {},
                 orchV2: { cancelBook: async () => ({ commands_cancelled: 0, jobs_cancelled: 0 }) },
-                // the v4 build dir is named by manifest.build_id — no Redis chunk names it
+                // the build dir is named by manifest.build_id (no Redis chunk records since v5 step 4c)
                 getBookManifest: (id) => (id === bookId ? { vbook_version: 5, build_id: build } : null),
                 log: () => {},
             });

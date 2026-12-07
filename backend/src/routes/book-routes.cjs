@@ -102,11 +102,9 @@ module.exports = function(app, redis, deps) {
         redis,
         config: deps.config,
         storage: deps.storage,
-        path: require('path'),
-        fs: require('fs'),
-        getAllChunks: deps.getAllChunks,
-        getChunk: deps.getChunk,
         cleanBookRedisKeys: deps.cleanBookRedisKeys,
+        // §8 (VBook 5 step 4c): gen_* rows go with the cache (purge of the book deletion)
+        purgeGenV2: deps.purgeGenV2,
         // manifest.build_id names the v2 build dir (Book Model facade, injected)
         getBookManifest: deps.getBookManifest,
         // Assistant-data purge port (extraction preparation — the cache

@@ -13,8 +13,7 @@ module.exports = function(app, redis, deps) {
         config, audio, image, video, book, storage,
         txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
         placeholderAudio, layerConfig, genScope,
-        utils, saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-        recoverChunksFromDisk,
+        utils, getBookWindowStatus,
         cleanupService, bookDiff, windowGenerator,
         iuRepo, cleanBookRedisKeys,
     } = deps;

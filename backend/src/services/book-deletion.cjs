@@ -51,8 +51,6 @@ const BUILD_ID_TABLES = Object.freeze([
  *   redis           - ioredis client
  *   storage         - { postgres: { query } }
  *   config          - runtime config (BOOKS_DIR, OUTPUT_DIR)
- *   getAllChunks    - redis helper
- *   getChunk        - redis helper
  *   cleanBookRedisKeys - redis purge helper (book-keyed key families)
  *   log             - logger (optional)
  *   agentSessionControl - VBook agent-session cancel port (required; the
@@ -69,7 +67,7 @@ const BUILD_ID_TABLES = Object.freeze([
 function createBookDeletion(deps) {
     const {
         book, redis, storage, config,
-        getAllChunks, getChunk, cleanBookRedisKeys,
+        cleanBookRedisKeys,
         log = console.log,
         agentSessionControl = null,
         purgeAssistantForBook = null,
@@ -182,20 +180,17 @@ function createBookDeletion(deps) {
         }
 
         // ── 3. Build output dirs (runtime artifacts on disk) ──
-        // NOTE: must run before the Redis purge below — build_ids are derived
-        // from chunk keys that cleanBookRedisKeys removes.
+        // VBook 5 step 4c: build ids come from the manifest and from the PG rows
+        // of this book (every table with a build_id) — no Redis chunk records.
         const OUTPUT_DIR = config.OUTPUT_DIR;
-        const chunkIds = await getAllChunks(bookId).catch(() => []);
         const buildIds = new Set();
-        for (const cid of chunkIds) {
-            try {
-                const chunk = await getChunk(cid);
-                if (chunk?.build_id) buildIds.add(chunk.build_id);
-            } catch (_) {}
-        }
-        // VBook 4 / orchestration v2: artifacts live in OUTPUT_DIR/<manifest.build_id>/
-        // and a v2 book may have no Redis chunk naming that build («Мои книги»).
         if (bundleBuildId) buildIds.add(bundleBuildId);
+        for (const table of BUILD_ID_TABLES) {
+            try {
+                const r = await storage.postgres.query(`SELECT DISTINCT build_id FROM ${table} WHERE book_id = $1 AND build_id IS NOT NULL`, [bookId]);
+                for (const row of (r && r.rows) || []) if (row.build_id) buildIds.add(row.build_id);
+            } catch (_) { /* table absent — manifest build id only */ }
+        }
         // A build id another book also names (a .vbook re-imported under another
         // book_id, two blank books created in the same ms — manual_<ms>) is never
         // removed as a whole directory: only this book's own entries go, the

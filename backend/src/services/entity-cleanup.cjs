@@ -7,7 +7,7 @@
 //
 //   PostgreSQL   → scene_assets / image_units / storyboard_elements /
 //                  audio_layers / scenes (reuses bookSync.purgeRemovedSceneRows)
-//   Redis        → the scene's chunk records + chunk set entries
+//   Redis        → leftovers of the chunk records (removed since VBook 5 step 4c)
 //   Filesystem   → OUTPUT_DIR/<build> scene audio/chunk/IU/preview/video files
 //   (2026-11-28, ORCHESTRATION_V2 этап 4: the legacy runtime legs — dispatch
 //    lease / hub cancellation, active index, per-asset / FSM / registry / dedup
@@ -91,9 +91,15 @@ module.exports = function (redis, config, deps) {
         return keys;
     }
 
-    // Delete the scene's chunk keys AND remove their ids from the book chunk
-    // set in one scan pass (scanning after a separate del would miss them).
-    async function deleteSceneChunks(bookId, chapterId, sceneId) {
+    // The scene has no live Redis keys since VBook 5 step 4c (the chunk records
+    // are removed; the scene merge locks are legacy, purge-legacy-redis): only
+    // the leftovers of the chunk records — keys and their ids in the book set,
+    // in one scan pass.
+    async function deleteSceneRedisKeys(bookId, chapterId, sceneId) {
+        return deleteLegacySceneChunks(bookId, chapterId, sceneId);
+    }
+
+    async function deleteLegacySceneChunks(bookId, chapterId, sceneId) {
         const prefix = `animastor:chunk:${bookId}_${chapterId}_${sceneId}_`;
         let keys;
         try {
@@ -193,7 +199,7 @@ module.exports = function (redis, config, deps) {
     // ── Scene purge ───────────────────────────────────
     async function purgeScene(bookId, chapterId, sceneId) {
         const steps = [];
-        const summary = { pg: {}, chunks: 0, files_deleted: 0 };
+        const summary = { pg: {}, redis_keys: 0, files_deleted: 0 };
 
         // 1. PostgreSQL — reuse the shared scene purge.
         await guardedStep(steps, 'pg_purge', async () => {
@@ -202,9 +208,9 @@ module.exports = function (redis, config, deps) {
             }
         });
 
-        // 2. Redis — the scene's chunk records.
+        // 2. Redis — leftovers of the removed chunk records.
         await guardedStep(steps, 'redis_cleanup', async () => {
-            summary.chunks += await deleteSceneChunks(bookId, chapterId, sceneId);
+            summary.redis_keys += await deleteSceneRedisKeys(bookId, chapterId, sceneId);
         });
 
         // 3. Filesystem.
@@ -215,7 +221,7 @@ module.exports = function (redis, config, deps) {
         const result = finish(steps, summary);
         if (!result.complete) await recordPendingPurge('scene', bookId, chapterId, sceneId);
         log(`[ENTITY-CLEANUP] scene ${bookId}/${chapterId}/${sceneId} → ${result.complete ? 'OK' : 'PARTIAL'} ` +
-            `(pg=${JSON.stringify(summary.pg)}, chunks=${summary.chunks}, files=${summary.files_deleted})`);
+            `(pg=${JSON.stringify(summary.pg)}, redis=${summary.redis_keys}, files=${summary.files_deleted})`);
         return result;
     }
 

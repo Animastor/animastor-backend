@@ -171,8 +171,8 @@ async function buildSceneAudio(chunkPaths, finalPath, buildId = null, force = fa
 
 // TEMPORARY (research): measure real durations of every source chunk before merge.
 // raw = duration as-is on disk; tail = duration after the same tail-only trim that
-// the final cleanup applies. Chunks are bound to their source unit via Redis
-// (animastor:chunk:* → unit_id, set during generation).
+// the final cleanup applies. (unit_id is null since step 4c: the Redis chunk
+// records that bound a chunk to its unit are removed.)
 // Written as <scene>.chunk-durations.json next to the merged file.
 async function trackChunkDurations(redis, bookId, chapterId, sceneId, chunkPaths, finalPath) {
     if (!TRACK_CHUNK_DURATIONS || !chunkPaths.length) return;
@@ -194,13 +194,8 @@ async function trackChunkDurations(redis, bookId, chapterId, sceneId, chunkPaths
                     if (fs.existsSync(tmp)) { try { fs.unlinkSync(tmp); } catch (_) {} }
                 }
             }
-            let unitId = null;
-            try {
-                const id = chunks.makeChunkId(chapterId, sceneId, chunkIndex, bookId);
-                const chunkKey = `animastor:chunk:${id}`;
-                const rawChunk = await redis.get(chunkKey);
-                if (rawChunk) unitId = JSON.parse(rawChunk).unit_id || null;
-            } catch (_) {}
+            // VBook 5 step 4c: the Redis chunk records (chunk → unit_id) are gone
+            const unitId = null;
             records.push({ chunk_index: chunkIndex, unit_id: unitId, raw_duration_sec: raw, tail_duration_sec: tail });
         }
         const sumRaw = records.reduce((s, r) => s + r.raw_duration_sec, 0);

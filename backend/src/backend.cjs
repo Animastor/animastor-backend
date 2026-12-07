@@ -299,11 +299,9 @@ const isBookRegistered = async (bookId) => {
     }
 };
 
-// Redis chunk store (text chunk records + window counters — import / player)
-const {
-    saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-    recoverChunksFromDisk, cleanBookRedisKeys,
-} = require('./helpers/chunk-store.cjs')(redis);
+// The book's live Redis keys (window counters, cancel signal, merge locks).
+// VBook 5 step 4c (решение 22): the Redis chunk records are gone.
+const { getBookWindowStatus, cleanBookRedisKeys } = require('./helpers/book-redis.cjs')(redis);
 
 // ======================================================
 // SERVICES (factory pattern)
@@ -451,8 +449,7 @@ const routeDeps = {
         pgOwners: require('./storage/postgres/repositories/book-repo').buildIdsNamedByOtherBooks,
         booksDir: config.BOOKS_DIR,
     }, bookId, candidates),
-    utils, saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-    recoverChunksFromDisk, cleanBookRedisKeys,
+    utils, getBookWindowStatus, cleanBookRedisKeys,
     cleanupService, bookDiff, windowGenerator, bookSnapshot, chatEngine,
     iuRepo, computeWaveform,
     wfManager, sceneAssetsRepo,
@@ -468,7 +465,7 @@ const routeDeps = {
         removeBookArtifacts: (opts) => require('./services/book-artifacts.cjs').removeBookArtifacts({
             ...opts, buildScoped: require('./utils/build-dir').PRESERVED_ENTRIES,
         }),
-        getAllChunks, getChunk, cleanBookRedisKeys,
+        cleanBookRedisKeys,
         log: utils.log,
         // Agent-session cancel port: the cascade delivers the cancellation
         // signal through the same frozen VBook session port as cancel-worker
@@ -567,9 +564,8 @@ const routeDeps = {
 // Orchestration v2 handlers (every book since 2026-11-28, этап 4): the book
 // routes read deps.orchV2; the deletion cascade purges gen_* (the hub is never called).
 routeDeps.orchV2 = orchV2;
-routeDeps.bookDeletion.configureOrchV2({
-    purgeGenV2: (bookId) => orchV2.purgeBook(bookId, { getPool: () => storage.postgres.getPool(), outputDir: config.OUTPUT_DIR }),
-});
+routeDeps.purgeGenV2 = (bookId) => orchV2.purgeBook(bookId, { getPool: () => storage.postgres.getPool(), outputDir: config.OUTPUT_DIR });
+routeDeps.bookDeletion.configureOrchV2({ purgeGenV2: routeDeps.purgeGenV2 });
 
 require('./routes/book-routes.cjs')(app, redis, { ...routeDeps, bookDiff, windowGenerator });
 // Generate API v2 (ADR ORCHESTRATION_V2 §11.1): /generate, /generate/stop,

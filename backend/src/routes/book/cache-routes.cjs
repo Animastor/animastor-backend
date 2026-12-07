@@ -3,8 +3,8 @@
 // Split out of book-routes.cjs (Architectural Debt #3, sub-registrar pattern).
 //
 // ctx fields used here:
-//   { redis, config, storage, path, fs, getAllChunks, getChunk,
-//     cleanBookRedisKeys, purgeAssistantForBook, orchV2, log,
+//   { redis, config, storage, path, fs,
+//     cleanBookRedisKeys, purgeAssistantForBook, orchV2, purgeGenV2, log,
 //     getBookManifest (injected: book-model.getBookManifest, backend.cjs) }
 //
 // Orchestration v2 (ADR §13 п.8, stage 1c): the teardown never calls the hub
@@ -19,7 +19,7 @@
 const { PRESERVED_ENTRIES } = require('../../utils/build-dir');
 
 module.exports = function registerCacheRoutes(app, ctx) {
-    const { redis, config, storage, path, fs, getAllChunks, getChunk, cleanBookRedisKeys, purgeAssistantForBook, log } = ctx;
+    const { redis, config, storage, cleanBookRedisKeys, purgeAssistantForBook, log } = ctx;
 
     // GET /api/v1/book/:bookId/cache — report per-scene asset cache status.
     //
@@ -63,24 +63,20 @@ module.exports = function registerCacheRoutes(app, ctx) {
                 }
             }
 
-            // Get build IDs from chunks
-            const chunkIds = await getAllChunks(bookId);
+            // Build ids: the manifest's (VBook 4 / v2 artifacts live in
+            // OUTPUT_DIR/<manifest.build_id>/) and those named by this book's PG
+            // rows. VBook 5 step 4c: no Redis chunk records any more.
             const buildIds = new Set();
-            for (const cid of chunkIds) {
-                try {
-                    const chunk = await getChunk(cid);
-                    if (chunk?.build_id) buildIds.add(chunk.build_id);
-                } catch (_) {}
-            }
-
-            // VBook 4 / orchestration v2 artifacts live in OUTPUT_DIR/<manifest.build_id>/
-            // (getOutputPath(job.build_id, …)); a v2 book may have no Redis chunk
-            // naming that build, so the manifest's build id is always included
-            // («Мои книги», 2026-11-22). Reading the manifest changes nothing.
             try {
                 const manifest = typeof ctx.getBookManifest === 'function' ? ctx.getBookManifest(bookId) : null;
                 if (manifest && typeof manifest.build_id === 'string' && manifest.build_id) buildIds.add(manifest.build_id);
-            } catch (_) { /* no manifest — chunk build ids only */ }
+            } catch (_) { /* no manifest */ }
+            for (const table of ['scene_assets', 'image_units', 'scenes']) {
+                try {
+                    const r = await storage.postgres.query(`SELECT DISTINCT build_id FROM ${table} WHERE book_id = $1 AND build_id IS NOT NULL`, [bookId]);
+                    for (const row of (r && r.rows) || []) if (row.build_id) buildIds.add(row.build_id);
+                } catch (_) { /* table absent */ }
+            }
 
             // Clean up build directories
             const OUTPUT_DIR = config.OUTPUT_DIR;
@@ -95,8 +91,27 @@ module.exports = function registerCacheRoutes(app, ctx) {
                 console.warn(`[CACHE] Failed to clean build output for ${bookId}: ${e.message}`);
             }
 
-            // Clean up ALL Redis keys for this book using the comprehensive helper
+            // Redis: window counters, cancel signal, merge locks (§8: scene and book
+            // video/audio merge locks), legacy chunk leftovers
             await cleanBookRedisKeys(redis, bookId);
+
+            // §8 (VBook 5 step 4c): the orchestration v2 rows of the book —
+            // gen_commands / gen_jobs / links (+ .incoming) — through the same
+            // purge as the book deletion: no job «done» survives a cleared cache.
+            let genPurged = null;
+            if (typeof ctx.purgeGenV2 === 'function') {
+                try {
+                    await storage.postgres.query(
+                        'DELETE FROM gen_command_skips WHERE command_id IN (SELECT command_id FROM gen_commands WHERE book_id = $1)', [bookId]);
+                } catch (skipErr) {
+                    console.warn(`[CACHE] DB cleanup: gen_command_skips: ${skipErr.message}`);
+                }
+                try {
+                    genPurged = await ctx.purgeGenV2(bookId);
+                } catch (genErr) {
+                    console.warn(`[CACHE] orchestration v2 rows cleanup failed for ${bookId}: ${genErr.message}`);
+                }
+            }
 
             // ── Clean PG tables — each with individual try/catch so one
             //    failure doesn't block the rest. Only generated/cache tables are
@@ -143,6 +158,7 @@ module.exports = function registerCacheRoutes(app, ctx) {
             return res.json({
                 cleared: true, orchestration: 'v2', hub_cleared: false, hub_skipped: true, book_id: bookId, builds_removed: buildIds.size,
                 commands_cancelled: v2Stopped ? v2Stopped.commands_cancelled : 0, jobs_cancelled: v2Stopped ? v2Stopped.jobs_cancelled : 0,
+                gen_rows_purged: !!(genPurged && !genPurged.skipped),
             });
         } catch (err) {
             console.error('[CACHE] Delete error:', err.message);

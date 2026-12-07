@@ -132,9 +132,9 @@ describe('P7-T4: VBook internals are not reached by new direct consumers', () =>
         // (S-6: the composition root binds the BookDataPort adapter — the
         // two operations video-workflows consumes — through the host shims.)
         'backend/src/backend.cjs: ./book/lazy-book/appearance',
-        // (2026-11-28: helpers/redis-helpers.cjs → helpers/chunk-store.cjs — the
+        // (2026-11-28: helpers/redis-helpers.cjs → helpers/chunk-store.cjs → VBook 5 step 4c: helpers/book-redis.cjs — the
         // live chunk-record remainder keeps the same book edge.)
-        'backend/src/helpers/chunk-store.cjs: ../book',
+        'backend/src/helpers/book-redis.cjs: ../book',
         // (O-3: orchestration/scene-callbacks.js and orchestration/
         // scene-orchestrator.js left this baseline — orchestration consumes
         // scene content ONLY through the tier-owned runtime/scene-data-port.js;

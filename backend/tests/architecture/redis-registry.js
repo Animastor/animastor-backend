@@ -253,7 +253,7 @@ const REDIS_OWNERSHIP = [
         readers: ['backend'],
         writers: ['backend'],
         crossModule: false,
-        note: 'Book text chunk cache (redis-helpers).',
+        note: 'LEGACY since VBook 5 step 4c: no writer, no reader; leftovers deleted by the book / scene cleanup (helpers/book-redis, entity-cleanup).',
     },
     {
         pattern: 'animastor:chunks:*',
@@ -261,7 +261,7 @@ const REDIS_OWNERSHIP = [
         readers: ['backend'],
         writers: ['backend'],
         crossModule: false,
-        note: 'Chunk index sets (redis-helpers).',
+        note: 'LEGACY since VBook 5 step 4c (chunk index sets): leftovers deleted by the book / scene cleanup.',
     },
     {
         pattern: 'animastor:progress:*',
