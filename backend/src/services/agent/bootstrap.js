@@ -33,6 +33,33 @@ function errorProgressFields(err) {
  * Shared with /agent-status (layerConfig.getChunkSize) so the actual window
  * size the pipeline processes always matches the one the frontend displays.
  */
+
+/**
+ * The detector structure the next window follows: the previous session's
+ * window_data first (as before); without it — the analysis cache of the book
+ * (book.json.analysis.structure_map, VBOOK_FORMAT_V5 step 4b).
+ */
+function structureOfWindow(bookId, windowData) {
+    const ws = windowData && windowData.structure;
+    if (ws && ws.chapters) {
+        return {
+            chapters: ws.chapters, author: ws.author, title: ws.title, parts: ws.parts, segments: ws.segments,
+            country: ws.country || null, epoch: ws.epoch || null,
+        };
+    }
+    try {
+        const bookMeta = lazyBook.loadDraftBook(bookId).book;
+        const map = lazyBook.readStructureMap(bookMeta);
+        if (!map) return null;
+        return {
+            chapters: map.chapters, author: bookMeta.author || null, title: bookMeta.title || null,
+            parts: map.parts, segments: map.segments, country: null, epoch: null,
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
 async function _readChunkSize(redis, bookId) {
     return layerConfig.getChunkSize(bookId);
 }
@@ -512,15 +539,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             }
         );
 
-        const structure = (windowData?.structure && windowData.structure.chapters) ? {
-            chapters: windowData.structure.chapters,
-            author: windowData.structure.author,
-            title: windowData.structure.title,
-            parts: windowData.structure.parts,
-            segments: windowData.structure.segments,
-            country: windowData.structure.country || null,
-            epoch: windowData.structure.epoch || null,
-        } : null;
+        const structure = structureOfWindow(bookId, windowData);
 
         const bookResult = lazyBook.appendToBook(bookId, {
             characters: result.characters,
@@ -601,15 +620,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 
     // Restore the AI-refined chapter map from the previous window so windows
     // keep following the same boundaries (v2 structure architecture).
-    const structure = (windowData?.structure && windowData.structure.chapters) ? {
-        chapters: windowData.structure.chapters,
-        author: windowData.structure.author,
-        title: windowData.structure.title,
-        parts: windowData.structure.parts,
-        segments: windowData.structure.segments,
-        country: windowData.structure.country || null,
-        epoch: windowData.structure.epoch || null,
-    } : null;
+    const structure = structureOfWindow(bookId, windowData);
 
     const windowInfo = pipelineRunner.getWindowText(draft.sourceText, existingChars, existingLocs, 1, currentOffset, chunkSize, { chapterMap: structure?.segments });
 
@@ -813,4 +824,6 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 module.exports = {
     bootstrapWithAgent,
     bootstrapNextWindow,
+    // test seam: the structure the next window follows (step 4b)
+    _structureOfWindow: structureOfWindow,
 };

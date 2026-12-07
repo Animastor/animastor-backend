@@ -242,8 +242,26 @@ function buildChapterTitlePage(info, opts = {}) {
     });
 }
 
+/**
+ * End offset of a heading in source.txt: the header line, and the title when
+ * it stands on its own (next non-empty) line — «ЧАСТЬ ПЕРВАЯ\nДОРОГА» covers
+ * both lines (V5 step 4b: the title is not a coverage gap).
+ */
+function headingSourceEnd(sourceText, start, headerLine, title) {
+    if (!Number.isInteger(start) || !headerLine) return undefined;
+    let end = start + headerLine.length;
+    if (typeof sourceText === 'string' && title && !headerLine.includes(title)) {
+        const rest = sourceText.slice(end);
+        const m = rest.match(/^[^\S\n]*\n(?:[^\S\n]*\n)*[^\S\n]*/);
+        if (m && rest.slice(m[0].length, m[0].length + title.length) === title) {
+            end += m[0].length + title.length;
+        }
+    }
+    return end;
+}
+
 /** Title page of a part. */
-function buildPartTitlePage(part) {
+function buildPartTitlePage(part, sourceText) {
     const texts = headingTexts(part);
     if (!texts) return null;
     const start = Number.isInteger(part.start_offset) ? part.start_offset : undefined;
@@ -253,7 +271,7 @@ function buildPartTitlePage(part) {
         text: texts.text,
         audioText: texts.audio,
         sourceStart: start,
-        sourceEnd: start !== undefined && line ? start + line.length : undefined,
+        sourceEnd: start !== undefined && line ? headingSourceEnd(sourceText, start, line, clean(part.title)) : undefined,
     });
 }
 
@@ -291,7 +309,7 @@ function buildBookParts(detectorParts, sourceText) {
                 first_segment_index: Number.isInteger(p.first_segment_index) ? p.first_segment_index : null,
                 start_offset: Number.isInteger(p.start_offset) ? p.start_offset : null,
             };
-            part.title_page = buildPartTitlePage(part);
+            part.title_page = buildPartTitlePage(part, sourceText);
             part.epigraph_page = buildEpigraphPage(p.epigraph || null, sourceText);
             return part;
         });
@@ -333,6 +351,7 @@ module.exports = {
     headingOf,
     buildChapterTitlePage,
     buildPartTitlePage,
+    headingSourceEnd,
     buildEpigraphPage,
     buildBookParts,
     partForSegment,

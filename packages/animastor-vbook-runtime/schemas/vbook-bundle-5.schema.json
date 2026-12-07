@@ -162,6 +162,35 @@
                         }
                     ],
                     "description": "The cover page (kind cover), null or absent — no cover (§4.4)."
+                },
+                "analysis": {
+                    "type": "object",
+                    "description": "Analysis caches of the importer — not book content (V5 step 4b). structure_map: the structure detector chapter map (aligned by index with the source segments), read by the import windows.",
+                    "properties": {
+                        "structure_map": {
+                            "type": "object",
+                            "properties": {
+                                "chapters": {
+                                    "type": "array"
+                                },
+                                "parts": {
+                                    "type": "array"
+                                },
+                                "segments": {
+                                    "type": "array"
+                                },
+                                "detected_at": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "chapters"
+                            ]
+                        }
+                    }
                 }
             }
         },

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.2 (2026-12-07, unpublished)
+
+VBook 5 step 4b (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §10.4).
+
+- The detector chapter map is an analysis cache: `book.json.analysis.structure_map` (`chapters`, `parts`,
+  `segments`, `detected_at`) instead of `book.json.structure.chapters` (dropped on the next write). New
+  `lazyBook.readStructureMap(bookMeta)` (reads the old field too). Schema: `bookMeta.analysis`.
+- A part title on its own line («ЧАСТЬ ПЕРВАЯ\nДОРОГА»): the title page `source_start/end` covers both lines
+  (`pages.headingSourceEnd`), so the coverage audit no longer reports the title as a gap.
+
 ## 0.10.1 (2026-12-07)
 
 Narration of pages (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 18–19, owner 07.12). The picture

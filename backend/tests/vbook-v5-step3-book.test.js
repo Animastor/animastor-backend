@@ -34,16 +34,16 @@ describe('VBook 5 step 3 — book services with pages', () => {
     });
 
     describe('source-coverage audit', () => {
-        it('chapter headers, the part header line and the epigraph are page ranges, not gaps', () => {
+        it('chapter headers, the part header and title lines and the epigraph are page ranges, not gaps', () => {
             const r = audit.auditBookCoverage(bookId);
             expect(r.page_ranges).to.equal(9);
             const previews = r.gaps.map((g) => g.preview).join(' | ');
             for (const header of ['Предисловие', 'ЧАСТЬ ПЕРВАЯ', 'Глава вторая', 'Часть вторая', 'Глава первая. Вечер', 'Эпилог', 'Пословица']) {
                 expect(previews, header).to.not.include(header);
             }
-            // known: the title of a part on its own line («ДОРОГА») is outside the
-            // part page's source range (runtime: header_line only) — see the step-3 report
-            expect(r.gaps.map((g) => g.preview)).to.deep.equal(['ДОРОГА']);
+            // step 4b (runtime 0.10.2): the part title on its own line («ДОРОГА») is
+            // inside the part page's source range — no gap is left
+            expect(r.gaps.map((g) => g.preview)).to.deep.equal([]);
         });
     });
 

@@ -81,4 +81,5 @@ module.exports = {
 
     // Metadata
     updateBookMetadata: metadataModule.updateBookMetadata,
+    readStructureMap: metadataModule.readStructureMap,
 };

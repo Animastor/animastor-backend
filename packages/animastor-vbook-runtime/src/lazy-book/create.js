@@ -130,6 +130,8 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             title: structure.title,
             structure: {
                 chapters: structure.chapters,
+                parts: structure.parts,
+                segments: structure.segments,
             },
         });
         // updateBookMetadata's guards skip already-set title/author — but the
