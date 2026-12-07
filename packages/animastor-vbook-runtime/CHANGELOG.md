@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0 (2026-12-07, unpublished)
+## 0.10.0 (2026-12-07)
 
 **Breaking — VBook 5** (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, step 2: the format core). No
 compatibility with VBook 4 and no migration (решение 12): every book is generated again. A minor bump on 0.x —
