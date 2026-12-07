@@ -3,7 +3,7 @@
 // ======================================================
 // Every port CALLS existing category-B code; no workflow / naming / merge
 // logic is copied here:
-//   planUnits     ← vbook-runtime collectScenes + audio/segments.buildSegments
+//   planUnits     ← vbook-runtime collectPlaybackOrder (scenes + pages, gen-targets) + audio/segments.buildSegments
 //                   + audio/generation.buildMergedDialogueWorkflow / buildSegmentWorkflow;
 //                   every voice the scope needs has a locked reference, or the command makes
 //                   one first (AUTO_VOICE_REFERENCE.md: auto voice_reference units; the scenes
@@ -33,6 +33,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { VoiceReferenceError, AUTO_SERIES_PER_DAY } = require('../audio/voice-references');
+// VBook 5 §6.1: pages are generated too — chapter '_pages', scene_id = page_id
+const genTargets = require('./gen-targets');
 
 function deps(overrides = {}) {
     return {
@@ -58,10 +60,18 @@ function deps(overrides = {}) {
     };
 }
 
-/** gen scope → does a runtime scene entry fall inside it? */
+/**
+ * gen scope → does a runtime entry (scene or page) fall inside it?
+ * A page (chapter '_pages') belongs to the chapter scope of its owner chapter
+ * (gen-targets: a chapter title page → its chapter; part title / epigraph →
+ * the first chapter of the part; the cover → the book scope only, §6.1).
+ */
 function inScope(scope, s) {
     if (!scope || scope.level === 'book') return true;
-    if (scope.level === 'chapter') return s.chapter_id === scope.chapter_id;
+    if (scope.level === 'chapter') {
+        if (genTargets.isPageEntry(s)) return !!s.owner_chapter_id && s.owner_chapter_id === scope.chapter_id;
+        return s.chapter_id === scope.chapter_id;
+    }
     if (scope.level === 'scenes') return Array.isArray(scope.scene_ids) && scope.scene_ids.includes(s.scene_id);
     return s.scene_id === scope.scene_id && (!scope.chapter_id || s.chapter_id === scope.chapter_id);
 }
@@ -148,9 +158,11 @@ function createAudioPorts(opts = {}) {
         const after = ctx && typeof ctx.afterVoice === 'string' ? ctx.afterVoice : null;
         const scenes = [];
         const needed = new Set();
-        for (const s of d.book.collectScenes(loadedBook)) {
+        // scenes AND pages, in playback order (VBook 5 §6.1)
+        for (const s of genTargets.genEntries(d.book, loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             const segList = d.segments.buildSegments(s);
+            if (!segList.length) continue;                       // a page without audio, a scene without text
             const voices = d.generation.requiredVoiceIds(segList, s, loadedBook);
             if (after && !voices.includes(after)) continue;      // the voice stage: only the scenes of that voice
             for (const id of voices) needed.add(id);
@@ -237,7 +249,7 @@ function createAudioPorts(opts = {}) {
         const audio = new Map(rows.filter((r) => r.asset_type === 'audio').map((r) => [key(r.chapter_id, r.scene_id), r.scene_hash]));
         const video = new Set(rows.filter((r) => r.asset_type === 'video').map((r) => key(r.chapter_id, r.scene_id)));
         const scenes = [];
-        for (const s of d.book.collectScenes(loadedBook)) {
+        for (const s of genTargets.genEntries(d.book, loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !audio.has(key(s.chapter_id, s.scene_id))) continue;
             const segList = d.segments.buildSegments(s);
             if (!d.generation.requiredVoiceIds(segList, s, loadedBook).includes(voiceId)) continue;
@@ -318,6 +330,8 @@ function createAudioPorts(opts = {}) {
     async function onArtifactPlaced(job, finalPath, ctx = {}) {
         if (job.kind !== 'audio_merge') return;
         if (d.marker.clearPlaceholderMarker(finalPath)) log(`[ORCH-V2] placeholder marker cleared: ${path.basename(finalPath)}`);
+        // VBook 5: a page has no image units — nothing reads IU timings of a page (§6.2)
+        if (job.chapter_id === genTargets.PAGES_CHAPTER) return;
         if (!ctx || !ctx.db) { log(`[ORCH-V2] IU timings of ${job.chapter_id}/${job.scene_id} not recalculated (core without acceptance db)`); return; }
         const loadedBook = d.book.loadBook(job.book_id);
         const sceneData = loadedBook && d.book.collectScenes(loadedBook).find((s) => s.chapter_id === job.chapter_id && s.scene_id === job.scene_id);
@@ -353,7 +367,7 @@ function createAudioPorts(opts = {}) {
         const loadedBook = d.book.loadBook(bookRef.bookId);
         if (!loadedBook) return [];
         const out = [];
-        for (const s of d.book.collectScenes(loadedBook)) {
+        for (const s of genTargets.genEntries(d.book, loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             if (d.segments.buildSegments(s).length) out.push({ chapter_id: s.chapter_id, scene_id: s.scene_id });
         }

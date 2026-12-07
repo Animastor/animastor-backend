@@ -15,7 +15,6 @@ const {
     buildSafeAliasIndex,
     buildCharacters,
     buildImagePrompt,
-    isTypographyStyle,
     resolveVisualStyle,
 } = require('../src/image/image-service');
 
@@ -363,30 +362,38 @@ describe('Coreference — buildImagePrompt passport injection', () => {
         expect(result).to.include('golden sunset');
     });
 
-    it('handles typography IU type without character passports', () => {
+    it('handles a page (VBook 5) without character passports', () => {
         const unit = {
-            type: 'typography',
+            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             image: { prompt: 'Chapter 1' },
         };
-        const scene = { participants: [] };
+        const scene = { participants: ['master'] };
 
         const result = buildImagePrompt(unit, scene, {}, bookPayload);
         expect(result).to.include('Chapter 1');
+        expect(result).to.not.include('golden sunset');
+    });
+
+    it('a v4 typography unit is no longer a page — it goes through the scene assembly', () => {
+        const unit = { type: 'typography', image: { prompt: 'Chapter 1' } };
+        const result = buildImagePrompt(unit, { participants: [] }, {}, bookPayload);
+        expect(result).to.include('Chapter 1');
+        expect(result).to.not.include('crisp lettering');
     });
 });
 
 // ======================================================
-// Typography page text — the generator must know WHAT text
-// to typeset, not just the visual style (P8)
+// Page text (VBook 5 §6.2; was the typography unit) — the generator
+// must know WHAT text to typeset, not just the visual style (P8)
 // ======================================================
 
-describe('buildImagePrompt — typography page text injection', () => {
+describe('buildImagePrompt — page text injection (VBook 5 pages)', () => {
 
     const bookPayload = { heroes: [], locations: {} };
 
     it('injects the page text when image.prompt carries only the style instruction', () => {
         const unit = {
-            type: 'typography',
+            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог\nМир на переломе эпох',
             image: { prompt: 'Chapter 1 title page typography, book style' },
         };
@@ -398,7 +405,7 @@ describe('buildImagePrompt — typography page text injection', () => {
 
     it('does not duplicate the page text or quality when the prompt already carries them', () => {
         const unit = {
-            type: 'typography',
+            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог\nМир на переломе эпох',
             image: { prompt: 'Пролог title page, Мир на переломе эпох, book style, image quality: high detail, crisp lettering, sharp focus. text on the page: "Пролог\nМир на переломе эпох"' },
         };
@@ -410,7 +417,7 @@ describe('buildImagePrompt — typography page text injection', () => {
 
     it('uses the unit image.quality override and keeps it before the content block', () => {
         const unit = {
-            type: 'typography',
+            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог',
             image: { prompt: 'title page typography, soviet book style', quality: 'ultra sharp lettering' },
         };
@@ -423,7 +430,7 @@ describe('buildImagePrompt — typography page text injection', () => {
 
     it('adds the default quality when the unit has no page text', () => {
         const unit = {
-            type: 'typography',
+            type: 'page', page_id: 'pg-00000001', kind: 'cover',
             image: { prompt: 'Book cover typography, elegant design' },
         };
         const result = buildImagePrompt(unit, { participants: [] }, {}, bookPayload);
@@ -578,17 +585,11 @@ describe('buildImagePrompt — default composition order (general → specific)'
 });
 
 // ======================================================
-// isTypographyStyle / resolveVisualStyle
+// resolveVisualStyle (VBook 5: no typography styles on scenes — pages
+// have their own prompt branch, buildPagePrompt)
 // ======================================================
 
 describe('Coreference — visual helpers', () => {
-
-    it('detects typography styles', () => {
-        expect(isTypographyStyle('soviet_book_page')).to.be.true;
-        expect(isTypographyStyle('cover')).to.be.true;
-        expect(isTypographyStyle('cinematic_realism')).to.be.false;
-        expect(isTypographyStyle(null)).to.be.false;
-    });
 
     it('resolves visual style with correct priority', () => {
         const iu = { image: { style: 'iu_style' } };
@@ -596,10 +597,8 @@ describe('Coreference — visual helpers', () => {
         expect(resolveVisualStyle(iu, scene, {})).to.equal('iu_style');
     });
 
-    it('filters out typography styles from scene root style', () => {
-        const iu = {};
-        const scene = { style: 'soviet_book_page' };
-        const book = { bible: { render_rules: { style: 'cinematic' } } };
-        expect(resolveVisualStyle(iu, scene, book)).to.equal('cinematic');
+    it('falls back scene root style → book render style', () => {
+        expect(resolveVisualStyle({}, { style: 'root_style' }, { bible: { render_rules: { style: 'cinematic' } } })).to.equal('root_style');
+        expect(resolveVisualStyle({}, {}, { bible: { render_rules: { style: 'cinematic_realism' } } })).to.equal('cinematic realism');
     });
 });

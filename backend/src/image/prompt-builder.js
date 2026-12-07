@@ -126,10 +126,38 @@ function resolveNegativePrompt(unit, scenePayload) {
 function resolveVisualStyle(iuPayload, scenePayload, bookPayload) {
     if (iuPayload?.image?.style) return iuPayload.image.style;
     if (scenePayload?.visual?.style) return scenePayload.visual.style;
-    if (scenePayload?.style && !helpers.isTypographyStyle(scenePayload.style)) return scenePayload.style;
+    if (scenePayload?.style) return scenePayload.style;
     const renderStyle = bookPayload?.bible?.render_rules?.style;
-    if (renderStyle && !helpers.isTypographyStyle(renderStyle)) return renderStyle.replace(/_/g, ' ');
+    if (renderStyle) return renderStyle.replace(/_/g, ' ');
     return null;
+}
+
+/** VBook 5: the image unit of a page — the page object (page_id + kind + image.prompt). */
+function isPagePayload(iuPayload) {
+    return !!iuPayload && iuPayload.type === 'page'
+        && typeof iuPayload.page_id === 'string' && typeof iuPayload.kind === 'string';
+}
+
+/**
+ * The image prompt of a page: page.image.prompt as is + quality (when the
+ * prompt has no «image quality:») + «text on the page» (when the prompt does
+ * not mention the page text already).
+ */
+function buildPagePrompt(page) {
+    const directPrompt = String((page.image && page.image.prompt) || '').trim();
+    const instructionParts = [];
+    if (directPrompt) instructionParts.push(directPrompt);
+    // Only a REAL quality spec ("image quality: …") suppresses the default —
+    // the word alone (e.g. "no image quality degradation") must not.
+    if (!/image quality\s*:/i.test(directPrompt)) {
+        instructionParts.push(`image quality: ${(page.image && page.image.quality) || 'high detail, crisp lettering, sharp focus'}`);
+    }
+    let finalPrompt = helpers.cleanJoin(instructionParts);
+    const pageText = String(page.text || '').trim().replace(/"/g, "'");
+    if (pageText && !promptMentionsPageText(directPrompt, pageText)) {
+        finalPrompt += `. text on the page: "${pageText.slice(0, 300)}"`;
+    }
+    return finalPrompt || 'book page typography';
 }
 
 /**
@@ -178,7 +206,7 @@ function resolveLocationFromPrompt(directPrompt, locations) {
 }
 
 // Does a prompt already mention the page text? Token-based containment check
-// (normalized, order/punctuation-tolerant) so the typography page text is never
+// (normalized, order/punctuation-tolerant) so the page text is never
 // injected twice when the AI or a creation site already put it into image.prompt.
 function promptMentionsPageText(promptText, pageText) {
     const p = helpers.normalizeForMatch(promptText);
@@ -217,8 +245,8 @@ function promptMentionsPageText(promptText, pageText) {
 // style/lighting/mood/shot on the assumption the skill made the agent write
 // them itself; that assumption was dropped because it silently lost data).
 //
-// NOTE: typography/title-card units assemble via a separate, simpler branch and
-// are NOT profile-driven.
+// NOTE: pages (VBook 5 §6.2) assemble via a separate, simpler branch
+// (buildPagePrompt) and are NOT profile-driven.
 // ======================================================
 
 // One emitter per assembly section name. Each receives the build context (see
@@ -278,34 +306,15 @@ function buildImagePrompt(iuPayload, scenePayload, chapterPayload, bookPayload, 
         return "cinematic illustration";
     }
 
-    // v5 step 3: typography units are gone; page prompts come from page.image.prompt (step 3).
-    if (iuPayload?.type === "typography") {
-        // Programmatic title cards store a SELF-CONTAINED prompt — English
-        // instructions (page kind, style, layout, quality) followed by the
-        // delimited page content (see buildTypographyPagePrompt in
-        // lazy-book/chapter-utils.js) — so this branch is a passthrough. Two
-        // safety nets cover older / AI-authored data: a missing quality line
-        // and a missing page-content block are appended with the same wording.
-        // No render mode is injected here — the page style already lives in
-        // the stored prompt, and a second style instruction would contradict
-        // it.
-        const directPrompt = resolveImageField(iuPayload, 'prompt') || '';
-        const instructionParts = [];
-        if (directPrompt) instructionParts.push(directPrompt);
-        // Only a REAL quality spec ("image quality: …") suppresses the default —
-        // the word alone (e.g. "no image quality degradation") must not.
-        if (!/image quality\s*:/i.test(directPrompt)) {
-            instructionParts.push(`image quality: ${resolveImageField(iuPayload, 'quality') || 'high detail, crisp lettering, sharp focus'}`);
-        }
-        let finalPrompt = helpers.cleanJoin(instructionParts);
-        // Same delimiter as the creation sites: instructions end, then the page
-        // content block — byte-consistent with buildTypographyPagePrompt.
-        const pageText = String(iuPayload.text || '').trim().replace(/"/g, "'");
-        if (pageText && !promptMentionsPageText(directPrompt, pageText)) {
-            finalPrompt += `. text on the page: "${pageText.slice(0, 300)}"`;
-        }
-        return finalPrompt || 'cinematic illustration';
-    }
+    // VBook 5 §6.2: a page (cover, part title, epigraph, chapter title) — the
+    // image unit is the page itself (orchestration-v2/image-ports: unit_key
+    // 'page'). The stored page.image.prompt is SELF-CONTAINED (runtime
+    // pages.cjs pagePrompt: page kind, style, layout + the delimited page
+    // text), so this branch is a passthrough without profiles, passports or
+    // environment. Two safety nets for an edited prompt: a missing quality
+    // line and a missing page-text block are appended (same wording as the
+    // runtime). No render mode — the page style already lives in the prompt.
+    if (isPagePayload(iuPayload)) return buildPagePrompt(iuPayload);
 
     const assemblyCfg = assembly.resolveAssembly('image', options.profile);
     const ctx = {
@@ -375,6 +384,8 @@ module.exports = {
     resolveVisualStyle,
     resolveLocationFromPrompt,
     buildImagePrompt,
+    buildPagePrompt,
+    isPagePayload,
     buildIUImageWorkflow,
     generateIUImageWorkflow,
 };

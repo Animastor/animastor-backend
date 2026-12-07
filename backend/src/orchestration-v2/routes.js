@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { scopeBounds } = require('../services/gen-scope');
+const genTargets = require('./gen-targets');
 const workerLogsStore = require('../services/worker-logs-store');
 const workerLogTail = require('../services/worker-log-tail');
 
@@ -197,7 +198,11 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
         return null;
     }
 
-    /** from_current_scene → {level:'scenes', scene_ids:[current … last]} in book order (legacy scopeBounds). */
+    /**
+     * from_current_scene → {level:'scenes', scene_ids:[current … last]} in PLAYBACK order
+     * (VBook 5 §6.1: pages included — a page is chapter '_pages', scene_id = page_id; the
+     * current position may be a page too). Page ids (pg-…) and scene ids (sc-…) never collide.
+     */
     function expandFromCurrentScene(bookId, body) {
         const chapterId = typeof body.chapter_id === 'string' ? body.chapter_id : null;
         const sceneId = typeof body.scene_id === 'string' ? body.scene_id : null;
@@ -206,7 +211,7 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
         }
         const loaded = book && typeof book.loadBook === 'function' ? book.loadBook(bookId) : null;
         if (!loaded) return { status: 404, error: { code: 'book_not_found', error: 'book not found' } };
-        const all = book.collectScenes(loaded).filter((s) => s.chapter_id && s.scene_id);
+        const all = genTargets.genEntries(book, loaded).filter((s) => s.chapter_id && s.scene_id);
         const { startIndex, endIndex } = scopeBounds({ scope: FROM_CURRENT_SCENE, chapter_id: chapterId, scene_id: sceneId }, all);
         if (endIndex <= startIndex) {
             return { status: 404, error: { code: 'scene_not_found', error: `scene ${chapterId}/${sceneId} is not in the book` } };
@@ -512,6 +517,8 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
     return {
         mountInternal, mountGenerateRoutes, cancelWorker, onLayersDisabled, purgeBook, cancelBook,
         generate, generateStop, generateProgress, generateStream, subscribeLegacyProgress,
+        // test seam (VBook 5 step 3: from_current_scene in playback order)
+        _generateScope: generateScope,
     };
 }
 

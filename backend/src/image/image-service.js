@@ -28,7 +28,6 @@ module.exports = {
     // helpers
     getOutputPath: helpers.getOutputPath,
     getImageMetadata: preview.getImageMetadata,
-    isTypographyStyle: helpers.isTypographyStyle,
     resolveLocationFromPrompt: promptBuilder.resolveLocationFromPrompt,
     resolveNegativePrompt: promptBuilder.resolveNegativePrompt,
 
