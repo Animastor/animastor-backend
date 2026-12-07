@@ -20,6 +20,10 @@ const MERGED_LAYERS = new Set(['audio', 'video']);
 const COUNTERS = ['queued', 'running', 'done', 'failed', 'cancelled', 'retrying', 'joined_queued', 'joined_running'];
 // gen_jobs.chapter_id of voice_reference jobs (audio/voice-references VOICES_CHAPTER): not a scene
 const VOICES_CHAPTER = '_voices';
+// gen_jobs.chapter_id of a page (VBOOK_FORMAT_V5 §6.1)
+const runtime = require('@animastor/vbook-runtime');
+const { PAGES_CHAPTER } = runtime;
+const labels = require('@animastor/vbook-runtime/labels');
 
 /**
  * AUTO_VOICE_REFERENCE.md §8 — «готовим голоса: диктор, Иван…»: the voices whose auto
@@ -39,22 +43,39 @@ function voicesPreparing(c, bookData) {
     return out;
 }
 
-/** Chapter / scene labels of a loaded book. */
-function labelsOf(bookData, chapterId, sceneId) {
+/**
+ * Labels of a loaded book (VBOOK_FORMAT_V5 §5): the one server helper
+ * `labels` in the book language — the chapter label («Глава первая — Утро»)
+ * and the label of every playback element by its generation pair
+ * (scene: «Сцена N»; page `_pages`/page_id: «Обложка», «Титул: …»).
+ * Fronts show these as they are; no «Chapter N» built from indices.
+ */
+function bookLabels(bookData) {
+    const out = { chapter: new Map(), item: new Map() };
+    if (!bookData) return out;
+    const lang = bookData.book && bookData.book.language;
+    try {
+        for (const [id, label] of labels.chapterLabels(bookData, lang)) out.chapter.set(id, label);
+        for (const it of runtime.collectPlaybackOrder(bookData)) {
+            out.item.set(`${it.gen_chapter_id}/${it.gen_scene_id}`, { label: it.label, chapter_id: it.chapter_id });
+        }
+    } catch (_) { /* a book the runtime cannot walk: no labels */ }
+    return out;
+}
+
+/** Chapter / scene labels of a command scope. sceneId may be a page id. */
+function labelsOf(lab, chapterId, sceneId) {
     const out = { chapter_label: null, scene_label: null };
-    if (!bookData || !chapterId) return out;
-    const ch = (bookData.chapters || []).find((c) => (c.chapter_id ?? c.chapter) === chapterId);
-    if (!ch) return out;
-    const title = typeof ch.chapter_title === 'string' && ch.chapter_title.trim() ? ch.chapter_title.trim() : null;
-    if (ch.display_number != null) out.chapter_label = title ? `Chapter ${ch.display_number} — ${title}` : `Chapter ${ch.display_number}`;
-    else out.chapter_label = title;
-    if (!sceneId) return out;
-    const sc = (ch.scenes || []).find((x) => x.scene_id === sceneId);
-    if (!sc) return out;
-    const scTitle = typeof sc.scene_title === 'string' && sc.scene_title.trim() ? sc.scene_title.trim() : null;
-    if (sc.display_index > 0) out.scene_label = scTitle ? `Scene ${sc.display_index} — ${scTitle}` : `Scene ${sc.display_index}`;
-    else if (scTitle) out.scene_label = scTitle;
-    else if (sc.type === 'cover') out.scene_label = 'Cover';
+    if (sceneId) {
+        const key = chapterId ? `${chapterId}/${sceneId}` : null;
+        let hit = key ? lab.item.get(key) : null;
+        if (!hit) hit = lab.item.get(`${PAGES_CHAPTER}/${sceneId}`) || null;
+        if (hit) {
+            out.scene_label = hit.label || null;
+            if (!chapterId || chapterId === PAGES_CHAPTER) chapterId = hit.chapter_id;
+        }
+    }
+    if (chapterId && chapterId !== PAGES_CHAPTER) out.chapter_label = lab.chapter.get(chapterId) || null;
     return out;
 }
 
@@ -96,11 +117,12 @@ function createProgressAdapter({ orch, book = null }) {
             const ch = (bookData.chapters || []).find((c) => (c.scenes || []).some((s) => s.scene_id === sceneId));
             return ch ? (ch.chapter_id ?? ch.chapter) : null;
         };
+        const bookLab = bookLabels(bookData);
         const commands = p.commands.map((c) => {
             const scope = c.scope || { level: 'book' };
             const at = sceneOf(scope);
             const chapterId = at.chapter_id || findChapter(at.scene_id);
-            const lab = labelsOf(bookData, chapterId, scope.level === 'chapter' ? null : at.scene_id);
+            const lab = labelsOf(bookLab, chapterId, scope.level === 'chapter' ? null : at.scene_id);
             const byLayer = {};
             for (const layer of c.layers) byLayer[layer] = { ...pick(c.by_layer[layer]), ...layerCounts(c, layer) };
             return {
@@ -119,7 +141,11 @@ function createProgressAdapter({ orch, book = null }) {
                 totals: pick(c.totals),
                 by_layer: byLayer,
                 scenes: c.scenes.filter((s) => s.chapter_id !== VOICES_CHAPTER)
-                    .map((s) => ({ chapter_id: s.chapter_id, scene_id: s.scene_id, layer: s.layer, ...pick(s) })),
+                    .map((s) => {
+                        const it = bookLab.item.get(`${s.chapter_id}/${s.scene_id}`);
+                        // label: «Сцена N» / «Титул: Глава первая» — pages are no longer «_pages / pg-…»
+                        return { chapter_id: s.chapter_id, scene_id: s.scene_id, layer: s.layer, label: it ? it.label : null, ...pick(s) };
+                    }),
                 // auto voice references the audio of this command waits for (AUTO_VOICE_REFERENCE.md)
                 voices_preparing: voicesPreparing(c, bookData),
             };
