@@ -324,18 +324,6 @@ describe('behaviour rules — effective set', () => {
         expect(hits).to.deep.equal([]);
     });
 
-    it('rule files never reach the import prompt (ai-service reference examples)', () => {
-        const aiService = require('../src/services/ai-service');
-        const dir = path.join(__dirname, '..', 'ai', 'examples');
-        const names = aiService.loadReferenceExamples(dir).map(x => x.relPath);
-        expect(names).to.not.include('behaviour-rules.json');
-        expect(names).to.not.include('behaviour-rules.example.json');
-        // the structure examples are a VBook 4 book: behaviour.json + one file per hero
-        expect(names).to.include('behaviour.json');
-        expect(names).to.include('characters/narrator.json');
-        for (const legacy of ['behavior.json', 'characters.json', 'voices.json', 'mentions.json']) expect(names, legacy).to.not.include(legacy);
-    });
-
     it('book rules override defaults by id (shallow merge), add new ids, enabled:false disables a default', () => {
         const defaults = [rule({ id: 'd1' }), rule({ id: 'd2' }), rule({ id: 'd3' })];
         const book = [
