@@ -4,7 +4,8 @@
 // 2026-11-28 (ORCHESTRATION_V2 этап 4, шаг 7): the live remainder of the
 // deleted helpers/redis-helpers.cjs. What stays is NOT orchestration state:
 //
-//   animastor:chunk:{chunkId}        chunk record of a scene — written by the
+//   animastor:chunk:{chunkId}        chunk record of a scene or a PAGE (VBook 5 §6.3:
+//                                    {book}__pages_{page_id}_NNNN, runtime_type 'page') — written by the
 //                                    import (POST /book/import), read by the
 //                                    player (@animastor/player: scene media,
 //                                    IU media, playback queue)
@@ -27,6 +28,44 @@ const fs = require('fs');
 const artifactNaming = require('@animastor/generation').artifactNaming;
 const config = require('../config/runtime-config');
 const { isValidBookId, isValidBuildId, joinInside } = require('@animastor/vbook-runtime/safe-paths');
+// VBook 5 §6.3: chunk order and totals follow the playback order (scenes + pages)
+const genTargets = require('../orchestration-v2/gen-targets');
+
+/** Chunk id of an element (scene or page) — {book}_{chapter}_{scene}_NNNN; a page: {book}__pages_{page_id}_NNNN. */
+function chunkIdOf(bookId, chapterId, sceneId, n = 1) {
+    return artifactNaming.sceneChunkAudioName(bookId, chapterId, sceneId, n).replace(/\.mp3$/, '');
+}
+
+/**
+ * VBook 5 §6.3: the chunk records of PAGES — key {book}__pages_{page_id}_0001,
+ * runtime_type 'page'; audio pending when the page has audio (no placeholder
+ * file — a page is short; the player of step 4 decides how to show it).
+ * @param {Array} entries gen-targets entries (scenes are ignored)
+ * @returns {Array<{id:string, data:object}>}
+ */
+function pageChunkStubs(bookId, buildId, entries) {
+    return (entries || []).filter((e) => genTargets.isPageEntry(e)).map((e) => ({
+        id: chunkIdOf(bookId, e.chapter_id, e.scene_id, 1),
+        data: {
+            build_id: buildId, book_id: bookId, scene_order: 0,
+            chapter_id: e.chapter_id, scene_id: e.scene_id, chunk_index: '0001',
+            expected_chunk_count: 1, runtime_type: 'page', scene_type: 'page',
+            audio: !!(e.page && e.page.audio), audio_status: 'pending',
+            image: false, video: false, video_status: 'pending', padded_text: false,
+        },
+    }));
+}
+
+/** Scenes and pages of a book in playback order ([] when the book is not on disk). */
+function playbackEntries(bookId) {
+    try {
+        const book = require('../book');
+        const loaded = book.loadBook(bookId);
+        return loaded ? genTargets.genEntries(book, loaded) : [];
+    } catch (_) {
+        return [];
+    }
+}
 
 /** Book-keyed families removed with a book / its cache (live families only). */
 function bookKeyPatterns(bookId, { skipChunks = false } = {}) {
@@ -98,20 +137,17 @@ module.exports = function createChunkStore(redis) {
                 return { id, chapter_id: data.chapter_id || '', scene_id: data.scene_id || '', chunk_index: data.chunk_index || '0001' };
             });
 
-            // Global scene order from the book structure (playback order even
-            // when the stored per-chapter scene_order conflicts across chapters).
+            // Global order from the book structure — the PLAYBACK order (VBook 5:
+            // cover → [part pages] → chapter title → scenes …), even when the
+            // stored per-chapter scene_order conflicts across chapters.
             let sceneIndexMap = null;
-            try {
-                const book = require('../book');
-                const bookData = book.loadBook(bookId);
-                if (bookData) {
-                    const allScenes = book.collectScenes(bookData);
-                    sceneIndexMap = new Map();
-                    allScenes.forEach((s, idx) => {
-                        sceneIndexMap.set(`${s.chapter_id}:${s.scene_id}`, idx);
-                    });
-                }
-            } catch (_) {}
+            const all = playbackEntries(bookId);
+            if (all.length) {
+                sceneIndexMap = new Map();
+                all.forEach((s, idx) => {
+                    sceneIndexMap.set(`${s.chapter_id}:${s.scene_id}`, idx);
+                });
+            }
 
             pairs.sort((a, b) => {
                 const aSceneIdx = sceneIndexMap ? (sceneIndexMap.get(`${a.chapter_id}:${a.scene_id}`) ?? null) : null;
@@ -136,10 +172,8 @@ module.exports = function createChunkStore(redis) {
      * the contract.
      */
     async function getBookWindowStatus(bookId) {
-        const book = require('../book');
-        const bookData = book.loadBook(bookId);
-        const scenes = bookData ? book.collectScenes(bookData) : [];
-        const totalScenes = scenes.length;
+        // total_scenes counts the elements of the playback order (scenes + pages)
+        const totalScenes = playbackEntries(bookId).length;
         const nextIdx = parseInt(await redis.get(config.BOOK_SCENE_NEXT(bookId)) || '0', 10);
         return {
             total_scenes: totalScenes,
@@ -176,9 +210,10 @@ module.exports = function createChunkStore(redis) {
             const scenePrefix = artifactNaming.iuImagePrefix(bookId, chapterId, sceneId);
             const hasIuImages = dirFiles.some(f => f.startsWith(scenePrefix) && f.endsWith('.png'));
             const hasVideo = fs.existsSync(path.join(dir, artifactNaming.sceneVideoName(bookId, chapterId, sceneId)));
-            const chunkId = artifactNaming.sceneChunkAudioName(bookId, chapterId, sceneId, 1).replace(/\.mp3$/, '');
+            const chunkId = chunkIdOf(bookId, chapterId, sceneId, 1);
 
             await saveChunk(chunkId, {
+                runtime_type: scene.runtime_type === 'page' ? 'page' : 'scene',
                 build_id: buildId,
                 book_id: bookId,
                 scene_order: scene.scene_order || 0,
@@ -235,3 +270,6 @@ module.exports = function createChunkStore(redis) {
 };
 
 module.exports.bookKeyPatterns = bookKeyPatterns;
+module.exports.chunkIdOf = chunkIdOf;
+module.exports.pageChunkStubs = pageChunkStubs;
+module.exports.playbackEntries = playbackEntries;

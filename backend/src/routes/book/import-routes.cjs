@@ -22,6 +22,10 @@ function analysisErrorBody(err) {
 }
 // S-4: filename grammar composed from the canonical owner (bytes unchanged)
 const artifactNaming = require('@animastor/generation').artifactNaming;
+// VBook 5 §6.3: chunk records and window totals follow the playback order —
+// pages get records {book}__pages_{page_id}_0001 (runtime_type 'page')
+const genTargets = require('../../orchestration-v2/gen-targets');
+const { pageChunkStubs } = require('../../helpers/chunk-store.cjs');
 // VBook agent-session store (host-side domain module): import/bootstrap flows
 // read session state through it, not through the raw storage barrel.
 const agentSessionDefault = require('../../services/agent-session');
@@ -66,6 +70,30 @@ function findLazyBooksByHash(fileHash, booksDir, fileSize) {
 }
 
 module.exports = function(app, redis, deps) {
+    /**
+     * Write the chunk records of the pages that have none yet; `filter` picks the
+     * pages (e.g. the pages of one chapter). @returns {Promise<number>} created
+     */
+    async function savePageStubs(bookId, buildId, entries, filter = () => true, tag = 'IMPORT') {
+        let created = 0;
+        for (const { id, data } of pageChunkStubs(bookId, buildId, (entries || []).filter(filter))) {
+            try {
+                if (await deps.getChunk(id)) continue;
+                await deps.saveChunk(id, data);
+                created += 1;
+            } catch (err) {
+                console.warn(`[${tag}] Failed to create page chunk ${id}: ${err.message}`);
+            }
+        }
+        return created;
+    }
+    /** gen-targets entries of a book on disk ([] when it cannot be loaded). */
+    function entriesOf(bookId) {
+        try {
+            const loaded = deps.book.loadBook(bookId);
+            return loaded ? genTargets.genEntries(deps.book, loaded) : [];
+        } catch (_) { return []; }
+    }
     const {
         config, audio, image, video, book, storage,
         txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
@@ -356,7 +384,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
     const { bookId, buildId, bookData, loadedBook, wasExisting } = result;
 
     if (wasExisting) {
-        const existingScenes = book.collectScenes(loadedBook);
+        // scenes AND pages in playback order (VBook 5 §6.3)
+        const existingScenes = genTargets.genEntries(book, loadedBook);
         const chunks = await getAllChunks(bookId);
         if (chunks.length === 0) {
             log(`[${tag}] No chunks in Redis — attempting recovery from disk for ${existingScenes.length} scenes`);
@@ -373,7 +402,9 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
         }
     }
 
-    const scenes = book.collectScenes(loadedBook || bookData);
+    // elements of the playback order: scenes and pages (VBook 5 §6.3)
+    const entries = genTargets.genEntries(book, loadedBook || bookData);
+    const scenes = entries.filter((e) => !genTargets.isPageEntry(e));
     const chapterCount = loadedBook?.chapters?.length || bookData.chapters?.length || 0;
     const sceneCount = scenes.length;
     const title = bookData.manifest?.title || loadedBook?.manifest?.title || bookId;
@@ -382,8 +413,9 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
 
     const existingChunksAfterLoad = await getAllChunks(bookId);
     if (existingChunksAfterLoad.length === 0) {
-        log(`[${tag}] Creating chunks + placeholder audio for ${scenes.length} scenes...`);
-        for (const s of scenes) {
+        log(`[${tag}] Creating chunks + placeholder audio for ${scenes.length} scenes (+ ${entries.length - scenes.length} pages)...`);
+        for (const s of entries) {
+            if (genTargets.isPageEntry(s)) { await savePageStubs(bookId, buildId, [s], undefined, tag); continue; }
             const chunkId = artifactNaming.sceneChunkAudioName(bookId, s.chapter_id, s.scene_id, 1).replace(/\.mp3$/, '');
             try {
                 await saveChunk(chunkId, {
@@ -401,8 +433,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
         const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
         log(`[${tag}] Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
         try {
-            await redis.set(config.BOOK_SCENE_TOTAL(bookId), scenes.length);
-            await redis.set(config.BOOK_SCENE_NEXT(bookId), scenes.length);
+            await redis.set(config.BOOK_SCENE_TOTAL(bookId), entries.length);
+            await redis.set(config.BOOK_SCENE_NEXT(bookId), entries.length);
         } catch (idxErr) {
             console.warn(`[${tag}] Failed to set scene index: ${idxErr.message}`);
         }
@@ -568,9 +600,13 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                     }
                 }
 
+                // VBook 5 §6.3: the pages of window 0 — the cover and the pages of
+                // this chapter (its title, the part title / epigraph if it opens a part)
+                const pagesCreated = await savePageStubs(bookId, buildId, entriesOf(bookId),
+                    (e) => !e.owner_chapter_id || e.owner_chapter_id === chapterId, 'BOOTSTRAP');
                 try {
-                    await redis.set(config.BOOK_SCENE_TOTAL(bookId), result.chapter.scenes.length);
-                    await redis.set(config.BOOK_SCENE_NEXT(bookId), result.chapter.scenes.length);
+                    await redis.set(config.BOOK_SCENE_TOTAL(bookId), result.chapter.scenes.length + pagesCreated);
+                    await redis.set(config.BOOK_SCENE_NEXT(bookId), result.chapter.scenes.length + pagesCreated);
                 } catch (idxErr) {
                     console.warn(`[BOOTSTRAP] Failed to set scene index: ${idxErr.message}`);
                 }
@@ -808,10 +844,13 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                                     console.warn(`[TRIGGER] Chunk creation failed for ${chunkId}: ${chunkErr.message}`);
                                 }
                             }
+                            // VBook 5 §6.3: the pages of this chapter that have no record yet
+                            const pagesCreated = await savePageStubs(bookId, buildId, entriesOf(bookId),
+                                (e) => e.owner_chapter_id === chapterId, 'TRIGGER');
                             try {
                                 const existingTotal = parseInt(await redis.get(config.BOOK_SCENE_TOTAL(bookId)) || '0', 10);
-                                await redis.set(config.BOOK_SCENE_TOTAL(bookId), existingTotal + newScenes.length);
-                                await redis.set(config.BOOK_SCENE_NEXT(bookId), existingTotal + newScenes.length);
+                                await redis.set(config.BOOK_SCENE_TOTAL(bookId), existingTotal + newScenes.length + pagesCreated);
+                                await redis.set(config.BOOK_SCENE_NEXT(bookId), existingTotal + newScenes.length + pagesCreated);
                             } catch (idxErr) {
                                 console.warn(`[TRIGGER] Failed to update scene counters: ${idxErr.message}`);
                             }
