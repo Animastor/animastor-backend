@@ -207,7 +207,7 @@ describe('POST /api/v1/book/blank — ownership + language', () => {
         function readScaffold(bookId) {
             const b = bookModule.loadBook(bookId);
             const ch = b.chapters[0];
-            return { title: b.book.title, language: b.book.language, chapter: ch.chapter_title, scene: ch.scenes[0].scene_title };
+            return { title: b.book.title, language: b.book.language, chapter: ch.title, scene: ch.scenes[0].scene_title };
         }
 
         it("language: 'en' → English default labels", async () => {

@@ -80,7 +80,6 @@ function codeOf(file) {
 describe('E4: dependency matrix — contour deps legs stay frozen', () => {
     const BASELINE = {
         'editor-routes.cjs': [
-            'book.collectSceneList',        // thin-client scene_list projection
             'bookDeletion.deleteBook',      // DELETE /book cascade (host service)
             'bookDiff.computeBookDiff',     // dirty-scene diff (host service)
             'editorModel.commit',           // canonical writer (facade)
@@ -283,6 +282,8 @@ describe('E7: the editor package is carried by exactly its src files', () => {
     it('packages/animastor-editor/src/** contains exactly the package files (no strays)', () => {
         const files = listSourceFiles(EDITOR_DIR).map((f) => rel(f)).sort();
         expect(files).to.deep.equal([
+            // VBook 5 step 4: GET /book view (playback_order, display_label) and the page routes
+            'packages/animastor-editor/src/book-view.cjs',
             'packages/animastor-editor/src/cyr-latin-map.js',
             'packages/animastor-editor/src/editor-model.cjs',
             'packages/animastor-editor/src/editor-ports.cjs',
@@ -293,6 +294,7 @@ describe('E7: the editor package is carried by exactly its src files', () => {
             'packages/animastor-editor/src/hero-api.cjs',
             'packages/animastor-editor/src/hero-routes.cjs',
             'packages/animastor-editor/src/index.cjs',
+            'packages/animastor-editor/src/page-routes.cjs',
             'packages/animastor-editor/src/scene-patch-utils.cjs',
             // (VBook 4 step 4 deleted vbook4-pending.cjs with the 3.1 routes)
         ]);

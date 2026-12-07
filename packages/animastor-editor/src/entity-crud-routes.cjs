@@ -184,8 +184,10 @@ module.exports = function (app, redis, deps) {
             const seedUnitId = unitId();
             const newChapter = {
                 chapter_id: newId,
-                // v5 step 4: v5 chapter field is `title` (+ title_page).
-                chapter_title: title && String(title).trim() ? String(title).trim() : null,
+                // VBook 5: `title`; a chapter added in the editor has no
+                // title page (the person adds the scenes; §8 — only
+                // chapters_order is written).
+                title: title && String(title).trim() ? String(title).trim() : null,
                 type: 'chapter',
                 scenes: [{
                     scene_id: seedScId,
@@ -530,8 +532,7 @@ module.exports = function (app, redis, deps) {
                 locations: {},
                 chapters: [{
                     chapter_id: chFile.replace('.json', ''),
-                    // v5 step 4: v5 chapter field is `title`.
-                    chapter_title: labels.chapter,
+                    title: labels.chapter,
                     type: 'chapter',
                     scenes: [{
                         scene_id: scId,

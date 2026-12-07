@@ -279,6 +279,10 @@ describe('T6: contour routes do not gain new implementation-detail deps', () => 
             // VBook 4 step 4: pure hero helpers of the package (computed hero
             // fields of GET /book, legacy body keys of PUT /book).
             './hero-api.cjs',
+            // VBook 5 step 4: the GET /book view (playback_order, display_label)
+            // and the page routes («Добавить обложку», page panel).
+            './book-view.cjs',
+            './page-routes.cjs',
         ],
         'packages/animastor-editor/src/entity-crud-routes.cjs': [
             './entity-id.js',

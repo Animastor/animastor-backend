@@ -114,13 +114,6 @@ describe('scene-patch-utils', () => {
             assert.strictEqual(scene.audio.full_text, '');
         });
 
-        it('handles chapter_intro type', () => {
-            const scene = { type: 'chapter_intro', units: [
-                { id: 'u1', text: 'Intro text' },
-            ] };
-            rebuildFullText(scene);
-            assert.strictEqual(scene.audio.full_text, 'Intro text');
-        });
 
         it('includes all unit types in narration rebuild (perception, description, etc.)', () => {
             const scene = { type: 'narration', units: [
@@ -162,12 +155,12 @@ describe('scene-patch-utils', () => {
             assert.strictEqual(scene.audio.full_text, 'A B');
         });
 
-        it('cover type is treated as narration ( rebuilds full_text)', () => {
-            const scene = { type: 'cover', units: [
-                { id: 'u1', text: 'Book Title' },
-            ] };
-            rebuildFullText(scene);
-            assert.strictEqual(scene.audio.full_text, 'Book Title');
+        it('VBook 5: chapter_intro / cover scenes are gone — not narration', () => {
+            for (const type of ['chapter_intro', 'cover']) {
+                const scene = { type, units: [{ id: 'u1', text: 'x' }] };
+                rebuildFullText(scene);
+                assert.strictEqual(scene.audio, undefined);
+            }
         });
     });
 });

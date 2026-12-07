@@ -114,7 +114,7 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
 
         fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
             book_id: bookId,
-            vbook_version: 4,
+            vbook_version: 5,
             build_id: 'build-test',
             state: 'BOOTSTRAPPED',
             created_at: new Date().toISOString(),
@@ -131,7 +131,7 @@ describe('ENTITY CRUD ROUTES — manual add/delete', () => {
 
         fs.writeFileSync(path.join(bookDir, 'chapters', `${CHAPTER_ID}.json`), JSON.stringify({
             chapter_id: CHAPTER_ID,
-            chapter_title: 'Chapter 1',
+            title: 'Chapter 1',
             scenes: [{
                 scene_id: SCENE_ID,
                 scene_title: 'Opening',
@@ -490,7 +490,7 @@ describe('ENTITY CRUD ROUTES — scene/unit delete deep cleanup', () => {
         fs.mkdirSync(bookDir, { recursive: true });
         fs.mkdirSync(path.join(bookDir, 'chapters'), { recursive: true });
         fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
-            book_id: bookId, vbook_version: 4, build_id: 'build-test',
+            book_id: bookId, vbook_version: 5, build_id: 'build-test',
             state: 'BOOTSTRAPPED', created_at: new Date().toISOString(),
         }));
         fs.writeFileSync(path.join(bookDir, 'book.json'), JSON.stringify({
@@ -499,7 +499,7 @@ describe('ENTITY CRUD ROUTES — scene/unit delete deep cleanup', () => {
         }));
         fs.writeFileSync(path.join(bookDir, 'chapters', `${CHAPTER_ID}.json`), JSON.stringify({
             chapter_id: CHAPTER_ID,
-            chapter_title: 'Chapter',
+            title: 'Chapter',
             scenes: [
                 {
                     scene_id: SCENE_ID,
@@ -683,7 +683,7 @@ describe('ENTITY CRUD ROUTES — scene/unit delete deep cleanup', () => {
         const ch2File = path.join(bookDir, 'chapters', `${CHAPTER2_ID}.json`);
         fs.writeFileSync(ch2File, JSON.stringify({
             chapter_id: CHAPTER2_ID,
-            chapter_title: 'Chapter to Delete',
+            title: 'Chapter to Delete',
             scenes: [
                 {
                     scene_id: SCENE2_ID,
