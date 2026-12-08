@@ -1,5 +1,5 @@
 // ======================================================
-// VBook 5 step 4c §7 / E.5 — re-import of a .vbook: layer_config, Redis
+// VBook 5 step 4c §5, §7 / E.5 — .vbook import: book-persist, layer_config, Redis
 // ======================================================
 // - the first import hands the archive's book.layer_config to the host
 //   (layerConfig.seed → PG); book.json on disk has no layer_config;
@@ -48,6 +48,7 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
     let sandbox, savedBooks, server, base, redis, authContext, savedAllowed;
     const chunkKeys = async () => (await redis.scan('0', 'MATCH', `animastor:chunk*${BOOK}*`, 'COUNT', 1000))[1];
     const seeds = [];
+    const persisted = [];
 
     before(async () => {
         sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'v5-import-lc-'));
@@ -71,6 +72,8 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
             workspaceOwnership: { defaultWorkspace: async () => null, resolveWorkspaceForBook: async () => {} },
             placeholderAudio: { ensureAllPlaceholderAudio: async () => ({ created: 0, skipped: 0 }) },
             layerConfig: { seed: async (bookId, raw) => { seeds.push({ bookId, raw }); return raw; } },
+            // §5: a NEW book goes through book-persist (every scene / page added)
+            bookPersist: { syncNew: async (bookId, after, opts) => { persisted.push({ bookId, scenes: after.chapters.flatMap((c) => c.scenes.map((x) => x.scene_id)), opts }); return { dirty_scenes: [{}], errors: [] }; } },
             genScope: null, getBookWindowStatus: null, cleanupService: null, bookDiff: null,
             windowGenerator: null, iuRepo: null, cleanBookRedisKeys: null,
             buildIdsOfOtherBooks: async () => new Set(),
@@ -99,6 +102,7 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
         expect(r.status, JSON.stringify(r.body)).to.equal(200);
         expect(r.body.was_existing).to.equal(false);
         expect(seeds).to.deep.equal([{ bookId: BOOK, raw: LC }]);
+        expect(persisted).to.deep.equal([{ bookId: BOOK, scenes: ['sc-3b8e0f11'], opts: { tag: 'UNIFIED-IMPORT' } }]);
         const onDisk = JSON.parse(fs.readFileSync(path.join(config.BOOKS_DIR, BOOK, 'book.json'), 'utf8'));
         expect(onDisk).to.not.have.property('layer_config');
         expect(await chunkKeys()).to.deep.equal([]);
@@ -110,6 +114,7 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
         expect(r.status, JSON.stringify(r.body)).to.equal(200);
         expect(r.body.was_existing).to.equal(true);
         expect(seeds).to.have.length(1);
+        expect(persisted, 'a re-import keeps the book: nothing to sync').to.have.length(1);
         expect(await chunkKeys()).to.deep.equal([]);
         expect(String(await redis.get(config.BOOK_SCENE_TOTAL(BOOK)))).to.equal('1');
     });

@@ -18,6 +18,43 @@ const encodingDetect = require('@animastor/parser/encoding-detect');
 const bootstrapLock = require('./bootstrap-lock');
 const { chapterDisplayLabels, chapterDisplayLabel } = require('../helpers/chapter-labels.cjs');
 
+// ── book-persist (VBook 5 step 4c §5) ─────────────────
+// Every bootstrap window writes chapters / scenes / pages / heroes of the book
+// JSON; afterwards the derived state (PG scene rows, hashes, versions, purge of
+// the scenes a re-bootstrap dropped) goes through the one save path, like the
+// editor and the assistant. The composition root sets it (backend.cjs).
+let bookPersist = null;
+let loadBookForDiff = null;
+/** @param {object|null} p  book-persist { sync, syncNew }; @param {{loadBook: Function}} [o] the host book loader */
+function setBookPersist(p, o = {}) {
+    bookPersist = p || null;
+    loadBookForDiff = (o && typeof o.loadBook === 'function') ? o.loadBook : null;
+}
+
+function _loadForDiff(bookId) {
+    if (!loadBookForDiff) return null;
+    try { return loadBookForDiff(bookId); } catch (_) { return null; }
+}
+
+/** Run a window write; then sync(before → after). Never fails the window. */
+async function _persisted(bookId, tag, write, preloaded) {
+    if (!bookPersist) return write();
+    const before = preloaded !== undefined ? preloaded : _loadForDiff(bookId);
+    const result = await write();
+    try {
+        const after = _loadForDiff(bookId);
+        if (after) {
+            const r = before && Array.isArray(before.chapters) && before.chapters.length
+                ? await bookPersist.sync(bookId, before, after, { tag })
+                : await bookPersist.syncNew(bookId, after, { tag });
+            if (r.errors && r.errors.length) console.warn(`[${tag}] book-persist ${bookId}: ${r.errors.join('; ')}`);
+        }
+    } catch (err) {
+        console.warn(`[${tag}] book-persist ${bookId} failed: ${err.message}`);
+    }
+    return result;
+}
+
 // ======================================================
 // PROGRESS STAGES
 // ======================================================
@@ -222,6 +259,11 @@ async function bootstrapImportedTextUnderLock(bookId, progress, publishProgress,
         console.log(`[BOOTSTRAP] ${bookId} stuck in ${st} with no chapters, re-bootstrapping...`);
     }
 
+    // The book before this run (book-persist): the partial chapters of a failed
+    // attempt are cleaned below — their scenes are `removed` in the diff and
+    // purged (files, PG rows), not left behind.
+    const beforeRun = _loadForDiff(bookId);
+
     // Clean up partial bootstrap artifacts from previous failed attempts.
     // Safe only under the lock: no other run of this book is alive.
     const bookDir = lazyBook.getBookDir(bookId);
@@ -251,7 +293,8 @@ async function bootstrapImportedTextUnderLock(bookId, progress, publishProgress,
 
     // Use the new agent pipeline (pass publishProgress for SSE)
     const agentService = require('./agent-service');
-    const result = await agentService.bootstrapWithAgent(bookId, progress, publishProgress, redis);
+    const result = await _persisted(bookId, 'BOOTSTRAP',
+        () => agentService.bootstrapWithAgent(bookId, progress, publishProgress, redis), beforeRun);
 
     return {
         ...result,
@@ -283,7 +326,8 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
     }
 
     const agentService = require('./agent-service');
-    const result = await agentService.bootstrapNextWindow(bookId, _progress, publishProgress, redis);
+    const result = await _persisted(bookId, 'NEXT-WINDOW',
+        () => agentService.bootstrapNextWindow(bookId, _progress, publishProgress, redis));
 
     return {
         book_id: result.bookId,
@@ -327,4 +371,5 @@ module.exports = {
     bootstrapNextWindow,
     bootstrapNextWindowUnderLock,
     getParsedChaptersSummary,
+    setBookPersist,
 };

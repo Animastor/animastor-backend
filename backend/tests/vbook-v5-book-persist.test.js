@@ -6,7 +6,9 @@
 //   - the assistant deletes a scene → its files, its PG rows and its Redis
 //     leftovers are gone, nothing of the other scenes is touched;
 //   - the assistant edits a unit text → the storyboard shows the new text
-//     (JSON), the scene's ready audio is stale (readiness), it is dirty in PG.
+//     (JSON), the scene's ready audio is stale (readiness), it is dirty in PG;
+//   - a new book (.vbook import) → syncNew: every scene / page added, PG rows;
+//   - a next TXT bootstrap window → sync(before, after) around the write.
 // Real test PG (*_test), mock Redis, real entity-cleanup / book-diff /
 // book-sync; hash ports of the readiness fixture.
 
@@ -41,7 +43,7 @@ const quiet = { ...utils, log: () => {} };
 
 describe('VBook 5 step 4c §5 — assistant edits go through book-persist', function () {
     this.timeout(20000);
-    let sandbox, prev, bookId, buildId, redis, ports, readiness, assistant, server, base;
+    let sandbox, prev, bookId, buildId, redis, ports, readiness, assistant, server, base, bookPersist;
     const out = (name) => path.join(config.OUTPUT_DIR, buildId, name);
     const scenesOf = (b) => genTargets.genEntries(book, b).filter((e) => !genTargets.isPageEntry(e));
 
@@ -69,7 +71,7 @@ describe('VBook 5 step 4c §5 — assistant edits go through book-persist', func
         redis = createMockRedis();
         const bookDiff = require('../src/services/book-diff.cjs')(redis, config, { book, utils: quiet });
         const entityCleanup = require('../src/services/entity-cleanup.cjs')(redis, config, { utils: quiet, storage, bookDiff, book });
-        const bookPersist = createBookPersist({ book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup });
+        bookPersist = createBookPersist({ book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup });
         assistant = createAssistantPorts({
             bookModel: { loadBook: (id) => book.loadBook(id) },
             book, lazyBook,
@@ -112,7 +114,7 @@ describe('VBook 5 step 4c §5 — assistant edits go through book-persist', func
 
     after(async () => {
         if (server) await new Promise((resolve) => server.close(resolve));
-        for (const t of ['scene_assets', 'scenes', 'image_units']) await q(`DELETE FROM ${t} WHERE book_id = $1`, [bookId]).catch(() => {});
+        for (const t of ['scene_assets', 'scenes', 'image_units']) await q(`DELETE FROM ${t} WHERE book_id = ANY($1::text[])`, [[bookId, `${bookId}_new`, `${bookId}_win`]]).catch(() => {});
         config.BOOKS_DIR = prev.books;
         config.OUTPUT_DIR = prev.output;
         fs.rmSync(sandbox, { recursive: true, force: true });
@@ -160,5 +162,105 @@ describe('VBook 5 step 4c §5 — assistant edits go through book-persist', func
         expect((await view.get(target.chapter_id, target.scene_id, 'audio')).state).to.equal('stale');
         expect(await n(`SELECT count(*) AS n FROM scene_assets WHERE book_id = $1 AND scene_id = $2 AND status = 'stale'`, [bookId, target.scene_id])).to.equal(1);
         expect(await n('SELECT count(*) AS n FROM scenes WHERE book_id = $1 AND scene_id = $2 AND is_dirty', [bookId, target.scene_id])).to.equal(1);
+    });
+
+    it('a NEW book (.vbook import): syncNew → every scene and page is added, PG scene rows with hashes', async () => {
+        const id = `${bookId}_new`;
+        const src = book.loadBook(bookId);
+        const entries = genTargets.genEntries(book, src);
+        const r = await bookPersist.syncNew(id, src, { tag: 'IMPORT' });
+        expect(r.errors).to.deep.equal([]);
+        expect(r.removed).to.deep.equal([]);
+        expect(r.dirty_scenes.filter((d) => d.reason === 'added').map((d) => `${d.chapter_id}/${d.scene_id}`).sort())
+            .to.deep.equal(entries.map((e) => `${e.chapter_id}/${e.scene_id}`).sort());
+        const rows = await n('SELECT count(*) AS n FROM scenes WHERE book_id = $1', [id]);
+        expect(rows, 'a scenes row per scene and page').to.equal(entries.length);
+    });
+
+    it('a next bootstrap window (TXT) goes through book-persist: sync(before, after) sees the appended scene', async () => {
+        const txtImporter = require('../src/services/txt-importer');
+        const agentPath = require.resolve('../src/services/agent-service');
+        const savedAgent = require.cache[agentPath];
+        const calls = [];
+        const id = bookId; // the window writes into the test book
+        const before = book.loadBook(id);
+        const [first] = scenesOf(before);
+        require.cache[agentPath] = { id: agentPath, filename: agentPath, loaded: true, exports: {
+            // the window: one scene of the first chapter is gone, one scene is appended
+            bootstrapNextWindow: async () => {
+                const b = book.loadBook(id);
+                const ch = b.chapters.find((c) => c.chapter_id === first.chapter_id);
+                const added = JSON.parse(JSON.stringify(ch.scenes[0]));
+                added.scene_id = 'sc-0f0f0f0f';
+                ch.scenes.push(added);
+                book.saveBookBundle(b);
+                return { bookId: id, added_scenes: 1 };
+            },
+        } };
+        txtImporter.setBookPersist({
+            sync: async (bid, b4, after, opts) => { calls.push({ bid, opts, diff: require('../src/services/book-diff.cjs')(redis, config, { book, utils: quiet }).computeBookDiff(b4, after) }); return { errors: [] }; },
+            syncNew: async () => { throw new Error('the book already has chapters'); },
+        }, { loadBook: (x) => book.loadBook(x) });
+        try {
+            const lazy = require('../src/book/lazy-book');
+            const savedDraft = lazy.loadDraftBook;
+            lazy.loadDraftBook = (x) => ({ ...(savedDraft(x) || {}), sourceText: 'текст' });
+            try {
+                await txtImporter.bootstrapNextWindowUnderLock(id, null, null, redis);
+            } finally {
+                lazy.loadDraftBook = savedDraft;
+            }
+        } finally {
+            txtImporter.setBookPersist(null);
+            if (savedAgent) require.cache[agentPath] = savedAgent; else delete require.cache[agentPath];
+        }
+        expect(calls).to.have.length(1);
+        expect(calls[0]).to.include({ bid: id });
+        expect(calls[0].opts).to.deep.equal({ tag: 'NEXT-WINDOW' });
+        expect(calls[0].diff.dirty_scenes.filter((d) => d.reason === 'added').map((d) => d.scene_id)).to.deep.equal(['sc-0f0f0f0f']);
+    });
+
+    it('the first bootstrap window (TXT): partial scenes of a failed attempt are `removed` in the diff (purged), the new ones added', async () => {
+        const txtImporter = require('../src/services/txt-importer');
+        const agentPath = require.resolve('../src/services/agent-service');
+        const savedAgent = require.cache[agentPath];
+        const id = createV5Book(lazyBook);
+        const mp = path.join(config.BOOKS_DIR, id, 'manifest.json');
+        const m = JSON.parse(fs.readFileSync(mp, 'utf8'));
+        m.state = lazyBook.BookState.RAW_IMPORTED; // a failed attempt left chapters behind
+        fs.writeFileSync(mp, JSON.stringify(m, null, 2));
+        const before = book.loadBook(id);
+        const keep = before.chapters[0];
+        const calls = [];
+        require.cache[agentPath] = { id: agentPath, filename: agentPath, loaded: true, exports: {
+            // this run writes the first chapter again (its scenes get new ids)
+            bootstrapWithAgent: async () => {
+                const b = JSON.parse(JSON.stringify(before));
+                b.chapters = [b.chapters[0]];
+                b.chapters[0].scenes = b.chapters[0].scenes.map((sc, i) => ({ ...sc, scene_id: `sc-1000000${i}` }));
+                b.book.structure.chapters_order = [`${keep.chapter_id}.json`];
+                book.saveBookBundle(b);
+                return { bookId: id };
+            },
+        } };
+        txtImporter.setBookPersist({
+            sync: async (bid, b4, after, opts) => { calls.push({ opts, diff: require('../src/services/book-diff.cjs')(redis, config, { book, utils: quiet }).computeBookDiff(b4, after) }); return { errors: [] }; },
+            syncNew: async () => { throw new Error('before has chapters'); },
+        }, { loadBook: (x) => book.loadBook(x) });
+        const savedDraft = lazyBook.loadDraftBook;
+        lazyBook.loadDraftBook = (x) => ({ ...(savedDraft(x) || {}), sourceText: 'текст' });
+        try {
+            await txtImporter.bootstrapImportedTextUnderLock(id, null, null, redis);
+        } finally {
+            lazyBook.loadDraftBook = savedDraft;
+            txtImporter.setBookPersist(null);
+            if (savedAgent) require.cache[agentPath] = savedAgent; else delete require.cache[agentPath];
+        }
+        expect(calls).to.have.length(1);
+        expect(calls[0].opts).to.deep.equal({ tag: 'BOOTSTRAP' });
+        const of = (reason) => calls[0].diff.dirty_scenes.filter((d) => d.reason === reason && d.chapter_id !== '_pages').map((d) => d.scene_id).sort();
+        const partial = before.chapters.flatMap((c) => c.scenes.map((x) => x.scene_id)).sort();
+        expect(of('removed')).to.deep.equal(partial);
+        expect(of('added')).to.deep.equal(keep.scenes.map((_, i) => `sc-1000000${i}`).sort());
     });
 });

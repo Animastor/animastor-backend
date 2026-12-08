@@ -352,6 +352,8 @@ const entityCleanup = require('./services/entity-cleanup.cjs')(redis, config, {
 const bookPersist = require('./services/book-persist.cjs').createBookPersist({
     book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, log: utils.log,
 });
+// VBook 5 step 4c: every bootstrap window of a TXT book goes through book-persist
+txtImporter.setBookPersist(bookPersist, { loadBook: (id) => book.loadBook(id) });
 
 // ======================================================
 // SERVICES — periodic tasks
@@ -450,6 +452,8 @@ const routeDeps = {
     config, audio, image, video, book, storage,
     layerConfig, genScope, placeholderAudio,
     txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
+    // VBook 5 step 4c: a NEW .vbook import → book-persist (PG rows of every scene / page)
+    bookPersist,
     // Book Model manifest read (cache teardown: the v2 build dir = manifest.build_id)
     getBookManifest: (id) => require('./book/book-model.cjs').getBookManifest(id),
     // post171: does another book name a build id (PG via book-repo + other

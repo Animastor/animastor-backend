@@ -392,6 +392,17 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
     }
 
     await attachBookWorkspace(bookId, title, req.workspace?.id);
+    // VBook 5 step 4c (§5): a NEW book goes through book-persist like every
+    // other writer — every scene and page is `added` (PG scene rows, hashes,
+    // versions). A re-import keeps the book as it is (vbook-import), nothing to sync.
+    if (!wasExisting && deps.bookPersist && typeof deps.bookPersist.syncNew === 'function') {
+        try {
+            const synced = await deps.bookPersist.syncNew(bookId, loadedBook || book.loadBook(bookId), { tag });
+            log(`[${tag}] book-persist: ${synced.dirty_scenes.length} added${synced.errors.length ? `, errors: ${synced.errors.join('; ')}` : ''}`);
+        } catch (bpErr) {
+            console.warn(`[${tag}] book-persist sync failed: ${bpErr.message}`);
+        }
+    }
     // VBook 5 step 4c (решение 22): layer_config of the archive is the initial
     // value of the PG row (book.json never keeps it); a re-import keeps the row
     if (!wasExisting && bookData && bookData.book && bookData.book.layer_config && layerConfig && typeof layerConfig.seed === 'function') {

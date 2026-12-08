@@ -17,6 +17,10 @@
 //
 // JSON is the source of text, units, order and pages; PG image_units keeps
 // timings only; Redis keeps nothing of the book content.
+//
+// Writers: the editor (editorPorts.persist.sync), the assistant
+// (assistantPorts.persistBook → save), the .vbook import of a NEW book and
+// every bootstrap window of a TXT book (syncNew / sync around the write).
 
 'use strict';
 
@@ -116,7 +120,30 @@ function createBookPersist(deps) {
         return { saved: true, write: written, ...r };
     }
 
-    return { save, sync };
+    /**
+     * A book written from nothing (a new .vbook import, the first bootstrap
+     * window): every scene and page of `after` is `added` against an empty
+     * book of the same id.
+     */
+    async function syncNew(bookId, after, opts = {}) {
+        if (!after) return { dirty_scenes: [], removed: [], purged: [], errors: [] };
+        return sync(bookId, emptyBook(after), after, { ...opts, tag: opts.tag || 'IMPORT' });
+    }
+
+    return { save, sync, syncNew };
 }
 
-module.exports = { createBookPersist };
+/** The same book with nothing in it: no chapters, no pages, no heroes, no locations. */
+function emptyBook(book) {
+    const meta = (book && book.book) || {};
+    return {
+        manifest: (book && book.manifest) || {},
+        book: { book_id: meta.book_id, title: meta.title, language: meta.language, structure: { chapters_order: [], parts: [] } },
+        chapters: [],
+        characters: [],
+        heroes: [],
+        locations: {},
+    };
+}
+
+module.exports = { createBookPersist, emptyBook };
