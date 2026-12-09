@@ -218,7 +218,8 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
             expect(r1.status).to.equal(200);
             expect(runs).to.equal(1);
             expect(r1.body.already_bootstrapped).to.equal(false);
-            expect(r1.body.chapters[0]).to.include({ chapter: 'ch-0000abcd', chapter_id: 'ch-0000abcd' });
+            expect(r1.body.chapters[0]).to.include({ chapter_id: 'ch-0000abcd' });
+            expect(r1.body.chapters[0]).to.not.have.any.keys('chapter', 'chapter_title', 'chapter_index');
 
             // (д) placeholders carry the chapter_id (VBook 5 step 4c: no Redis chunk
             // records any more); the window counters are set
@@ -261,7 +262,9 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
                 expect(r.body.state).to.equal(lazyBook.BookState.BOOTSTRAPPED);
                 expect(r.body.chapters).to.have.length(1);
                 expect(r.body.chapters[0].segment_index).to.equal(0); // VBook 5 (was chapter_index)
-                expect(r.body.chapters[0].chapter).to.equal(r.body.chapters[0].chapter_id);
+                // VBook 5 §5: the field set of GET /book chapters, no legacy alias / v4 fields
+                expect(r.body.chapters[0]).to.not.have.any.keys('chapter', 'chapter_title', 'chapter_index');
+                expect(r.body.chapters[0]).to.include.keys('chapter_id', 'title', 'segment_index', 'display_label');
             }
             expect(fs.readdirSync(chDir).sort()).to.deep.equal(filesBefore);
             const orderAfter = JSON.parse(fs.readFileSync(path.join(_booksDir, bookId, 'book.json'), 'utf8')).structure.chapters_order;

@@ -523,7 +523,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                     characters: result.characters, locations: result.locations,
                     scenes: result.scenes, session_id: null,
                     total_scenes_found: null, remaining_scenes: null,
-                    chapters: (result.chapters_summary || []).map(ch => ({ chapter: ch.chapter_id, ...ch })),
+                    // VBook 5 §5: the field set of GET /book chapters (no legacy `chapter` alias)
+                    chapters: result.chapters_summary || [],
                 };
             }
 
@@ -572,10 +573,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 scenes: result.scenes, session_id: result.session_id || null,
                 total_scenes_found: result.total_scenes_found || null,
                 remaining_scenes: result.remaining_scenes || null,
-                // `chapter` is kept for existing clients (now the real id);
-                // `chapter_id` is the canonical field.
                 chapters: result.chapter ? [{
-                    chapter: result.chapter.chapter_id, chapter_id: result.chapter.chapter_id,
+                    chapter_id: result.chapter.chapter_id,
                     // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
                     title: result.chapter.title ?? null,
                     segment_index: result.chapter.segment_index ?? null, status: result.chapter.status,
