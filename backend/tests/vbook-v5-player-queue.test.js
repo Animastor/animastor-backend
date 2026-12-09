@@ -98,7 +98,8 @@ describe('VBook 5 steps 4b/4c — player queue and media (one readiness)', () =>
             image: {},
             outputRoot: out,
             playerPorts: { computeVideoStartMs: async () => {} },
-            getBookWindowStatus: async () => ({ total_scenes: 22, windows_done: true }),
+            // the shape of book-redis.getBookWindowStatus (step 6 B: the contract sample had a made-up windows_done)
+            getBookWindowStatus: async () => ({ total_scenes: 22, started_scenes: 22, ready_scenes: 0, next_idx: 22 }),
             readiness: fx.readiness,
             bookProjections: {
                 findSceneRuntimeData: book.findSceneRuntimeData,
@@ -126,7 +127,8 @@ describe('VBook 5 steps 4b/4c — player queue and media (one readiness)', () =>
         expect(q.total).to.equal(22);
         expect(q.items.map((x) => x.label)).to.deep.equal(book.collectPlaybackOrder(loaded).map((x) => x.label));
         expect(q.items.map((x) => x.index)).to.deep.equal([...Array(22).keys()]);
-        expect(q).to.include({ total_scenes: 22, windows_done: true, build_id: loaded.manifest.build_id });
+        expect(q).to.include({ total_scenes: 22, started_scenes: 22, next_idx: 22, build_id: loaded.manifest.build_id });
+        expect(q).to.not.have.property('windows_done');
         expect(q).to.not.have.any.keys('chunk_ids', 'cover_chunk_id', 'chunk_positions');
         for (const it of q.items) expect(it).to.not.have.property('chunk_id');
         if (process.env.V5_QUEUE_SAMPLE) fs.writeFileSync(process.env.V5_QUEUE_SAMPLE, JSON.stringify(q, null, 2));
