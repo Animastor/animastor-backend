@@ -78,7 +78,7 @@ module.exports = function(config, deps = {}) {
             '',
             '## Pages (cover, title pages, epigraphs)',
             'Typography is a page, not a chapter and not a scene: the cover (`book.cover`), the title page and the epigraph of a part (`book.structure.parts[i].title_page`, `.epigraph_page`), the title page of a chapter (`chapters[i].title_page`). The import makes them from the text — you never create them.',
-            'A page is addressed ONLY by its id: `/pages/<page_id>/<field>` (`page_id` is `pg-` + 8 hex; see the book map). Never write a page through `/book/cover/…`, `/book/structure/parts/…` or `/chapters/<i>/title_page/…`.',
+            'A page is addressed by its id: `/pages/<page_id>/<field>` (`page_id` is `pg-` + 8 hex; see the book map). A path into the stored page (`/book/cover/…`, `/chapters/<i>/title_page/…`) is read as the same page and follows the same rules.',
             'Page fields: `text` (the text on the picture), `audio/text` (what the narrator reads), `audio/voice`, `audio` = null (the page without narration), `style`, `image/prompt`, `hold_seconds` (seconds on screen without narration; null — the default).',
             'A new `text` or `style` without your own `image/prompt` rebuilds the picture prompt by itself.',
             'A page is never added or removed by a patch: the cover is added and removed in the editor («Добавить обложку» / «Удалить обложку»).',
@@ -719,7 +719,7 @@ module.exports = function(config, deps = {}) {
         const heroes = book && Array.isArray(book.heroes) ? book.heroes : null;
         const indexOf = (id) => (heroes ? heroes.findIndex((h) => h && h.id === id) : -1);
         const added = new Set();
-        for (const patch of Array.isArray(patches) ? patches : []) {
+        for (let patch of Array.isArray(patches) ? patches : []) {
             if (!patch || typeof patch.path !== 'string') { out.push(patch); continue; }
             const parts = patch.path.split('/');
             const root = parts[1];
@@ -731,23 +731,35 @@ module.exports = function(config, deps = {}) {
                 errors.push(`Path ${patch.path} is computed by the server and cannot be written`);
                 continue;
             }
-            // VBook 5 §8: a page is written only through /pages/<page_id>/… (the
-            // prompt rebuild and the field list live there), never by its
-            // storage pointer.
+            // VBook 5 §8: a page is written through /pages/<page_id>/… (the field
+            // list and the prompt rebuild live there). A path into its storage
+            // (/book/cover/…, /book/structure/parts/<i>/title_page|epigraph_page/…,
+            // /chapters/<i>/title_page/…) — what a model writes after reading the
+            // book JSON (seen on the real model, step 6 B) — is read as the same
+            // page's id path; no such page → refused with the id-path hint.
+            let pageParts = root === 'pages' ? parts : null;
             const rawPage = (root === 'book' && (parts[2] === 'cover' || (parts[2] === 'structure' && parts[3] === 'parts' && /^(title_page|epigraph_page)$/.test(parts[5] || ''))))
                 || (root === 'chapters' && parts[3] === 'title_page');
             if (rawPage) {
-                const pid = (() => {
-                    if (parts[2] === 'cover') return book && book.book && book.book.cover && book.book.cover.page_id;
-                    if (root === 'chapters') { const ch = book && Array.isArray(book.chapters) ? book.chapters[Number(parts[2])] : null; return ch && ch.title_page && ch.title_page.page_id; }
+                let pid = null; let rest = [];
+                if (root === 'book' && parts[2] === 'cover') {
+                    pid = book && book.book && book.book.cover && book.book.cover.page_id; rest = parts.slice(3);
+                } else if (root === 'chapters') {
+                    const ch = book && Array.isArray(book.chapters) ? book.chapters[Number(parts[2])] : null;
+                    pid = ch && ch.title_page && ch.title_page.page_id; rest = parts.slice(4);
+                } else {
                     const pt = book && book.book && book.book.structure && Array.isArray(book.book.structure.parts) ? book.book.structure.parts[Number(parts[4])] : null;
-                    return pt && pt[parts[5]] && pt[parts[5]].page_id;
-                })();
-                errors.push(`Path ${patch.path}: pages are addressed by id — /pages/${pid || '<page_id>'}/<field>`);
-                continue;
+                    pid = pt && pt[parts[5]] && pt[parts[5]].page_id; rest = parts.slice(6);
+                }
+                if (!pid || rest.length === 0) {
+                    errors.push(`Path ${patch.path}: pages are addressed by id — /pages/${pid || '<page_id>'}/<field>`);
+                    continue;
+                }
+                pageParts = ['', 'pages', pid, ...rest];
+                patch = { ...patch, path: pageParts.join('/') };
             }
-            if (root === 'pages') {
-                const r = pagePatch(book, patch, parts);
+            if (pageParts) {
+                const r = pagePatch(book, patch, pageParts);
                 if (r.error) { errors.push(r.error); continue; }
                 out.push(r.patch);
                 if (r.found && (r.field === 'text' || r.field === 'style')) {

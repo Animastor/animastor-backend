@@ -15,9 +15,10 @@ VBook 5 step 6 — the prompt (animastor-docs `architecture/VBOOK_FORMAT_V5.md` 
   `buildCompactBookContext` it replaces the «Chapter N / Scene N» list (index numbers were wrong next to a
   prologue). Needs the injected `collectPlaybackOrder` (and `chapterLabels` for chapter captions); without it the
   compact context lists the stored titles with their paths.
-- Guard: a page written by its storage pointer (`/book/cover/…`, `/book/structure/parts/<i>/title_page|epigraph_page/…`,
-  `/chapters/<i>/title_page/…`) is refused with the `/pages/<page_id>/<field>` hint — the prompt rebuild and the
-  field list live on the id path.
+- Guard: a page path by its storage (`/book/cover/…`, `/book/structure/parts/<i>/title_page|epigraph_page/…`,
+  `/chapters/<i>/title_page/…`) is read as the same page's `/pages/<page_id>/<field>` — the same field list and
+  the prompt rebuild (the real model wrote `/chapters/1/title_page/audio/text` in the step 6 check); the whole page
+  or a missing page by storage path is refused with the id-path hint.
 - `edit_book` tool: a page path example in the description.
 
 ## 0.5.0 (2026-12-07, unpublished)

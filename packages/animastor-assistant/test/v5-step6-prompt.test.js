@@ -67,6 +67,7 @@ describe('V5-6.1: the edit prompt is VBook 5', () => {
         expect(p).to.include('/pages/<page_id>/<field>');
         expect(p).to.match(/`text`.*`audio\/text`.*`audio\/voice`.*`audio` = null.*`style`.*`image\/prompt`.*`hold_seconds`/s);
         expect(p).to.match(/never added or removed by a patch/);
+        expect(p).to.match(/A path into the stored page .* is read as the same page/);
         expect(p).to.match(/The import makes them from the text — you never create them/);
     });
     it('scene paths without a shift: chapters are real chapters, scene 0 is the first scene of the text', () => {
@@ -119,20 +120,31 @@ describe('V5-6.2: the book map — captions and real paths', () => {
     });
 });
 
-describe('V5-6.3: a page is written only by id', () => {
+describe('V5-6.3: a page path by storage is read as its id path', () => {
     const cases = [
-        ['/book/cover/text', 'pg-0000c0de'],
-        ['/book/structure/parts/0/title_page/text', 'pg-00000a01'],
-        ['/book/structure/parts/0/epigraph_page/audio/text', 'pg-00000e01'],
-        ['/chapters/1/title_page/text', 'pg-00000b02'],
+        ['/book/cover/text', ['book', 'cover']],
+        ['/book/structure/parts/0/title_page/text', ['book', 'structure', 'parts', 0, 'title_page']],
+        ['/book/structure/parts/0/epigraph_page/text', ['book', 'structure', 'parts', 0, 'epigraph_page']],
+        ['/chapters/1/title_page/text', ['chapters', 1, 'title_page']],
     ];
-    for (const [path, id] of cases) {
-        it(`${path} → refused, the hint names /pages/${id}`, () => {
+    const at = (o, keys) => keys.reduce((v, k) => v[k], o);
+    for (const [path, keys] of cases) {
+        it(`${path} → applied like /pages/<id>/text (prompt rebuilt)`, () => {
             const r = engine.applyPatches(BOOK, [{ op: 'replace', path, value: 'X' }]);
-            expect(r.errors.join('\n')).to.include(`/pages/${id}/<field>`);
-            expect(JSON.stringify(r.result)).to.not.include('"X"');
+            expect(r.errors).to.deep.equal([]);
+            const pg = at(r.result, keys);
+            expect(pg.text).to.equal('X');
+            expect(pg.image.prompt).to.equal(`${pg.kind}|soviet_book_page|X`);
         });
     }
+    it('the same field rules: a non-editable field by storage path is refused with the id-path hint', () => {
+        const r = engine.applyPatches(BOOK, [{ op: 'replace', path: '/chapters/1/title_page/kind', value: 'cover' }]);
+        expect(r.errors.join('\n')).to.match(/\/pages\/pg-00000b02\/kind: editable page fields are/);
+    });
+    it('the whole page or a missing page by storage path → refused with the /pages/<id> hint', () => {
+        expect(engine.applyPatches(BOOK, [{ op: 'remove', path: '/book/cover' }]).errors.join('\n')).to.include('/pages/pg-0000c0de/<field>');
+        expect(engine.applyPatches(BOOK, [{ op: 'replace', path: '/chapters/9/title_page/text', value: 'X' }]).errors.join('\n')).to.include('/pages/<page_id>/<field>');
+    });
     it('the same edit by id applies (and rebuilds the prompt)', () => {
         const r = engine.applyPatches(BOOK, [{ op: 'replace', path: '/pages/pg-00000b02/text', value: 'Глава первая\nПолдень' }]);
         expect(r.errors).to.deep.equal([]);

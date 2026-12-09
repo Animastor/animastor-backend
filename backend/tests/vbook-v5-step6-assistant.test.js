@@ -10,8 +10,9 @@
 //      book map — page ids, server captions, scene paths without a shift;
 //   2. a page edit by id and a scene edit by the real index → both on disk,
 //      reported as applied;
-//   3. a page written by its storage pointer + «Готово» → refused, nothing
-//      changed, never «Готово».
+//   3. a page written by its storage path (what the real model did) → applied as
+//      the id path, prompt rebuilt;
+//   4. a non-editable page field + «Готово» → refused, nothing changed.
 
 'use strict';
 
@@ -167,17 +168,26 @@ describe('VBook 5 step 6 — assistant on a v5 book (mocked model)', function ()
         expect(b.chapters[2].scenes[0].units[0].text).to.equal('Он вышел на рассвете.');
     });
 
-    it('3. a page by its storage pointer + «Готово» → refused with the /pages/<id> hint, nothing changed', async () => {
-        const before = fs.readFileSync(path.join(tmpDir, bookId, 'book.json'), 'utf8');
-        const chBefore = JSON.stringify(disk().chapters);
+    it('3. the real-model shape (step 6 B): a page by its storage path → applied as the id path, prompt rebuilt', async () => {
         const coverId = disk().book.cover.page_id;
-        script.push(answer({ content: 'Готово!', toolCalls: [toolCall([{ op: 'replace', path: '/book/cover/text', value: 'Новое название' }])] }));
+        script.push(answer({ content: 'Готово!', toolCalls: [toolCall([{ op: 'replace', path: '/book/cover/text', value: 'Новое название\n\nИван Петров' }])] }));
         const done = await turn('поменяй название на обложке');
+        expect(done.data.edit_outcome).to.equal('applied');
+        expect(done.data.patches_applied).to.equal(1);
+        const cover = disk().book.cover;
+        expect(cover.page_id).to.equal(coverId);
+        expect(cover.text).to.equal('Новое название\n\nИван Петров');
+        expect(cover.image.prompt).to.include('Новое название');
+    });
+
+    it('4. a non-editable page field + «Готово» → refused, nothing changed, never «Готово»', async () => {
+        const before = fs.readFileSync(path.join(tmpDir, bookId, 'book.json'), 'utf8');
+        script.push(answer({ content: 'Готово!', toolCalls: [toolCall([{ op: 'replace', path: '/book/cover/kind', value: 'chapter_title' }])] }));
+        const done = await turn('сделай обложку титулом');
         expect(done.data.edit_outcome).to.equal('rejected');
         expect(done.data.patches_applied).to.equal(0);
-        expect(done.data.reply).to.include(`/pages/${coverId}/<field>`);
+        expect(done.data.reply).to.match(/editable page fields are/);
         expect(done.data.reply).to.not.match(/Готово/);
         expect(fs.readFileSync(path.join(tmpDir, bookId, 'book.json'), 'utf8')).to.equal(before);
-        expect(JSON.stringify(disk().chapters)).to.equal(chBefore);
     });
 });
