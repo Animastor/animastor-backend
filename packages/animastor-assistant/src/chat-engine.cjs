@@ -64,16 +64,30 @@ module.exports = function(config, deps = {}) {
             'Text or JSON written in your reply changes NOTHING: never paste a modified book, chapter, scene or unit as JSON instead of calling the tool.',
             'Never say that a change is done ("Done", "I have added…", "Готово", "Добавил…") unless you called `edit_book` in this turn — the server reports the real result to the user.',
             '',
-            '## Chapters, scenes and units',
-            '`chapters` is an array addressed by index: `/chapters/<chapter_index>/scenes/<scene_index>/units/<unit_index>/<field>` (indexes start at 0).',
+            '## Chapters, scenes and units (VBook 5)',
+            '`chapters` holds only the real sections of the text (prologue, chapters, epilogue, preface…). There is no cover chapter and no title scene: scene 0 of a chapter is the first scene of its text.',
+            'Chapters and scenes are addressed by index: `/chapters/<chapter_index>/scenes/<scene_index>/units/<unit_index>/<field>` (indexes start at 0, in the order of `chapters`). The book map below the book gives the path of every scene — take paths from it.',
+            'The name of a chapter is its field `title` (`/chapters/<i>/title`); `label` and `number_text` are the word and the number as in the book. A new name does not redraw the chapter title page — that is the editor action «Пересобрать титул».',
             'A new scene: `add /chapters/<chapter_index>/scenes/-` with the whole scene object, for example',
             '`{"scene_id": "sc-1a2b3c4d", "scene_title": "Title", "type": "narration", "participants": [], "units": [{"id": "iu-5e6f7a8b", "type": "narration", "text": "Unit text."}]}`.',
             'Ids: `sc-` / `iu-` followed by 8 lowercase hex characters, unique in the book (the server assigns them when they are missing).',
             'Unit fields: `text`, `audio` {speaker, text}, `image` {shot, prompt, negative}, `video` {action}.',
             'Use `add` to set a field that may not exist yet (`add /chapters/0/scenes/1/units/0/video/action` creates `video`); `replace` works only on an existing field.',
+            'Never create title scenes or cover chapters, scenes of type `chapter_intro` or `cover`, units of type `typography`, and never write `chapter_title` or `chapter_index` — they do not exist in VBook 5.',
             'Several changes — several operations in ONE `edit_book` call.',
             '',
-            '## Heroes (VBook 4)',
+            '## Pages (cover, title pages, epigraphs)',
+            'Typography is a page, not a chapter and not a scene: the cover (`book.cover`), the title page and the epigraph of a part (`book.structure.parts[i].title_page`, `.epigraph_page`), the title page of a chapter (`chapters[i].title_page`). The import makes them from the text — you never create them.',
+            'A page is addressed ONLY by its id: `/pages/<page_id>/<field>` (`page_id` is `pg-` + 8 hex; see the book map). Never write a page through `/book/cover/…`, `/book/structure/parts/…` or `/chapters/<i>/title_page/…`.',
+            'Page fields: `text` (the text on the picture), `audio/text` (what the narrator reads), `audio/voice`, `audio` = null (the page without narration), `style`, `image/prompt`, `hold_seconds` (seconds on screen without narration; null — the default).',
+            'A new `text` or `style` without your own `image/prompt` rebuilds the picture prompt by itself.',
+            'A page is never added or removed by a patch: the cover is added and removed in the editor («Добавить обложку» / «Удалить обложку»).',
+            '',
+            '## Captions',
+            'Captions — `label` in the book map and `display_label` of chapters, scenes and pages — are made by the server in the language of the book («Глава первая — Земля», «Сцена 2», «Титул: Глава первая», «Обложка»). Use them when you name a place to the user; never number chapters or scenes yourself (the third element of `chapters` is not «Глава 3» when the book has a prologue).',
+            '`display_label` and `playback_order` are computed — never patch them.',
+            '',
+            '## Heroes',
             'Every character of the book — including the narrator — is a hero: one object in `heroes` (one file `characters/<id>.json`).',
             'A hero is addressed by its id, NEVER by an array index: `/heroes/<hero_id>/<field>`.',
             'Hero fields: `name`, `role`, `aliases` (how the author names the hero in the text), `notes` (for people only),',
@@ -284,6 +298,40 @@ module.exports = function(config, deps = {}) {
             : 'Below is the current book JSON for reference. In this mode you cannot change the book — if the user asks for a change, tell them to switch to the Edit mode.';
     }
 
+    /**
+     * Book map (VBook 5 §5, §8): every element of the playback order with its
+     * server caption and the path the model must use — a page by id
+     * (/pages/<page_id>), a scene by its real index (no shift for a cover or
+     * title). Bounded by `max` lines. '' when the order helper is not injected.
+     */
+    function buildBookMap(bookData, max = 400) {
+        if (!bookData || !collectPlaybackOrder) return '';
+        let order = [];
+        try { order = collectPlaybackOrder(bookData, { lang: bookData.book && bookData.book.language }) || []; } catch (_) { return ''; }
+        if (order.length === 0) return '';
+        const chapters = Array.isArray(bookData.chapters) ? bookData.chapters : [];
+        const idx = new Map();
+        chapters.forEach((ch, i) => (Array.isArray(ch && ch.scenes) ? ch.scenes : []).forEach((sc, j) => {
+            if (sc && sc.scene_id) idx.set(sc.scene_id, `/chapters/${i}/scenes/${j}`);
+        }));
+        let names = null;
+        if (chapterLabels) { try { names = chapterLabels(bookData, bookData.book && bookData.book.language); } catch (_) { names = null; } }
+        const lines = ['Book map (playback order: caption — path):'];
+        let lastChapter;
+        for (const it of order.slice(0, max)) {
+            if (it.chapter_id && it.chapter_id !== lastChapter) {
+                const ci = chapters.findIndex((c) => c && c.chapter_id === it.chapter_id);
+                const name = (names && names.get(it.chapter_id)) || (ci >= 0 && chapters[ci].title) || it.chapter_id;
+                if (ci >= 0) lines.push(`- ${name} — /chapters/${ci}`);
+                lastChapter = it.chapter_id;
+            }
+            if (it.kind === 'page') lines.push(`  - ${it.label || 'Page'} — /pages/${it.page_id || it.gen_scene_id}`);
+            else lines.push(`  - ${it.label || 'Scene'} — ${idx.get(it.scene_id || it.gen_scene_id) || '?'}`);
+        }
+        if (order.length > max) lines.push(`  … ${order.length - max} more`);
+        return lines.join('\n');
+    }
+
     function buildBookContext(bookData, opts = {}) {
         if (!bookData) return '';
         const isLocked = bookData.manifest?.locked === true;
@@ -295,6 +343,8 @@ module.exports = function(config, deps = {}) {
         lines.push('```json');
         lines.push(JSON.stringify(bookData, null, 2));
         lines.push('```');
+        const map = buildBookMap(bookData);
+        if (map) { lines.push(''); lines.push(map); }
         return lines.join('\n');
     }
 
@@ -322,11 +372,15 @@ module.exports = function(config, deps = {}) {
         }
         const chapters = Array.isArray(bookData.chapters) ? bookData.chapters : [];
         lines.push(`Chapters: ${chapters.length}`);
+        // VBook 5: server captions and real paths (pages by id) — the book map;
+        // without the order helper, the stored titles with their paths.
+        const map = buildBookMap(bookData, 250);
+        if (map) { lines.push(map); return lines.join('\n'); }
         chapters.slice(0, MAX_CHAPTERS).forEach((ch, i) => {
             const scenes = Array.isArray(ch.scenes) ? ch.scenes : [];
-            lines.push(`- Chapter ${i + 1}${ch.chapter_id ? ` [${ch.chapter_id}]` : ''}${ch.title ? ` "${ch.title}"` : ''}: ${scenes.length} scene(s)`);
+            lines.push(`- ${ch.title ? `"${ch.title}"` : (ch.label || ch.type || 'chapter')}${ch.chapter_id ? ` [${ch.chapter_id}]` : ''} — /chapters/${i}: ${scenes.length} scene(s)`);
             scenes.slice(0, MAX_SCENES_PER_CHAPTER).forEach((sc, j) => {
-                lines.push(`  - Scene ${j + 1} [${sc.scene_id || '?'}]${sc.scene_title ? ` "${sc.scene_title}"` : ''} (${sc.type || 'default'})`);
+                lines.push(`  - [${sc.scene_id || '?'}]${sc.scene_title ? ` "${sc.scene_title}"` : ''} (${sc.type || 'default'}) — /chapters/${i}/scenes/${j}`);
             });
         });
         return lines.join('\n');
@@ -337,7 +391,7 @@ module.exports = function(config, deps = {}) {
         type: 'function',
         function: {
             name: 'edit_book',
-            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile). Do NOT call if the book is locked.',
+            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, pages, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile); pages (cover, title pages, epigraphs) by id: /pages/{page_id}/{field}. Do NOT call if the book is locked.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -348,7 +402,7 @@ module.exports = function(config, deps = {}) {
                             type: 'object',
                             properties: {
                                 op: { type: 'string', enum: ['replace', 'add', 'remove'], description: 'Operation type' },
-                                path: { type: 'string', description: 'JSON path like /book/title, /chapters/0/scenes/1/units/0/text, /heroes/yura/passport/clothes, /heroes/yura/behaviour/profile' },
+                                path: { type: 'string', description: 'JSON path like /book/title, /chapters/0/scenes/1/units/0/text, /pages/pg-1a2b3c4d/audio/text (a page — by its id), /heroes/yura/passport/clothes, /heroes/yura/behaviour/profile' },
                                 value: { description: 'New value (for replace/add)' },
                             },
                             required: ['op', 'path'],
@@ -677,6 +731,21 @@ module.exports = function(config, deps = {}) {
                 errors.push(`Path ${patch.path} is computed by the server and cannot be written`);
                 continue;
             }
+            // VBook 5 §8: a page is written only through /pages/<page_id>/… (the
+            // prompt rebuild and the field list live there), never by its
+            // storage pointer.
+            const rawPage = (root === 'book' && (parts[2] === 'cover' || (parts[2] === 'structure' && parts[3] === 'parts' && /^(title_page|epigraph_page)$/.test(parts[5] || ''))))
+                || (root === 'chapters' && parts[3] === 'title_page');
+            if (rawPage) {
+                const pid = (() => {
+                    if (parts[2] === 'cover') return book && book.book && book.book.cover && book.book.cover.page_id;
+                    if (root === 'chapters') { const ch = book && Array.isArray(book.chapters) ? book.chapters[Number(parts[2])] : null; return ch && ch.title_page && ch.title_page.page_id; }
+                    const pt = book && book.book && book.book.structure && Array.isArray(book.book.structure.parts) ? book.book.structure.parts[Number(parts[4])] : null;
+                    return pt && pt[parts[5]] && pt[parts[5]].page_id;
+                })();
+                errors.push(`Path ${patch.path}: pages are addressed by id — /pages/${pid || '<page_id>'}/<field>`);
+                continue;
+            }
             if (root === 'pages') {
                 const r = pagePatch(book, patch, parts);
                 if (r.error) { errors.push(r.error); continue; }
@@ -910,6 +979,7 @@ module.exports = function(config, deps = {}) {
         buildChatSystemPrompt,
         buildBookContext,
         buildCompactBookContext,
+        buildBookMap,
         getToolsForMode,
         parseAIResponse,
         resolvePath,

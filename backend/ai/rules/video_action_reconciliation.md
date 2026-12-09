@@ -37,7 +37,6 @@ RIGHT: "anna_smirnova and boris_volkov as they arrive".
 - **dialogue**: describe visible delivery only (gestures, leans, pauses). Speaker is derived automatically.
 - **narration / perception / description**: if text has action → describe action. If purely descriptive → subtle camera motion.
 - **transition**: crossfade, camera pull back, dissolve, fade.
-- **typography / title card**: static text, no movement, or subtle fade-in.
 
 ## Length
 

@@ -61,7 +61,7 @@ function blankV4Book(bookId) {
         behaviour: emptyBehaviourGlobals(),
         locations: {},
         chapters: [{
-            chapter_id: 'ch-9927d41b', chapter_title: 'New chapter', type: 'chapter',
+            chapter_id: 'ch-9927d41b', title: 'New chapter', type: 'chapter',
             scenes: [{
                 scene_id: 'sc-31d19003', scene_title: 'Scene 1', type: 'narration', participants: [],
                 audio: { voice: 'narrator', full_text: '' },

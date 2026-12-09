@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 (2026-12-09, unpublished)
+
+VBook 5 step 6 — the prompt (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §5, §8).
+
+- Edit prompt rewritten for VBook 5: `chapters` are real chapters only (no cover chapter, no title scene — scene 0
+  is the first scene of the text); pages (cover, part title, epigraph, chapter title) are made by the import and
+  edited only by id `/pages/<page_id>/<field>` (`text`, `audio/text`, `audio/voice`, `audio` = null, `style`,
+  `image/prompt`, `hold_seconds`), never added or removed by a patch; captions are the server's (`label` /
+  `display_label`); `display_label` / `playback_order` are never patched; no `chapter_intro` / `cover` scenes,
+  `typography` units, `chapter_title` / `chapter_index`. The «Heroes (VBook 4)» heading is «Heroes».
+- **Book map** (`buildBookMap`, exported): the playback order with the server caption and the path of every
+  element — a page by id, a scene by its real index. Added after the book JSON in `buildBookContext`; in
+  `buildCompactBookContext` it replaces the «Chapter N / Scene N» list (index numbers were wrong next to a
+  prologue). Needs the injected `collectPlaybackOrder` (and `chapterLabels` for chapter captions); without it the
+  compact context lists the stored titles with their paths.
+- Guard: a page written by its storage pointer (`/book/cover/…`, `/book/structure/parts/<i>/title_page|epigraph_page/…`,
+  `/chapters/<i>/title_page/…`) is refused with the `/pages/<page_id>/<field>` hint — the prompt rebuild and the
+  field list live on the id path.
+- `edit_book` tool: a page path example in the description.
+
 ## 0.5.0 (2026-12-07, unpublished)
 
 VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решение 22; `05-frontend/VBOOK_V5_API.md`).
