@@ -384,6 +384,7 @@ function mergeAiDecisions(sourceText, aiResult) {
                 header_line: null,
                 start_offset: null,
                 first_segment_index: null,
+                epigraph: null,
             });
         }
     }
@@ -541,7 +542,7 @@ function mergeAiDecisions(sourceText, aiResult) {
     // Parts: every part line that became a boundary (LLM element, LLM parts[]
     // anchored to a line, or the deterministic part) keeps its position; the
     // LLM never drops a deterministic part. Unanchored-but-present names follow.
-    const positioned = buildParts(partSegs, cleanSegs);
+    const positioned = buildParts(partSegs, cleanSegs, sourceText);
     const seen = new Set(positioned.map(p => p.name.toLowerCase()));
     const parts = [
         ...positioned,

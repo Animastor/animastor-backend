@@ -410,7 +410,8 @@
             "title": null,
             "header_line": "Часть первая",
             "start_offset": 20,
-            "first_segment_index": 0
+            "first_segment_index": 0,
+            "epigraph": null
           },
           {
             "name": "ЧАСТЬ ВТОРАЯ",
@@ -420,7 +421,8 @@
             "title": null,
             "header_line": "ЧАСТЬ ВТОРАЯ",
             "start_offset": 688,
-            "first_segment_index": 2
+            "first_segment_index": 2,
+            "epigraph": null
           }
         ],
         "segments": [

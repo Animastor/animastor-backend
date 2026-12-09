@@ -108,6 +108,16 @@ const PLAYBACK_VIDEO_BITRATE_KBPS = Number(process.env.PLAYBACK_VIDEO_BITRATE_KB
 // the cap (sources stored as the pipeline produced them).
 const SOURCE_VIDEO_BITRATE_KBPS = Number(process.env.SOURCE_VIDEO_BITRATE_KBPS ?? 3500);
 
+// VBook 5 §6.3: how long a page WITHOUT audio stays on screen in the book merge
+// (mp3: silence, mp4: the page picture) when the page has no hold_seconds of its
+// own. Default from the runtime (PAGE_HOLD_SECONDS_DEFAULT = 5 s); env only, not
+// in the UI. A non-positive or non-numeric value falls back to the default.
+const PAGE_HOLD_SECONDS = (() => {
+    const def = Number(require('@animastor/vbook-runtime').PAGE_HOLD_SECONDS_DEFAULT) || 5;
+    const v = Number(process.env.PAGE_HOLD_SECONDS);
+    return Number.isFinite(v) && v > 0 ? v : def;
+})();
+
 // ======================================================
 // TXT IMPORT
 // ======================================================
@@ -391,6 +401,7 @@ module.exports = {
     // Video playback profile
     PLAYBACK_VIDEO_BITRATE_KBPS,
     SOURCE_VIDEO_BITRATE_KBPS,
+    PAGE_HOLD_SECONDS,
 
     // Guest / temporary workspaces
     GUEST_WORKSPACE_TTL_DAYS,

@@ -146,7 +146,8 @@ function buildComposition({ sessionRepo, order }) {
         chatEngine: { AI_API_BASE_URL: 'http://stub.local' },
         iuRepo: {},
         computeWaveform: async () => {},
-        computeIuReady: () => ({}),
+        readinessService: { forBook: async () => null },
+        bookPersist: null,   // VBook 5 step 4c: the assistant falls back to the plain bundle write
         wfManager: {}, sceneAssetsRepo: {},
         bookModel: { loadBook: async () => ({}) },
         // The seam under test — REAL host factories from the composition root.

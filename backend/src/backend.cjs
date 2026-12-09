@@ -91,7 +91,6 @@ const { createEditorModel, createEditorPorts } = require('@animastor/editor');
 const videoTimeline = require('./video/video-timeline');
 const authContextMiddleware = require('./middleware/auth-context');
 const { computeWaveform } = require('./services/waveform-service');
-const { computeIuReady } = require('./routes/book/iu-progress-utils.cjs');
 const genSessionRepo = require('./storage/postgres/repositories/gen-session-repo');
 const bookSourceRepo = require('./storage/postgres/repositories/book-source-repo');
 // Assistant extraction: the chat-session repository is the ONLY
@@ -300,11 +299,9 @@ const isBookRegistered = async (bookId) => {
     }
 };
 
-// Redis chunk store (text chunk records + window counters — import / player)
-const {
-    saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-    recoverChunksFromDisk, cleanBookRedisKeys,
-} = require('./helpers/chunk-store.cjs')(redis);
+// The book's live Redis keys (window counters, cancel signal, merge locks).
+// VBook 5 step 4c (решение 22): the Redis chunk records are gone.
+const { getBookWindowStatus, cleanBookRedisKeys } = require('./helpers/book-redis.cjs')(redis);
 
 // ======================================================
 // SERVICES (factory pattern)
@@ -325,6 +322,12 @@ const chatEngine = createChatEngine(config, {
     // Provider reasoning settings (disable_thinking / reasoning_effort) — the
     // ONE helper the analysis and the provider test use (VBOOK_FORMAT_V4 §12, step 4).
     withReasoning: require('./services/ai-reasoning').withReasoning,
+    // VBook 5 §5: captions of the position (chapter, scene, page) — the one
+    // runtime labels helper and the playback order.
+    chapterLabels: require('@animastor/vbook-runtime/labels').chapterLabels,
+    collectPlaybackOrder: require('@animastor/vbook-runtime').collectPlaybackOrder,
+    // page prompt template (pages /pages/<page_id>/text|style patches, §8)
+    pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
 });
 const windowGenerator = require('./services/window-generator.cjs')({
     redis, txtImporter, genSessionRepo, placeholderAudio, config,
@@ -341,6 +344,16 @@ const bookDiff = require('./services/book-diff.cjs')(redis, config, bookDiffDeps
 const entityCleanup = require('./services/entity-cleanup.cjs')(redis, config, {
     utils, storage, bookDiff, book,
 });
+
+// VBook 5 step 4c (решение 22): THE save path of a book — save → diff →
+// reconcile → versions → dirty units → purge of removed scenes / pages.
+// The editor (editorPorts.persist), the assistant (assistantPorts.persistBook)
+// and the import go through it.
+const bookPersist = require('./services/book-persist.cjs').createBookPersist({
+    book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, log: utils.log,
+});
+// VBook 5 step 4c: every bootstrap window of a TXT book goes through book-persist
+txtImporter.setBookPersist(bookPersist, { loadBook: (id) => book.loadBook(id) });
 
 // ======================================================
 // SERVICES — periodic tasks
@@ -390,6 +403,9 @@ const orchV2Host = createOrchV2Host({
     outputDir: config.OUTPUT_DIR,
     // AUTO_VOICE_REFERENCE.md: the hero store pins an auto voice reference (resolved at call time)
     heroStore: (bookId) => routeDeps.editorModel.heroes(bookId),
+    // step 4c: progress counts an item done only when THE readiness says ready
+    // (resolved at call time — the readiness needs this host's voice references)
+    readiness: () => readinessService,
     log: utils.log,
 });
 const orchV2 = createV2Routes({
@@ -405,6 +421,18 @@ const orchV2 = createV2Routes({
 });
 orchV2.mountInternal(app);
 
+// ── Readiness (VBook 5 step 4c, решение 20): ONE answer to «is this element
+// ready?» for the player, assets-state, progress, export and editor. It calls
+// the planning ports of orchestration v2 for the hash of the current content
+// (own instances: planning is read only; the voice references are the host's).
+const readinessService = require('./services/readiness-host').createHostReadiness({
+    book,
+    voiceRefs: orchV2Host.voiceRefs(),
+    getPool: () => storage.postgres.getPool(),
+    outputDir: () => config.OUTPUT_DIR,
+    log: utils.log,
+});
+
 const assistantPorts = createAssistantPorts({
     bookModel, book, lazyBook,
     bundleValidator: require('./book/bundle-validator.cjs'),
@@ -414,6 +442,7 @@ const assistantPorts = createAssistantPorts({
     urlSafety: require('@animastor/url-safety'),
     sharedPool: require('./services/ai-connector/shared-pool'),
     log: utils.log,
+    bookPersist,
 });
 
 // ======================================================
@@ -423,6 +452,8 @@ const routeDeps = {
     config, audio, image, video, book, storage,
     layerConfig, genScope, placeholderAudio,
     txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
+    // VBook 5 step 4c: a NEW .vbook import → book-persist (PG rows of every scene / page)
+    bookPersist,
     // Book Model manifest read (cache teardown: the v2 build dir = manifest.build_id)
     getBookManifest: (id) => require('./book/book-model.cjs').getBookManifest(id),
     // post171: does another book name a build id (PG via book-repo + other
@@ -431,8 +462,7 @@ const routeDeps = {
         pgOwners: require('./storage/postgres/repositories/book-repo').buildIdsNamedByOtherBooks,
         booksDir: config.BOOKS_DIR,
     }, bookId, candidates),
-    utils, saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-    recoverChunksFromDisk, cleanBookRedisKeys,
+    utils, getBookWindowStatus, cleanBookRedisKeys,
     cleanupService, bookDiff, windowGenerator, bookSnapshot, chatEngine,
     iuRepo, computeWaveform,
     wfManager, sceneAssetsRepo,
@@ -448,7 +478,7 @@ const routeDeps = {
         removeBookArtifacts: (opts) => require('./services/book-artifacts.cjs').removeBookArtifacts({
             ...opts, buildScoped: require('./utils/build-dir').PRESERVED_ENTRIES,
         }),
-        getAllChunks, getChunk, cleanBookRedisKeys,
+        cleanBookRedisKeys,
         log: utils.log,
         // Agent-session cancel port: the cascade delivers the cancellation
         // signal through the same frozen VBook session port as cancel-worker
@@ -480,7 +510,6 @@ const routeDeps = {
     //                    host-infra knowledge the player must not import:
     //                    auth (checkBookAccess), video-timeline (ffprobe +
     //                    workflows alignment tax), waveform (ffmpeg)
-    //   computeIuReady — pure IU progress math (routes/book/iu-progress-utils)
     //   bookProjections — the two pure VBook-runtime read projections
     //                    (findSceneRuntimeData / collectSceneUnits), passed
     //                    as a narrow port; the whole book module surface
@@ -490,16 +519,21 @@ const routeDeps = {
     // video-timeline module (which imports workflows/ + config) never enters
     // the playback contour object graph.
     outputRoot: config.OUTPUT_DIR,
+    // the ONE readiness function (player 0.3.0 port; progress / export use it too)
+    readiness: readinessService,
     playerPorts: {
         assertBookAccess: authContextMiddleware.checkBookAccess,
         computeVideoStartMs: videoTimeline.computeVideoStartMs,
         computeWaveform,
     },
-    computeIuReady,
     bookProjections: {
         findSceneRuntimeData: book.findSceneRuntimeData,
         collectSceneUnits: book.collectSceneUnits,
+        // VBook 5: the playback queue (GET /book/:id/playback-queue)
+        collectPlaybackOrder: book.collectPlaybackOrder,
+        findPage: book.findPage,
     },
+    pageHoldSeconds: config.PAGE_HOLD_SECONDS,
     // Editor contour ports (Phase 1 of the Editor extraction —
     // docs/architecture/editor-module-extraction-audit.md §6/§13): the
     // edit HTTP contour (routes/editor/**) gets its host legs ONLY through
@@ -526,6 +560,10 @@ const routeDeps = {
             auditCoverage: require('./services/source-coverage-audit'),
             promptLimit: require('./services/agent-prompts').IMAGE_PROMPT_MAX_CHARS,
             purge: entityCleanup,
+            // VBook 5 step 4c: the editor's saves go through book-persist (editor ≥ 0.9.0)
+            persist: bookPersist,
+            // VBook 5 step 4c (решение 22): layer_config of GET /book comes from PG
+            layerConfig: (bookId) => layerConfig.get(bookId),
             resolveOwnership: async (bookId, meta) => {
                 const workspaceOwnership = require('./middleware/workspace-ownership');
                 return workspaceOwnership.resolveWorkspaceForBook(bookId, meta);
@@ -543,9 +581,8 @@ const routeDeps = {
 // Orchestration v2 handlers (every book since 2026-11-28, этап 4): the book
 // routes read deps.orchV2; the deletion cascade purges gen_* (the hub is never called).
 routeDeps.orchV2 = orchV2;
-routeDeps.bookDeletion.configureOrchV2({
-    purgeGenV2: (bookId) => orchV2.purgeBook(bookId, { getPool: () => storage.postgres.getPool(), outputDir: config.OUTPUT_DIR }),
-});
+routeDeps.purgeGenV2 = (bookId) => orchV2.purgeBook(bookId, { getPool: () => storage.postgres.getPool(), outputDir: config.OUTPUT_DIR });
+routeDeps.bookDeletion.configureOrchV2({ purgeGenV2: routeDeps.purgeGenV2 });
 
 require('./routes/book-routes.cjs')(app, redis, { ...routeDeps, bookDiff, windowGenerator });
 // Generate API v2 (ADR ORCHESTRATION_V2 §11.1): /generate, /generate/stop,

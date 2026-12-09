@@ -154,6 +154,7 @@ describe('PB3: the package root exposes exactly the public API', () => {
             'sceneAssetsRepo', 'auditCoverage', 'promptLimit',
             'purge', 'resolveOwnership', 'rollbackOwnership',
             'outputRoot', // VBook 4 step 4 (read-only artifact root)
+            'persist', 'layerConfig', // 0.9.0 (VBook 5 step 4c): book-persist, PG layer_config
         ].sort());
     });
 });

@@ -3,7 +3,7 @@
 // ======================================================
 // Every port CALLS existing category-B code; no prompt / workflow / naming
 // logic is copied here:
-//   planUnits     ← vbook-runtime collectScenes + image/registry.collectSceneUnits
+//   planUnits     ← vbook-runtime collectPlaybackOrder (scenes + pages, gen-targets) + image/registry.collectSceneUnits
 //                   + image/iu-workflow.buildIUWorkflow (the workflow the legacy
 //                   dispatch sent, moved out of iu-processor on 2026-11-28)
 //   buildPayload  ← the workflow snapshot taken by planUnits (input.workflow_json)
@@ -15,7 +15,8 @@
 //                   same invalidation as the legacy result publication
 // Unit grammar (one job per image unit of the scene, legacy order units[] then
 // dialogue_blocks[].units[]):
-//   unit_key        = unit.id (iu-<hex> / legacy iu0001)
+//   unit_key        = unit.id (iu-<hex> / legacy iu0001); a page (chapter '_pages',
+//                     scene_id = page_id): ONE unit, unit_key 'page' (VBook 5 §6.1)
 //   input.part_hash = 'iu-v2:' + sha256(workflow_json)  — prompt + negative + the whole
 //                     template (seed, size, steps, LoRA): «готово для текущего контента»
 //   scene_hash      = 'image-v2:' + sha256 of the scene's (unit_key:part_hash) list
@@ -30,6 +31,8 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { inScope } = require('./audio-ports');
+// VBook 5 §6.1: a page has ONE image — unit_key 'page', file {book}__pages_{page_id}_page.png
+const genTargets = require('./gen-targets');
 
 /** A unit id that is safe as a file-name component (no separators, no traversal). */
 const SAFE_UNIT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -56,7 +59,11 @@ function createImagePorts(opts = {}) {
         const sceneId = sceneData.scene_id;
         const seen = new Set();
         const parts = [];
-        for (const unit of d.registry.collectSceneUnits(sceneData.payload)) {
+        // a page: one image unit, the page itself (prompt-builder: page branch)
+        const units = genTargets.isPageEntry(sceneData)
+            ? [{ ...sceneData.page, id: genTargets.PAGE_IMAGE_UNIT, type: 'page' }]
+            : d.registry.collectSceneUnits(sceneData.payload);
+        for (const unit of units) {
             const id = unit && unit.id != null ? String(unit.id) : '';
             if (!SAFE_UNIT_ID.test(id)) {
                 log(`[ORCH-V2] image ${chapterId}/${sceneId}: unit id ${JSON.stringify(id)} skipped (not a safe file name)`);
@@ -67,7 +74,12 @@ function createImagePorts(opts = {}) {
             // the snapshot is kept as a JSON STRING: JSONB would reorder the keys —
             // the worker must receive byte-for-byte the legacy payload
             const workflowJson = JSON.stringify(d.iuProcessor.buildIUWorkflow(unit, sceneData, loadedBook).workflow);
-            parts.push({ unit_key: id, part_hash: 'iu-v2:' + sha(workflowJson).slice(0, 32), workflow_json: workflowJson });
+            // a page: text / style / image.prompt make its picture stale (VBook 5 §6.4) — text and
+            // style also when an edit left the stored prompt as it was
+            const hashed = genTargets.isPageEntry(sceneData)
+                ? `${workflowJson}\n${JSON.stringify({ text: unit.text || '', style: unit.style || null })}`
+                : workflowJson;
+            parts.push({ unit_key: id, part_hash: 'iu-v2:' + sha(hashed).slice(0, 32), workflow_json: workflowJson });
         }
         if (!parts.length) return [];
         const sceneParts = parts.map((p) => ({ unit_key: p.unit_key, part_hash: p.part_hash }));
@@ -96,7 +108,8 @@ function createImagePorts(opts = {}) {
         if (!loadedBook) throw Object.assign(new Error(`book ${bookRef.bookId} not found`), { status: 404 });
         const buildId = loadedBook.manifest?.build_id || 'default';
         const out = [];
-        for (const s of d.book.collectScenes(loadedBook)) {
+        // scenes AND pages, in playback order (VBook 5 §6.1)
+        for (const s of genTargets.genEntries(d.book, loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             let units = sceneUnits(loadedBook, s, buildId);
             if (scope.level === 'unit') units = units.filter((u) => u.unit_key === scope.unit_id);

@@ -13,6 +13,10 @@ const draft = require('./draft');
 const metadata = require('./metadata');
 const chapterUtils = require('./chapter-utils');
 const appearance = require('./appearance');
+const pages = require('../pages.cjs');
+const { CHAPTER_TYPES } = require('../bundle-validator.cjs');
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const { voiceFromAnalysis } = require('../voice');
 const { assignHeroIds, mergeAliases } = require('../hero-id.cjs');
 const { aliasAdditions, mergeWindowIntoHero } = require('../hero-analysis.cjs');
@@ -78,25 +82,28 @@ function remapKeys(map, idMap) {
     return out;
 }
 
+// Window options (VBOOK_FORMAT_V5 §4.2): `segmentIndex` — the index of the
+// structure segment the window belongs to (the former chapterIndex); the
+// chapter of that segment is found or created by it.
 function createFromAnalysis(bookId, analysis, options = {}) {
     const { maxScenes, chapterTitle } = options;
     const structure = options.structure || analysis.structure || null;
     return createOrAppendScenes(bookId, analysis, {
         maxScenes: maxScenes ?? analysis.maxScenes ?? 6,
         chapterTitle: chapterTitle ?? analysis.chapterTitle ?? null,
-        chapterIndex: 0,
+        segmentIndex: options.segmentIndex ?? analysis.segmentIndex ?? 0,
         isFirstWindow: true,
         structure: structure,
     });
 }
 
 function appendToBook(bookId, analysis, options = {}) {
-    const { chapterTitle, chapterIndex } = options;
+    const { chapterTitle, segmentIndex } = options;
     const structure = options.structure || analysis.structure || null;
     return createOrAppendScenes(bookId, analysis, {
         maxScenes: options.maxScenes ?? analysis.maxScenes ?? 6,
         chapterTitle: chapterTitle ?? analysis.chapterTitle ?? null,
-        chapterIndex: chapterIndex ?? analysis.chapterIndex ?? 0,
+        segmentIndex: segmentIndex ?? analysis.segmentIndex ?? 0,
         isFirstWindow: false,
         structure: structure,
     });
@@ -112,20 +119,19 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     const language = bookMeta.language || detectLanguage(sourceText);
     if (!bookMeta.language) bookMeta.language = language;
 
-    const { maxScenes, chapterTitle, chapterIndex, isFirstWindow, structure } = windowConfig;
+    const { maxScenes, chapterTitle, segmentIndex, isFirstWindow, structure } = windowConfig;
     const bookDir = getBookDir(bookId);
-    // Invariant before ANY write: one chapter file per chapter_index.
-    chapterUtils.assertUniqueChapterIndex(chapterUtils.readChapterFiles(getChapterDir(bookDir)));
+    // Invariant before ANY write: one chapter file per segment_index.
+    chapterUtils.assertUniqueSegmentIndex(chapterUtils.readChapterFiles(getChapterDir(bookDir)));
 
     if (structure && isFirstWindow) {
         metadata.updateBookMetadata(bookDir, {
             author: structure.author,
             title: structure.title,
             structure: {
-                has_prologue: structure.has_prologue,
-                has_epilogue: structure.has_epilogue,
-                parts: structure.parts,
                 chapters: structure.chapters,
+                parts: structure.parts,
+                segments: structure.segments,
             },
         });
         // updateBookMetadata's guards skip already-set title/author — but the
@@ -506,23 +512,57 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     const chDir = getChapterDir(bookDir);
     if (!fs.existsSync(chDir)) fs.mkdirSync(chDir, { recursive: true });
 
+    // ── Book pages (VBOOK_FORMAT_V5 §4.3, §4.4) — once, with the first window ──
+    if (!isPlainObject(bookMeta.structure)) bookMeta.structure = {};
+    if (isFirstWindow) {
+        // Cover ONLY when the structure analysis found a REAL title — never the
+        // filename-derived bookMeta.title. A book without a title has no cover.
+        if (!isPlainObject(bookMeta.cover)) {
+            const cover = pages.buildCoverPage(structure?.title || null, structure?.author || null, language);
+            if (cover) {
+                bookMeta.cover = cover;
+                console.log(`[LAZY-BOOK] Cover page ${cover.page_id} for ${bookId}`);
+            } else {
+                console.log(`[LAZY-BOOK] No cover — no title detected for ${bookId}`);
+            }
+        }
+        // Parts with their pages (title, epigraph). A repeated first window
+        // keeps the parts it already made: chapters refer to them by part_id.
+        const haveParts = Array.isArray(bookMeta.structure.parts)
+            && bookMeta.structure.parts.some(p => p && typeof p.part_id === 'string');
+        if (!haveParts && structure && Array.isArray(structure.parts) && structure.parts.length > 0) {
+            bookMeta.structure.parts = pages.buildBookParts(structure.parts, sourceText);
+        }
+    }
+    // has_prologue / has_epilogue are gone in v5 (решение 10).
+    delete bookMeta.structure.has_prologue;
+    delete bookMeta.structure.has_epilogue;
+    delete bookMeta.structure.chapter_intro_style;
+
+    // ── Segment info from the structure map ──
+    // structure.chapters is aligned by index with the segments and carries
+    // { type, number, number_text, title, label, header_line }.
+    const segInfo = (structure && Array.isArray(structure.chapters) && segmentIndex < structure.chapters.length)
+        ? structure.chapters[segmentIndex]
+        : (chapterTitle ? { type: 'chapter', title: chapterTitle } : null);
+    const segment = (structure && Array.isArray(structure.segments)) ? structure.segments[segmentIndex] : null;
+
     let chapterObj = null;
     let chFile = null;
 
-    // Reuse the chapter with this chapter_index — for the FIRST window too
+    // Reuse the chapter with this segment_index — for the FIRST window too
     // (bootstrap idempotency, 2026-11-26): a repeated or parallel first window
-    // must land in the same chapter_id, not mint a second chapter 0.
-    const existing = chapterUtils.findChapterByIndex(chDir, chapterIndex);
+    // must land in the same chapter_id, not mint a second chapter.
+    const existing = chapterUtils.findChapterBySegmentIndex(chDir, segmentIndex);
     if (existing) {
         chapterObj = existing.ch;
         chFile = existing.file;
         if (isFirstWindow) {
-            // The first window always starts chapter 0 from its beginning:
+            // The first window always starts its chapter from the beginning:
             // its scenes REPLACE the ones of the previous run (no duplicates).
-            // The typography intro scene is kept — it is not window content.
             const before = (chapterObj.scenes || []).length;
-            chapterObj.scenes = (chapterObj.scenes || []).filter(s => s.type === 'chapter_intro');
-            console.log(`[LAZY-BOOK] First window reuses ${chapterObj.chapter_id} (chIndex=${chapterIndex}): ${before - chapterObj.scenes.length} old scene(s) replaced`);
+            chapterObj.scenes = [];
+            console.log(`[LAZY-BOOK] First window reuses ${chapterObj.chapter_id} (segment ${segmentIndex}): ${before} old scene(s) replaced`);
         }
         if (!Array.isArray(chapterObj.scenes)) chapterObj.scenes = [];
     }
@@ -530,143 +570,34 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     if (!chapterObj) {
         const chId = chapterId();
         chFile = `${chId}.json`;
+        const rawType = segInfo && typeof segInfo.type === 'string' ? segInfo.type : 'body';
+        const type = rawType === 'poem' ? 'body' : (CHAPTER_TYPES.includes(rawType) ? rawType : 'chapter');
+        const part = pages.partForSegment(bookMeta.structure.parts, segmentIndex);
+        const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
         chapterObj = {
             chapter_id: chId,
-            chapter_title: chapterTitle || null,
-            type: 'chapter',
-            chapter_index: chapterIndex,
+            type,
+            segment_index: segmentIndex,
+            number_text: type === 'body' ? null : str(segInfo?.number_text),
+            label: type === 'body' ? null : str(segInfo?.label),
+            title: type === 'body' ? null : str(segInfo?.title),
+            header_line: type === 'body' ? null : str(segInfo?.header_line),
+            part_id: part ? part.part_id : null,
+            title_page: null,
             status: SceneStatus.PARSED,
             scenes: [],
         };
-    }
-
-    const hasCoverChapter = fs.readdirSync(chDir).filter(f => f.endsWith('.json'))
-        .some(f => {
-            try {
-                const ch = JSON.parse(fs.readFileSync(path.join(chDir, f), 'utf8'));
-                return ch.type === 'cover';
-            } catch (_) { return false; }
+        // Title page for every type except body (решение 8): the heading as
+        // the book writes it — no SEGMENT_LABELS dictionary.
+        chapterObj.title_page = pages.buildChapterTitlePage(chapterObj, {
+            sourceStart: segment && Number.isInteger(segment.startOffset) ? segment.startOffset : undefined,
         });
-
-    if (isFirstWindow && !hasCoverChapter) {
-        // Cover ONLY when a REAL title was detected by the structure analysis
-        // (v2: "find what exists"). Never the filename-derived bookMeta.title —
-        // a book without a title simply has no cover chapter.
-        const coverTitle = structure?.title || null;
-        const coverAuthor = structure?.author || null;
-        if (coverTitle) {
-            const coverChapter = chapterUtils.createCoverChapter(coverTitle, coverAuthor, language);
-            chapterUtils.saveCoverChapter(bookId, coverChapter);
-            console.log(`[LAZY-BOOK] Cover chapter saved for ${bookId}`);
-
-            const bookMetaPath = getBookMetaPath(bookDir);
-            if (fs.existsSync(bookMetaPath)) {
-                try {
-                    const bm = JSON.parse(fs.readFileSync(bookMetaPath, 'utf8'));
-                    if (bm.structure?.chapters_order) {
-                        bm.structure.chapters_order.unshift(`${coverChapter.chapter_id}.json`);
-                        fs.writeFileSync(bookMetaPath, JSON.stringify(bm, null, 2));
-                    }
-                } catch (_) {}
-            }
-        } else {
-            console.log(`[LAZY-BOOK] No cover chapter — no title detected for ${bookId}`);
-        }
-    }
-
-    // ── Migration: move old chapter_intro scene → chapter.intro ──
-    const oldIntroIdx = chapterObj.scenes.findIndex(s => s.type === 'chapter_intro');
-    if (oldIntroIdx >= 0 && !chapterObj.intro) {
-        const oldIntro = chapterObj.scenes[oldIntroIdx];
-        chapterObj.intro = {
-            text: oldIntro.audio?.full_text || oldIntro.units?.[0]?.text || '',
-            scene_title: oldIntro.scene_title || '',
-            style: oldIntro.style || 'soviet_book_page',
-        };
-        chapterObj.scenes.splice(oldIntroIdx, 1);
-    }
-
-    // ── Segment info from the v2 chapter map ──
-    // structure.chapters is aligned by index with the segments and carries
-    // { type, number, title, label, header_line }. It drives the chapter
-    // type, the title, and the typography intro scene.
-    const segInfo = (structure && structure.chapters && windowConfig.chapterIndex < structure.chapters.length)
-        ? structure.chapters[windowConfig.chapterIndex]
-        : null;
-
-    const segType = (segInfo?.type && segInfo.type !== 'body') ? segInfo.type : 'chapter';
-    chapterObj.type = segType;
-
-    // Chapter title: prologue/epilogue → label («Пролог») always wins,
-    // chapter → clean title («Земля»), plain body → null (no forced structure).
-    if (segInfo?.label && segType !== 'chapter') {
-        chapterObj.chapter_title = segInfo.label;
-    } else if (chapterObj && !chapterObj.chapter_title) {
-        if (segInfo?.title) {
-            chapterObj.chapter_title = segInfo.title;
-        } else if (chapterTitle) {
-            chapterObj.chapter_title = chapterTitle;
-        }
-    }
-
-    // ── Typography intro metadata from the segment ──
-    // buildSegmentIntro returns null for body/poem — unstructured text gets
-    // NO "Глава 1" title card (find what exists, don't force a structure).
-    if (!chapterObj.intro) {
-        const introData = chapterUtils.buildSegmentIntro(
-            segInfo || (chapterTitle ? { type: 'chapter', title: chapterTitle } : null),
-            language
-        );
-        if (introData) {
-            chapterObj.intro = introData;
-        }
-    }
-
-    // ── Create programmatic chapter_intro scene ──
-    const introMeta = chapterObj.intro;
-    if (introMeta && introMeta.text) {
-        const existingIntro = chapterObj.scenes.find(s => s.type === 'chapter_intro');
-        if (!existingIntro) {
-            // Typography page: image.prompt must carry the page text verbatim (the
-            // generator has to know WHAT text to typeset, not just the style), and
-            // the static title card copies it into video.action — a typography page
-            // still plays in the video sequence, so an empty action is never written.
-            // Instructions are English-only; the page content itself lives in the
-            // delimited "text on the page" block.
-            const introPrompt = chapterUtils.buildTypographyPagePrompt(
-                introMeta.text,
-                `title page typography, ${chapterUtils.typographyStyleDescriptor(introMeta.style || 'soviet_book_page')}, ${chapterUtils.TYPOGRAPHY_LAYOUT}`
-            );
-            const introScene = {
-                scene_id: sceneId(),
-                scene_title: introMeta.scene_title || `Глава ${(chapterIndex || 0) + 1}`,
-                type: 'chapter_intro',
-                style: introMeta.style || 'soviet_book_page',
-                audio: {
-                    voice: 'narrator',
-                    full_text: introMeta.text,
-                },
-                units: [{
-                    id: unitId(),
-                    type: 'typography',
-                    text: introMeta.text,
-                    image: {
-                        shot: 'wide',
-                        prompt: introPrompt,
-                    },
-                    video: {
-                        action: introPrompt,
-                    },
-                }],
-            };
-            chapterObj.scenes.unshift(introScene);
-        }
     }
 
     // ── AI narrative scenes ──
     const aiScenes = (analysis.scenes || []).slice(0, maxScenes);
     const validScenes = aiScenes.filter(s => s.text && s.text.trim().length > 0 && s.units && s.units.some(u => (u.text || '').trim()));
-    if (validScenes.length === 0 && !chapterObj.intro) {
+    if (validScenes.length === 0 && !chapterObj.title_page) {
         throw new Error('AI returned no valid scenes — book cannot be created');
     }
 
@@ -763,10 +694,6 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
 
         // unit.participants removed — participants come from scene-level only
 
-        const sceneStyle = aiScene.type === 'chapter_intro' || cleanUnits.some(u => u.type === 'typography')
-            ? 'soviet_book_page'
-            : undefined;
-
         // Build audio config based on scene type.
         // For dialogue scenes: voice='dialogue', full_text=original literary text (with —).
         // The TTS script (speaker:text) is built at generation time by buildSegments()
@@ -800,7 +727,6 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             scene_id: scId,
             scene_title: aiScene.title || chapterUtils.extractSceneTitle(aiScene.text || '', chapterObj.scenes.length),
             type: isDialogue ? 'dialogue' : 'narration',
-            style: sceneStyle,
             participants: allParticipants,
             location: (() => {
                 if (!aiScene.location) return undefined;
@@ -825,18 +751,23 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
         });
     }
 
-    if (chapterObj.scenes.length === 0) {
+    if (chapterObj.scenes.length === 0 && !chapterObj.title_page) {
         throw new Error('No valid scenes created from AI analysis');
     }
 
     fs.writeFileSync(path.join(chDir, chFile), JSON.stringify(chapterObj, null, 2));
 
-    // chapters_order must reflect the READING order (cover, prologue index 0,
-    // chapters 1..N), NOT the filename order — hex chapter IDs are random.
-    // Sort by chapter_index: cover first (no index), then by index ascending.
-    // One file per chapter_index — a duplicate throws (chapter-utils).
-    const existingFiles = chapterUtils.buildChaptersOrder(chDir);
-    bookMeta.structure.chapters_order = existingFiles;
+    // chapters_order is the reading order and the ONLY order (§4.2): a new
+    // chapter goes right after the last listed chapter with a smaller
+    // segment_index; nothing is re-sorted, so chapters made in the editor stay
+    // where they are. One file per segment_index — a duplicate throws.
+    chapterUtils.assertUniqueSegmentIndex(chapterUtils.readChapterFiles(chDir));
+    const readListed = (file) => {
+        if (file === chFile) return chapterObj;
+        try { return JSON.parse(fs.readFileSync(path.join(chDir, file), 'utf8')); } catch (_) { return null; }
+    };
+    bookMeta.structure.chapters_order = chapterUtils.insertIntoChaptersOrder(
+        bookMeta.structure.chapters_order, chFile, segmentIndex, readListed);
     // Display-order hint (§3): the cast as it is on disk now, in registry order.
     const castOnDisk = characterStore.listCharacters(bookDir, {
         charactersOrder: [NARRATOR_ID, ...mergedCharacters.map(c => c.id)],
@@ -863,7 +794,7 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
     const bookState = isFirstWindow ? BookState.BOOTSTRAPPED : BookState.BOOTSTRAPPED;
     draft.updateBookState(bookId, bookState);
 
-    console.log(`[LAZY-BOOK] ${isFirstWindow ? 'Created' : 'Appended'} ${bookId}: ${mergedCharacters.length} chars, ${Object.keys(locations).length} locs, ${chapterObj.scenes.length} scenes (window, chIndex=${chapterIndex})`);
+    console.log(`[LAZY-BOOK] ${isFirstWindow ? 'Created' : 'Appended'} ${bookId}: ${mergedCharacters.length} chars, ${Object.keys(locations).length} locs, ${chapterObj.scenes.length} scenes (window, segment ${segmentIndex})`);
 
     return {
         bookId,

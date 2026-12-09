@@ -503,7 +503,7 @@ module.exports = function(app, redis, deps) {
                 // Connector reply: no structured tool_calls (Phase-4 contract) —
                 // content-embedded tool calls are extracted by processChatReply.
                 const aiMessage = aiResponse.choices?.[0]?.message;
-                processed = processChatReply(aiMessage?.content || '', aiMessage?.tool_calls || [], bookData, bookId, {
+                processed = await processChatReply(aiMessage?.content || '', aiMessage?.tool_calls || [], bookData, bookId, {
                     canEdit, logTag: '[AI]', finishReason: aiResponse.choices?.[0]?.finish_reason || null,
                 });
             }
@@ -892,7 +892,7 @@ module.exports = function(app, redis, deps) {
                     // canonical text replaces any streamed approximation
                     // client-side (converge-on-terminal semantics — the same
                     // contract as OpenAI SSE clients).
-                    const processed = processChatReply(cres.content || '', [], bookData, bookId, {
+                    const processed = await processChatReply(cres.content || '', [], bookData, bookId, {
                         canEdit, logTag: '[AI STREAM]', finishReason: cres.finishReason || null,
                     });
                     logTurn('[AI STREAM]', {
@@ -1033,7 +1033,7 @@ module.exports = function(app, redis, deps) {
     //   'none'                — no edit involved.
     // edit_book outside an edit-capable turn (other mode, locked book) is
     // refused — before 0.3.1 a content-embedded call was applied in any mode.
-    function processChatReply(rawContent, structuredToolCalls, bookData, bookId, opts = {}) {
+    async function processChatReply(rawContent, structuredToolCalls, bookData, bookId, opts = {}) {
         const canEdit = opts.canEdit === true;
         const logTag = opts.logTag || '[AI]';
         const finishReason = opts.finishReason || null;
@@ -1108,10 +1108,13 @@ module.exports = function(app, redis, deps) {
 
         // ONE save through the AssistantPorts seam (full bundle save when the
         // chapters are intact, targeted file save on a corrupted load).
+        // 0.5.0: the port may be async — the host saves through its book-persist
+        // (diff → dirty scenes → purge of removed ones, VBook 5 step 4c) and the
+        // reply waits for it, so «applied» means saved AND reconciled.
         let patches = [];
         if (appliedPatches.length > 0) {
             try {
-                persistBook(bookId, workingBook);
+                await persistBook(bookId, workingBook);
                 patches = appliedPatches;
                 log(`${logTag} Book updated (via persistBook):`, patches.length, 'patches applied to', bookId);
             } catch (saveErr) {
@@ -1194,7 +1197,7 @@ module.exports = function(app, redis, deps) {
         const first = await cloudChatCompletion(ai, apiMessages, tools, { timeoutMs, signal });
         if (!first.ok) return { error: first };
         const msg1 = first.aiResponse.choices?.[0]?.message;
-        const processed = processChatReply(msg1?.content || '', msg1?.tool_calls || [], bookData, bookId, {
+        const processed = await processChatReply(msg1?.content || '', msg1?.tool_calls || [], bookData, bookId, {
             canEdit, logTag, finishReason: first.aiResponse.choices?.[0]?.finish_reason || null,
         });
         if (processed.editOutcome !== 'claimed_not_applied') {
@@ -1216,7 +1219,7 @@ module.exports = function(app, redis, deps) {
             return { processed, aiResponse: first.aiResponse, retried: true };
         }
         const msg2 = second.aiResponse.choices?.[0]?.message;
-        const again = processChatReply(msg2?.content || '', msg2?.tool_calls || [], bookData, bookId, {
+        const again = await processChatReply(msg2?.content || '', msg2?.tool_calls || [], bookData, bookId, {
             canEdit, logTag, finishReason: second.aiResponse.choices?.[0]?.finish_reason || null,
         });
         if (again.editOutcome === 'applied' || again.editOutcome === 'rejected') {

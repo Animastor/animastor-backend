@@ -328,28 +328,37 @@ describe('Audio Segments', () => {
             expect(segments[0].padded).to.equal(true);
         });
 
-        it('handles cover scene type with padding', () => {
-            const entry = {
-                runtime_type: 'scene',
-                scene_type: 'cover',
-                payload: { audio: { full_text: 'Cover text' } }
-            };
-            const segments = buildSegments(entry);
+        it('a v4 cover / chapter_intro scene type has no segments (VBook 5: pages)', () => {
+            for (const scene_type of ['cover', 'chapter_intro']) {
+                expect(buildSegments({ runtime_type: 'scene', scene_type, payload: { audio: { full_text: 'Chapter One: The Beginning' } } })).to.deep.equal([]);
+            }
+        });
+    });
+
+    describe('buildSegments — page (VBook 5 §6.2)', () => {
+        const page = (audio) => ({ page_id: 'pg-1a2b3c4d', kind: 'chapter_title', text: 'ГЛАВА III', audio, image: { prompt: 'p' } });
+        const entry = (p) => ({ runtime_type: 'page', scene_type: 'page', chapter_id: '_pages', scene_id: p.page_id, payload: p, page: p });
+
+        it('a short page narration is padded (one narration segment of page.audio.text)', () => {
+            const segments = buildSegments(entry(page({ voice: 'narrator', text: 'Глава III.' })));
             expect(segments).to.have.length(1);
             expect(segments[0].segment_type).to.equal('narration');
-            expect(segments[0].text).to.include('Cover text');
+            expect(segments[0].text).to.include('Глава III.');
+            expect(segments[0].text).to.not.include('ГЛАВА');            // the picture text is not narrated
             expect(segments[0].padded).to.equal(true);
+            expect(segments[0].original_text_length).to.equal('Глава III.'.length);
         });
 
-        it('handles chapter_intro scene type', () => {
-            const entry = {
-                runtime_type: 'scene',
-                scene_type: 'chapter_intro',
-                payload: { audio: { full_text: 'Chapter One: The Beginning' } }
-            };
-            const segments = buildSegments(entry);
-            expect(segments).to.have.length(1);
-            expect(segments[0].segment_type).to.equal('narration');
+        it('a long page narration is not padded', () => {
+            const text = 'Не всё то золото, что блестит, и не всякий, кто бродит, потерян. Пословица.';
+            const segments = buildSegments(entry(page({ voice: 'narrator', text })));
+            expect(segments.every((s) => s.padded === false)).to.equal(true);
+            expect(segments.map((s) => s.text).join(' ')).to.include('Пословица.');
+        });
+
+        it('a page without audio has no segments', () => {
+            expect(buildSegments(entry(page(null)))).to.deep.equal([]);
+            expect(buildSegments(entry(page({ voice: 'narrator', text: '   ' })))).to.deep.equal([]);
         });
     });
 
@@ -507,23 +516,6 @@ describe('Audio Segments', () => {
             // Last is the standalone narration from unit 4
             expect(segments[segments.length - 1].segment_type).to.equal('narration');
             expect(segments[segments.length - 1].text).to.include('вздохнула');
-        });
-
-        it('skips typography units', () => {
-            const entry = {
-                runtime_type: 'scene',
-                scene_type: 'dialogue',
-                payload: {
-                    units: [
-                        { type: 'typography', text: 'Chapter 1' },
-                        { type: 'narration', text: 'The story begins.' },
-                    ]
-                }
-            };
-            const segments = buildSegments(entry);
-            expect(segments).to.have.length(1);
-            expect(segments[0].segment_type).to.equal('narration');
-            expect(segments[0].text).to.include('The story begins.');
         });
 
         it('skips dialogue units without speaker or text', () => {

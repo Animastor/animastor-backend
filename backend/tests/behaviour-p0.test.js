@@ -324,18 +324,6 @@ describe('behaviour rules — effective set', () => {
         expect(hits).to.deep.equal([]);
     });
 
-    it('rule files never reach the import prompt (ai-service reference examples)', () => {
-        const aiService = require('../src/services/ai-service');
-        const dir = path.join(__dirname, '..', 'ai', 'examples');
-        const names = aiService.loadReferenceExamples(dir).map(x => x.relPath);
-        expect(names).to.not.include('behaviour-rules.json');
-        expect(names).to.not.include('behaviour-rules.example.json');
-        // the structure examples are a VBook 4 book: behaviour.json + one file per hero
-        expect(names).to.include('behaviour.json');
-        expect(names).to.include('characters/narrator.json');
-        for (const legacy of ['behavior.json', 'characters.json', 'voices.json', 'mentions.json']) expect(names, legacy).to.not.include(legacy);
-    });
-
     it('book rules override defaults by id (shallow merge), add new ids, enabled:false disables a default', () => {
         const defaults = [rule({ id: 'd1' }), rule({ id: 'd2' }), rule({ id: 'd3' })];
         const book = [
@@ -667,7 +655,7 @@ describe('VBook 4 — behaviour on disk / in memory / at import', () => {
 
     it('.vbook import (buildBookFromBundle) carries behaviour.json and the hero behaviour', () => {
         const files = {
-            'manifest.json': JSON.stringify({ book_id: 'imp', vbook_version: 4 }),
+            'manifest.json': JSON.stringify({ book_id: 'imp', vbook_version: 5 }),
             'book.json': JSON.stringify({ book_id: 'imp', structure: { chapters_order: ['ch-00000001.json'] } }),
             'chapters/ch-00000001.json': JSON.stringify({ chapter_id: 'ch-00000001', scenes: [{ scene_id: 'sc-00000001', units: [{ id: 'iu-00000001', text: 'x' }] }] }),
             'behaviour.json': JSON.stringify({ schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 1 }, rules: [RULE] }),
@@ -778,7 +766,7 @@ describe('assistant edit_book — hero behaviour at /heroes/<id>/behaviour', () 
     });
     const RULE = { id: 'own', when: { emotion: ['sad'] }, then: { action: 'sighs' } };
     const book = () => ({
-        manifest: { book_id: 'b', vbook_version: 4 },
+        manifest: { book_id: 'b', vbook_version: 5 },
         book: { book_id: 'b', structure: { chapters_order: [] } },
         behaviour: { schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [RULE] },
         heroes: [

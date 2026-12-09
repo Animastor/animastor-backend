@@ -144,7 +144,7 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
 
     // ── HTTP routes ──────────────────────────────────────────────────────
     function buildApp(over) {
-        const calls = { run: 0, chunks: [], placeholders: [], firstWindow: [] };
+        const calls = { run: 0, placeholders: [], firstWindow: [] };
         const deps = {
             utils: { log: () => {} },
             config: { BOOK_SCENE_TOTAL: (b) => `test:scene-total:${b}`, BOOK_SCENE_NEXT: (b) => `test:scene-next:${b}` },
@@ -157,10 +157,8 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
             bookSourceRepo: {},
             placeholderAudio: { ensureAllPlaceholderAudio: async (_b, _book, scenes) => { calls.placeholders.push(...scenes); return { created: scenes.length, skipped: 0 }; } },
             layerConfig: null, genScope: null, activeScenes: null,
-            saveChunk: async (id, data) => { calls.chunks.push({ id, data }); },
-            getChunk: null, getAllChunks: async () => [],
             getBookWindowStatus: null, detectAvailableMode: null,
-            recoverChunksFromDisk: async () => [], recoverAllBooksFromDisk: async () => {},
+            recoverAllBooksFromDisk: async () => {},
             cleanupService: null, bookDiff: null, taskHandler: null,
             windowGenerator: null, iuRepo: null, cleanBookRedisKeys: null,
             agentSession: { getActiveSessionForBook: async () => ({ session_id: 'sess-A' }) },
@@ -177,7 +175,7 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
     const post = (base, p) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         .then(async (r) => ({ status: r.status, body: await r.json() }));
 
-    it('(а)+(д) two concurrent POST /bootstrap → one run, second 409 bootstrap_in_progress; chapter_id in the answer and chunk names', async () => {
+    it('(а)+(д) two concurrent POST /bootstrap → one run, second 409 bootstrap_in_progress; chapter_id in the answer and placeholders; no chunk records (v5 step 4c)', async () => {
         const bookId = uniq('par');
         const gate = deferred();
         const started = deferred();
@@ -191,8 +189,8 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
                     bookId, title: 'BA', author: null, language: 'ru', state: 'bootstrapped',
                     characters: 1, locations: 0, scenes: 2, session_id: 'sess-A',
                     window_source_range: { start: 56, end: 788 },
-                    chapter: { chapter_id: 'ch-0000abcd', chapter_title: 'Пролог', chapter_index: 0, status: 'parsed',
-                        scenes: [{ scene_id: 'sc-1', type: 'chapter_intro' }, { scene_id: 'sc-2', type: 'narration' }] },
+                    chapter: { chapter_id: 'ch-0000abcd', title: null, segment_index: 0, status: 'parsed',
+                        scenes: [{ scene_id: 'sc-1', type: 'narration' }, { scene_id: 'sc-2', type: 'narration' }] },
                 };
             },
             bootstrapNextWindow: async () => { throw new bootstrapLock.BootstrapInProgressError(bookId); },
@@ -220,15 +218,13 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
             expect(r1.status).to.equal(200);
             expect(runs).to.equal(1);
             expect(r1.body.already_bootstrapped).to.equal(false);
-            expect(r1.body.chapters[0]).to.include({ chapter: 'ch-0000abcd', chapter_id: 'ch-0000abcd' });
+            expect(r1.body.chapters[0]).to.include({ chapter_id: 'ch-0000abcd' });
+            expect(r1.body.chapters[0]).to.not.have.any.keys('chapter', 'chapter_title', 'chapter_index');
 
-            // (д) chunk ids, chunk records and placeholders carry the chapter_id
-            expect(calls.chunks).to.have.length(2);
-            for (const c of calls.chunks) {
-                expect(c.id).to.not.include('undefined');
-                expect(c.id).to.include('_ch-0000abcd_');
-                expect(c.data.chapter_id).to.equal('ch-0000abcd');
-            }
+            // (д) placeholders carry the chapter_id (VBook 5 step 4c: no Redis chunk
+            // records any more); the window counters are set
+            expect(await redis.keys('animastor:chunk*')).to.satisfy((ks) => ks.every((k) => !k.includes(bookId)));
+            expect(await redis.get(`test:scene-total:${bookId}`)).to.equal('2');
             expect(calls.placeholders.map((p) => p.chapter_id)).to.deep.equal(['ch-0000abcd', 'ch-0000abcd']);
             // window 0 row gets its source range
             expect(calls.firstWindow[0][2]).to.deep.equal({ start: 56, end: 788 });
@@ -265,13 +261,15 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
                 expect(r.body.already_bootstrapped).to.equal(true);
                 expect(r.body.state).to.equal(lazyBook.BookState.BOOTSTRAPPED);
                 expect(r.body.chapters).to.have.length(1);
-                expect(r.body.chapters[0].chapter_index).to.equal(0);
-                expect(r.body.chapters[0].chapter).to.equal(r.body.chapters[0].chapter_id);
+                expect(r.body.chapters[0].segment_index).to.equal(0); // VBook 5 (was chapter_index)
+                // VBook 5 §5: the field set of GET /book chapters, no legacy alias / v4 fields
+                expect(r.body.chapters[0]).to.not.have.any.keys('chapter', 'chapter_title', 'chapter_index');
+                expect(r.body.chapters[0]).to.include.keys('chapter_id', 'title', 'segment_index', 'display_label');
             }
             expect(fs.readdirSync(chDir).sort()).to.deep.equal(filesBefore);
             const orderAfter = JSON.parse(fs.readFileSync(path.join(_booksDir, bookId, 'book.json'), 'utf8')).structure.chapters_order;
             expect(orderAfter).to.deep.equal(orderBefore);
-            expect(calls.chunks).to.deep.equal([]);
+            expect(await redis.get(`test:scene-total:${bookId}`)).to.equal(null);
             expect(calls.firstWindow).to.deep.equal([]);
             expect(await redis.exists(bootstrapLock.lockKey(bookId))).to.equal(0);
         } finally { server.close(); }

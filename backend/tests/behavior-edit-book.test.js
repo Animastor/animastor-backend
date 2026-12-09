@@ -51,7 +51,7 @@ describe('Hero behaviour via edit_book — AI-agent contract (VBook 4)', () => {
         config.BOOKS_DIR = tmpDir;
 
         fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
-            book_id: bookId, vbook_version: 4, build_id: 'build-test', state: 'BOOTSTRAPPED', created_at: new Date().toISOString(),
+            book_id: bookId, vbook_version: 5, build_id: 'build-test', state: 'BOOTSTRAPPED', created_at: new Date().toISOString(),
         }, null, 2));
         fs.writeFileSync(path.join(bookDir, 'book.json'), JSON.stringify({
             book_id: bookId, title: 'Test Book', author: 'Test Author', language: 'ru',

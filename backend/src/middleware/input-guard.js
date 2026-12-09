@@ -20,7 +20,7 @@ const BUILD_KEYS = ['buildId', 'build_id'];
 // (artifact file names are built from the book, chapter and scene ids): it
 // must be a single path segment — no separators, no NUL/control chars, no `..`.
 const SEGMENT_PARAMS = ['chapterId', 'sceneId', 'iuId', 'unitId', 'characterId', 'locationId',
-    'voiceId', 'name', 'id', 'jobId', 'workerId', 'endpointId', 'connectorId', 'ruleId'];
+    'voiceId', 'name', 'id', 'jobId', 'workerId', 'endpointId', 'connectorId', 'ruleId', 'pageId'];
 
 // Look ids are snake_case too (§4a.2) — the same canonical grammar, ≤ 64.
 function isLookId(v) {

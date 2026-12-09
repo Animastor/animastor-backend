@@ -15,7 +15,6 @@ function getLocationsPath(bookDir) { return path.join(bookDir, 'locations.json')
 function getBehaviourPath(bookDir) { return path.join(bookDir, 'behaviour.json'); }
 function getChapterDir(bookDir) { return path.join(bookDir, 'chapters'); }
 function getChapterPath(bookDir, file) { return path.join(getChapterDir(bookDir), file); }
-function getCoverPath(bookDir) { return path.join(bookDir, 'cover.json'); }
 
 function generateId(prefix) {
     return prefix + '-' + crypto.randomBytes(4).toString('hex');
@@ -45,6 +44,6 @@ function generateBookId(title) {
 
 module.exports = {
     getBooksDir, getBookDir, getSourcePath, getManifestPath, getBookMetaPath,
-    getCharactersDir, getBiblePath, getLocationsPath, getBehaviourPath, getChapterDir, getChapterPath, getCoverPath,
+    getCharactersDir, getBiblePath, getLocationsPath, getBehaviourPath, getChapterDir, getChapterPath,
     generateId, chapterId, sceneId, unitId, generateBookId,
 };

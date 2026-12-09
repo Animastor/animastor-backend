@@ -15,11 +15,15 @@
 // PATCH characters/voices/behaviors — heroes: ./hero-routes.cjs).
 
 const { setDeep, findUnitInScene, normalizeFieldValue, rebuildFullText } = require('./scene-patch-utils.cjs');
+// 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
+const { createAfterCommit } = require('./after-commit.cjs');
 // VBook 4 (VBOOK_FORMAT_V4): the model is { manifest, book, bible, locations,
 // behaviour, heroes, hero_issues, chapters }. Heroes are edited through the
 // hero routes (./hero-routes.cjs); the 3.1 routes /characters, /voices,
 // /behaviors are gone (step 4).
 const { legacyBodyKeys, enrichHero, stripComputed } = require('./hero-api.cjs');
+const { decorateBook, stripView } = require('./book-view.cjs');
+const { registerPageRoutes } = require('./page-routes.cjs');
 const { joinInside, isValidBuildId } = require('@animastor/vbook-runtime/safe-paths');
 const {
     isUnsupportedVersionError, unsupportedVersionBody,
@@ -49,6 +53,8 @@ module.exports = function(app, redis, deps) {
     // Host legs via the port object (composition root wires the same
     // function references the pre-split code required directly).
     const sceneAssetsRepo = editorPorts.sceneAssetsRepo;
+    // 0.9.0 (VBook 5 step 4c): one step after every commit — the host book-persist
+    const afterCommit = createAfterCommit({ editorPorts, bookDiff, storage, sceneAssetsRepo });
     const sourceCoverageAudit = editorPorts.auditCoverage;
     const IMAGE_PROMPT_MAX_CHARS = editorPorts.promptLimit;
     const PROMPT_PATH_KEYS = new Set(['image.prompt', 'visual.prompt', 'video.action']);
@@ -157,60 +163,32 @@ module.exports = function(app, redis, deps) {
             }
             if (!bookData) return res.status(404).json({ error: 'Book not found' });
 
-            // ── Enrich chapters (F5+F7): fill missing chapter_title + compute display indices ──
-            if (bookData.chapters && Array.isArray(bookData.chapters)) {
-                let displayNum = 0;
-                for (const ch of bookData.chapters) {
-                    // F7: Fill chapter_title from chapter.intro.text if missing.
-                    if (!ch.chapter_title && ch.intro && ch.intro.text) {
-                        const separators = [' — ', ' – ', '. ', '! ', '? '];
-                        for (const sep of separators) {
-                            const idx = ch.intro.text.indexOf(sep);
-                            if (idx > 0 && idx < ch.intro.text.length - sep.length) {
-                                const candidate = ch.intro.text.substring(idx + sep.length).trim()
-                                    .replace(/\.$/, '').replace(/!$/, '').replace(/\?$/, '').trim();
-                                if (candidate) {
-                                    ch.chapter_title = candidate;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    // F5/N3: "special" chapters (cover/prologue) are not numbered and
-                    // are labelled by type instead of "Chapter N". This business rule
-                    // lives on the server; the client renders is_special, not the type.
-                    ch.is_special = (ch.type === 'cover' || ch.type === 'prologue');
-                    // F5: Compute display_number (1-based, excludes cover/prologue).
-                    if (!ch.is_special) {
-                        displayNum++;
-                        ch.display_number = displayNum;
-                    }
-                    // F5: Compute display_index for each scene (1-based within chapter).
-                    if (ch.scenes && Array.isArray(ch.scenes)) {
-                        ch.scenes.forEach((sc, idx) => {
-                            sc.display_index = idx + 1;
-                        });
-                    }
-                }
-            }
-
-            // ── Thin-client contract: flat scene list in book order (F-thin) ──
-            // Clients build playback queues and navigation from this list instead
-            // of re-implementing chapter→scene traversal themselves. Cover is the
-            // first entry with type "cover" — detection is centralized here too.
-            bookData.scene_list = book.collectSceneList ? book.collectSceneList(bookData) : [];
+            // ── VBook 5 §5: ready labels + the playback order (book-view) ──
+            // Fronts build the queue, navigation and captions from
+            // playback_order[] and the `label` fields — never from array
+            // indices (scene_list / is_special / display_* are gone).
+            decorateBook(book, bookData);
 
             // 0.6.0 (ORCHESTRATION_V2 этап 4): GET /book is read-only — the
             // read-time repair (placeholder audio + Redis chunks, read-recovery)
             // was a legacy-orchestration leg and is removed.
 
-            // VBook 4: the model — { manifest, book, bible, locations,
-            // behaviour, heroes, hero_issues, chapters, scene_list }. There is
+            // VBook 5: the model — { manifest, book, bible, locations,
+            // behaviour, heroes, hero_issues, chapters, playback_order }. There is
             // no compatible projection of characters / voices / behaviors (§1.5).
             // Heroes carry the computed fields of §8.2 (rev, voice.reference_state,
             // voice.reference_outdated, image_refs[].state) — never stored.
             const buildDir = buildDirOf(bookData);
             bookData.heroes = (bookData.heroes || []).map((h) => enrichHero(h, buildDir));
+            // 0.9.0 (VBook 5 step 4c, решение 22): layer_config lives in PostgreSQL
+            // only — the value of GET /book is the host's (book.json never has it)
+            if (typeof editorPorts.layerConfig === 'function' && bookData.book) {
+                try {
+                    bookData.book.layer_config = await editorPorts.layerConfig(bookId);
+                } catch (lcErr) {
+                    console.warn(`[GET BOOK] layer_config of ${bookId}: ${lcErr.message}`);
+                }
+            }
             return res.json(bookData);
         } catch (err) {
             console.error('[GET BOOK] Error:', err.message);
@@ -257,7 +235,8 @@ module.exports = function(app, redis, deps) {
             // hero_issues and the computed hero fields (rev, reference_state, …)
             // are computed on load and never stored.
             delete updatedBookData.hero_issues;
-            delete updatedBookData.scene_list;
+            // VBook 5: playback_order and the labels of GET /book are computed
+            stripView(book, updatedBookData);
             if (Array.isArray(updatedBookData.heroes)) {
                 updatedBookData.heroes = updatedBookData.heroes.map(stripComputed);
             }
@@ -314,41 +293,8 @@ module.exports = function(app, redis, deps) {
 
             const newBook = editorModel.read(bookId) || updatedBookData;
 
-            try {
-                const diff = bookDiff.computeBookDiff(oldBook || { chapters: [] }, newBook);
-                if (diff.dirty_scenes.length > 0) {
-                    const syncResult = await storage.bookSync.reconcileFromDiff(bookId, diff.dirty_scenes, newBook);
-                    log(`[UPDATE BOOK] ${bookId}: reconciled ${syncResult.reconciled} scenes`);
-
-                    try {
-                        await sceneAssetsRepo.bumpSceneVersions(bookId, diff.dirty_scenes);
-                        for (const ds of diff.dirty_scenes) {
-                            if (ds.reason === 'removed') continue;
-                            if (ds.changes && typeof ds.changes === 'object') {
-                                const crossKeys = Object.keys(ds.changes).filter(k =>
-                                    k.includes('Character') || k.includes('Location') ||
-                                    k.includes('characters') || k.includes('bible') ||
-                                    k.includes('passport') || k.includes('voice')
-                                );
-                                if (crossKeys.length > 0) {
-                                    log(`[CROSS-CUTTING] ${bookId}/${ds.chapter_id}/${ds.scene_id}: version bump triggered by ${crossKeys.join(', ')}`);
-                                }
-                            }
-                        }
-                        for (const ds of diff.dirty_scenes) {
-                            const unitIds = ds.changes?.units?.unit_ids;
-                            if (unitIds && Array.isArray(unitIds) && unitIds.length > 0) {
-                                await sceneAssetsRepo.setDirtyUnitIds(bookId, ds.chapter_id, ds.scene_id, unitIds);
-                                log(`[DIRTY-UNITS] ${bookId}/${ds.chapter_id}/${ds.scene_id}: ${unitIds.length} dirty unit(s): ${unitIds.join(', ')}`);
-                            }
-                        }
-                    } catch (verErr) {
-                        console.warn(`[UPDATE BOOK] Version bump/failed: ${verErr.message}`);
-                    }
-                }
-            } catch (syncErr) {
-                console.warn(`[UPDATE BOOK] PG reconcile failed for ${bookId}: ${syncErr.message}`);
-            }
+            const synced = await afterCommit(bookId, oldBook || { chapters: [] }, newBook, { tag: 'UPDATE BOOK' });
+            if (synced.dirty_scenes.length > 0) log(`[UPDATE BOOK] ${bookId}: ${synced.dirty_scenes.length} dirty scene(s), ${synced.purged.length} removed purged`);
 
             return res.json({ saved: true, book_id: bookId });
         } catch (err) {
@@ -364,6 +310,9 @@ module.exports = function(app, redis, deps) {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const { scene: incomingScene, unit_id, chapter_title, fields } = req.body;
+            // VBook 5: the chapter field is `title`; `chapter_title` (v4 name) is
+            // still accepted from a client and written to `title`.
+            const chapterTitle = req.body.title !== undefined ? req.body.title : chapter_title;
 
             if (!incomingScene && !unit_id && !fields) {
                 return res.status(400).json({ error: 'Provide "scene", "unit_id", or "fields"' });
@@ -460,7 +409,7 @@ module.exports = function(app, redis, deps) {
                 }
                 const unitFields = {};
                 for (const [key, value] of Object.entries(req.body)) {
-                    if (key === 'unit_id' || key === 'chapter_title' || key === 'scene' || key === 'fields') continue;
+                    if (key === 'unit_id' || key === 'chapter_title' || key === 'title' || key === 'scene' || key === 'fields') continue;
                     unitFields[key] = value;
                 }
                 if (Object.keys(unitFields).length === 0) {
@@ -492,29 +441,14 @@ module.exports = function(app, redis, deps) {
                 log(`[PATCH BOOK] ${bookId}/${chapterId}/${sceneId}: full scene replaced`);
             }
 
-            if (chapter_title !== undefined && chapter_title !== null && targetChapter) {
-                targetChapter.chapter_title = chapter_title;
+            if (chapterTitle !== undefined && chapterTitle !== null && targetChapter) {
+                targetChapter.title = chapterTitle;
             }
 
             editorModel.commit(oldBook, null);
 
             const newBook = editorModel.read(bookId) || oldBook;
-            const diff = bookDiff.computeBookDiff(bookBeforePatch, newBook);
-
-            if (diff.dirty_scenes.length > 0) {
-                try {
-                    await storage.bookSync.reconcileFromDiff(bookId, diff.dirty_scenes, newBook);
-                    await sceneAssetsRepo.bumpSceneVersions(bookId, diff.dirty_scenes);
-                    for (const ds of diff.dirty_scenes) {
-                        const ids = ds.changes?.units?.unit_ids;
-                        if (ids && Array.isArray(ids) && ids.length > 0) {
-                            await sceneAssetsRepo.setDirtyUnitIds(bookId, ds.chapter_id, ds.scene_id, ids);
-                        }
-                    }
-                } catch (syncErr) {
-                    console.warn(`[PATCH BOOK] PG reconcile/bump failed: ${syncErr.message}`);
-                }
-            }
+            const diff = await afterCommit(bookId, bookBeforePatch, newBook, { tag: 'PATCH BOOK' });
 
             return res.json({
                 saved: true, book_id: bookId, chapter_id: chapterId, scene_id: sceneId,
@@ -548,6 +482,7 @@ module.exports = function(app, redis, deps) {
 
             const oldBook = editorModel.read(bookId);
             if (!oldBook) return res.status(404).json({ error: 'Book not found' });
+            const bookBeforePatch = editorModel.read(bookId);
 
             const hasAnyField = title !== undefined || author !== undefined ||
                 language !== undefined || country !== undefined ||
@@ -588,6 +523,8 @@ module.exports = function(app, redis, deps) {
 
             // Save — preserves all other files untouched
             editorModel.commit(oldBook, null);
+            // 0.9.0: the bible (render rules) is cross-cutting — the same step as every save
+            await afterCommit(bookId, bookBeforePatch, editorModel.read(bookId) || oldBook, { tag: 'PATCH METADATA' });
             log(`[PATCH METADATA] ${bookId}: title=${title !== undefined} author=${author !== undefined} lang=${language !== undefined} country=${country !== undefined} epoch=${epoch !== undefined} render=${render_style !== undefined} light=${lighting_default !== undefined} narration_voice=${narration_voice !== undefined}`);
 
             return res.json({ saved: true, book_id: bookId });
@@ -634,22 +571,7 @@ module.exports = function(app, redis, deps) {
             editorModel.commit(oldBook, null);
 
             const newBook = editorModel.read(bookId) || oldBook;
-            const diff = bookDiff.computeBookDiff(bookBeforePatch, newBook);
-
-            if (diff.dirty_scenes.length > 0) {
-                try {
-                    await storage.bookSync.reconcileFromDiff(bookId, diff.dirty_scenes, newBook);
-                    await sceneAssetsRepo.bumpSceneVersions(bookId, diff.dirty_scenes);
-                    for (const ds of diff.dirty_scenes) {
-                        const ids = ds.changes?.units?.unit_ids;
-                        if (ids && Array.isArray(ids) && ids.length > 0) {
-                            await sceneAssetsRepo.setDirtyUnitIds(bookId, ds.chapter_id, ds.scene_id, ids);
-                        }
-                    }
-                } catch (syncErr) {
-                    console.warn(`[PATCH LOCATION] PG reconcile/bump failed: ${syncErr.message}`);
-                }
-            }
+            const diff = await afterCommit(bookId, bookBeforePatch, newBook, { tag: 'PATCH LOCATION' });
 
             return res.json({
                 saved: true, book_id: bookId, location_id: locationId,
@@ -662,24 +584,29 @@ module.exports = function(app, redis, deps) {
     });
 
     // ======================================================
-    // GET BOOK COVER DATA
+    // PAGES (VBook 5)
     // ======================================================
-    app.get('/api/v1/book/:bookId/cover', async (req, res) => {
-        try {
-            const { bookId } = req.params;
-            const bookData = editorModel.read(bookId);
-            if (!bookData) {
-                return res.status(404).json({ error: 'Book not found' });
+    // VBook 5: the cover is a page (book.cover) — GET /book gives it; the
+    // VBook 4 GET /book/:id/cover (the scene of the cover chapter) is gone.
+    // Pages: «Добавить обложку» and the page panel (page-routes.cjs).
+    registerPageRoutes(app, {
+        book, editorModel, bookDiff, storage, sceneAssetsRepo, log, afterCommit,
+        promptLimit: IMAGE_PROMPT_MAX_CHARS,
+        purge: editorPorts.purge,
+        readBook(req, res, bookId) {
+            let data;
+            try {
+                data = editorModel.read(bookId);
+            } catch (readErr) {
+                if (isUnsupportedVersionError(readErr)) {
+                    res.status(409).json(unsupportedVersionBody(readErr, requestLanguage(req)));
+                    return null;
+                }
+                throw readErr;
             }
-            const coverCh = (bookData.chapters || []).find(ch => ch.type === 'cover');
-            if (!coverCh || !coverCh.scenes || coverCh.scenes.length === 0) {
-                return res.status(404).json({ error: 'Cover not found for this book' });
-            }
-            return res.json(coverCh.scenes[0]);
-        } catch (err) {
-            console.error('[GET COVER] Error:', err.message);
-            return res.status(500).json({ error: err.message });
-        }
+            if (!data) { res.status(404).json({ error: 'Book not found' }); return null; }
+            return data;
+        },
     });
 
     // ======================================================

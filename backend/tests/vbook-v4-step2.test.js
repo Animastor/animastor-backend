@@ -271,7 +271,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
             expect(loaded.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'yura', 'anna_sergeevna', 'zhenshchina_v_budochke', 'book_2', 'boris', 'boris_2']);
             expect(loaded.hero_issues).to.deep.equal([]);
             for (const legacy of LEGACY) expect(fs.existsSync(path.join(first.dir, legacy)), legacy).to.equal(false);
-            expect(loaded.manifest.vbook_version).to.equal(4);
+            expect(loaded.manifest.vbook_version).to.equal(5);
         });
 
         it('every speaking hero has timbre and manner as separate fields; nothing is called instruction', async () => {
@@ -441,7 +441,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
         const voice = (t = 'A low male voice. Native Russian pronunciation.', m = 'Speaks slowly.') => ({ timbre: t, manner: m, timbre_source: 'analysis' });
         const passport = { appearance: 'a man', clothes: 'a suit', video_tokens: ['man'] };
         const goodBook = () => ({
-            manifest: { vbook_version: 4, book_id: 'mim' },
+            manifest: { vbook_version: 5, book_id: 'mim' },
             hero_issues: [],
             heroes: [
                 { schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: voice() },
@@ -512,7 +512,7 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
 
         it('a 3.1 book, a broken hero file, a non-canonical id fail their own checks', () => {
             const b = goodBook(); b.manifest.vbook_version = '3.1';
-            expect(failed(checkBook(b, baseline, { legacyFiles: ['voices.json'] }))).to.deep.equal(['книга в формате VBook 4, файлов 3.1 нет']);
+            expect(failed(checkBook(b, baseline, { legacyFiles: ['voices.json'] }))).to.deep.equal(['книга в формате VBook 5, файлов 3.1 нет']);
             const c = goodBook(); c.hero_issues = [{ file: 'characters/x.json', code: 'invalid_json', message: 'm', blocking: true }, { code: 'narrator_missing', message: 'm', blocking: false }];
             expect(failed(checkBook(c, baseline))).to.deep.equal(['файлы героев читаются (нет блокирующих проблем)']);
             const d = goodBook(); d.heroes[4].id = 'Аннушка';
@@ -554,8 +554,8 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
         });
     });
 
-    describe('examples for the model are a VBook 4 book', () => {
-        it('ai/examples builds as a v4 bundle: one file per hero with timbre and manner, behaviour.json, no 3.1 files', () => {
+    describe('examples for the model are a VBook 5 book', () => {
+        it('ai/examples builds as a v5 bundle: cover and title pages are pages, no chapter_intro/typography/chapter_index; one file per hero with timbre and manner, behaviour.json, no 3.1 files', () => {
             const dir = path.join(__dirname, '..', 'ai', 'examples');
             const files = {};
             (function walk(d, rel) {
@@ -567,7 +567,17 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
             })(dir, '');
             for (const legacy of LEGACY) expect(Object.keys(files), legacy).to.not.include(legacy);
             const built = book.buildBookFromBundle(files);
-            expect(built.manifest.vbook_version).to.equal(4);
+            expect(built.manifest.vbook_version).to.equal(5);
+            const { validateBundleObject } = require('@animastor/vbook-runtime/bundle-validator.cjs');
+            const v = validateBundleObject(built);
+            expect(v.errors || [], JSON.stringify(v.errors)).to.deep.equal([]);
+            expect(v.warnings || []).to.deep.equal([]);
+            // VBook 5 (ADR §4): the cover and the chapter titles are pages, not a chapter or scenes
+            const all = Object.values(files).join('\n');
+            for (const v4 of ['"chapter_intro"', '"typography"', '"chapter_index"', '"chapter_title":', '"has_prologue"', '"chapter_intro_style"', '"type": "cover"']) {
+                expect(all, v4).to.not.include(v4);
+            }
+            expect(JSON.parse(files['book.json']).cover.kind).to.equal('cover');
             expect(built.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'anna_smirnova', 'boris_volkov', 'dmitry_orekhov']);
             expect(built.hero_issues).to.deep.equal([]);
             for (const h of built.heroes) {
@@ -576,7 +586,8 @@ describe('VBook 4 step 2 — the analysis writes heroes (backend)', function () 
                 expect(JSON.stringify(h), h.id).to.not.include('instruction');
             }
             expect(built.behaviour.schema).to.equal('animastor.behaviour-globals/1');
-            expect(built.chapters).to.have.length(3);
+            expect(built.chapters).to.have.length(2);
+            for (const ch of built.chapters) expect(ch.title_page && ch.title_page.kind, ch.chapter_id).to.equal('chapter_title');
         });
     });
 });

@@ -32,10 +32,13 @@
 // Only hypothesis boosters. The LLM stage handles unknown languages.
 const STRUCTURE_KEYWORDS = {
     chapter: ['глава', 'chapter', 'kapitel', 'capitulo', 'capítulo', 'chapitre', 'раздел'],
-    prologue: ['пролог', 'prologue', 'prolog', 'prologo', 'prólogo', 'préface'],
+    prologue: ['пролог', 'prologue', 'prolog', 'prologo', 'prólogo'],
     epilogue: ['эпилог', 'epilogue', 'epilog', 'epilogo', 'epílogo'],
     part: ['часть', 'part', 'teil', 'parte'],
-    introduction: ['введение', 'introduction', 'einleitung', 'вступление', 'предисловие', 'preface', 'vorwort', 'przedmowa'],
+    introduction: ['введение', 'introduction', 'einleitung', 'вступление'],
+    // ADR VBOOK_FORMAT_V5 §2: preface is its own chapter type (v5 step 2);
+    // it used to be folded into introduction (and «préface» into prologue).
+    preface: ['предисловие', 'preface', 'préface', 'vorwort', 'przedmowa'],
     afterword: ['послесловие', 'послеслов', 'afterword', 'nachwort', 'posłowie'],
     appendix: ['приложение', 'appendix', 'anhang', 'додаток', 'dodatek'],
 };
@@ -560,6 +563,7 @@ const TYPE_LABELS = {
     epilogue: 'epilogue',
     part: 'part',
     introduction: 'introduction',
+    preface: 'preface',
     afterword: 'afterword',
     appendix: 'appendix',
 };
@@ -842,7 +846,7 @@ function buildDeterministicMap(sourceText) {
     const hasPrologue = clean.some(s => s.type === 'prologue');
     const hasEpilogue = clean.some(s => s.type === 'epilogue');
     const partSegs = segments.filter(s => s.type === 'part');
-    const parts = buildParts(partSegs, clean);
+    const parts = buildParts(partSegs, clean, sourceText);
 
     return {
         title,
@@ -867,28 +871,96 @@ function buildDeterministicMap(sourceText) {
  *   first_segment_index — index (in `segments`) of the first segment of the
  *                         part, null when no segment follows before the next
  *                         part.
+ *   epigraph            — { start_offset, end_offset } | null: the text between
+ *                         the part header (its line and a separate title line)
+ *                         and the first chapter of the part, trimmed; null when
+ *                         that range is empty or the part has no chapter
+ *                         (VBOOK_FORMAT_V5 решение 17 — a page kind "epigraph").
+ * A separate title line right below the part line ("ЧАСТЬ ПЕРВАЯ" + "ДОРОГА")
+ * is the part's title (filled when the header gave none) and never part of
+ * the epigraph — see partTitleLine.
  * Shared by buildDeterministicMap and the AI merge.
  * @param {object[]} partSegs  part segments in reading order
  * @param {object[]} segments  final (clean) segments
+ * @param {string} [sourceText] the full text (needed for the title line and
+ *                              the epigraph; without it both stay as given / null)
  */
-function buildParts(partSegs, segments) {
+function buildParts(partSegs, segments, sourceText) {
+    const text = typeof sourceText === 'string' ? sourceText : null;
     const ordered = [...partSegs].sort((a, b) => a.startOffset - b.startOffset);
     return ordered.map((p, i) => {
         const next = ordered[i + 1];
         const limit = next ? next.startOffset : Infinity;
         const idx = segments.findIndex(s => s.startOffset > p.startOffset && s.startOffset < limit);
         const headerLine = p.headerLine || null;
+        let title = p.title || null;
+        let epigraph = null;
+        if (text !== null && Number.isInteger(p.startOffset)) {
+            const nl = text.indexOf('\n', p.startOffset);
+            let headerEnd = nl < 0 ? text.length : nl;
+            const titleLine = partTitleLine(text, headerEnd, title);
+            if (titleLine) {
+                headerEnd = titleLine.end;
+                if (!title) title = titleLine.text;
+            }
+            if (idx >= 0) epigraph = trimmedRange(text, headerEnd, segments[idx].startOffset);
+        }
         return {
-            name: headerLine || p.title || `Часть ${i + 1}`,
+            name: headerLine || title || `Часть ${i + 1}`,
             order: i + 1,
             label: p.label || null,
             number_text: p.numberText != null ? p.numberText : null,
-            title: p.title || null,
+            title,
             header_line: headerLine,
             start_offset: Number.isInteger(p.startOffset) ? p.startOffset : null,
             first_segment_index: idx >= 0 ? idx : null,
+            epigraph,
         };
     });
+}
+
+/**
+ * The separate title line of a part: the first non-empty line after the part
+ * line (at most 2 blank lines between them) when it is the title the header
+ * already carries, or — with no title yet — a short heading-like line: up to
+ * 60 characters, no sentence punctuation (an epigraph is a sentence:
+ * "Не всё то золото, что блестит."), not a structural header itself.
+ * @returns {{ text: string, end: number }|null} end — offset right after the line
+ */
+function partTitleLine(text, from, knownTitle) {
+    let pos = from;
+    let blank = 0;
+    while (pos < text.length) {
+        if (text[pos] === '\n') pos++;
+        const nl = text.indexOf('\n', pos);
+        const end = nl < 0 ? text.length : nl;
+        const line = text.slice(pos, end).trim();
+        if (!line) {
+            if (end >= text.length) return null;
+            blank++;
+            if (blank > 2) return null;
+            pos = end;
+            continue;
+        }
+        if (knownTitle) {
+            return line === String(knownTitle).trim() ? { text: line, end } : null;
+        }
+        if (line.length > 60 || /[.!?…,;:—–"«»()]/.test(line)) return null;
+        if (matchKeyword(line)) return null;
+        if (/^(?:\d{1,3}|[IVXLCDM]+)\s*[.)]?$/.test(line)) return null;
+        return { text: line, end };
+    }
+    return null;
+}
+
+/** [from, to) with surrounding whitespace removed; null when nothing is left. */
+function trimmedRange(text, from, to) {
+    if (!(to > from)) return null;
+    let a = from;
+    let b = to;
+    while (a < b && /\s/.test(text[a])) a++;
+    while (b > a && /\s/.test(text[b - 1])) b--;
+    return b > a ? { start_offset: a, end_offset: b } : null;
 }
 
 // ── Compatibility helpers ────────────────────────────────────────

@@ -1,64 +1,27 @@
 // ======================================================
 // PLAYER ROUTES — SCENE MEDIA (audio / video / image serving)
 // ======================================================
-// Byte-for-byte relocation of the media-serving handlers from the host
-// routes/generation-routes.cjs (Player route split, then physical move to
-// packages/animastor-player — no behavior change). Dependencies arrive
-// exclusively through the shared
-// context (player-shared.cjs): playerModel, outputRoot, playerPorts,
-// naming grammar. Consumers: web playbackStore/EditPage, Android
-// Repository, test/scene-audio-range.test.js.
+// Scene-keyed media of a playback element (a scene, or a page: chapter
+// `_pages`, scene = page_id). Dependencies arrive exclusively through the
+// shared context (player-shared.cjs): playerModel, outputRoot, naming grammar.
+//
+// 0.3.0 (VBook 5 step 4c):
+//   - the chunk-keyed routes GET /chunk/:id/{audio,image,video} are removed
+//     with the Redis chunk records (решение 22);
+//   - /image serves the EXACT file name — a page: pageImageName
+//     ({book}__pages_{page_id}_page.png); a scene: {prefix}.png — never «the
+//     first png of the prefix»; it carries ETag / Last-Modified /
+//     Cache-Control like the audio and the video (streamFileWithRange).
+// The playback queue hands out these URLs with `?v=<version>`; the routes
+// serve the current file whatever `v` is (the version is a cache key).
 
 const fs = require('fs');
 const path = require('path');
 const naming = require('./artifact-naming.cjs');
 
+const PAGES_CHAPTER = '_pages';
+
 module.exports = function(app, ctx) {
-    // ── Chunk-keyed media (Android legacy, tests) ────────────────────────
-    app.get('/api/v1/chunk/:id/audio', async (req, res) => {
-        try {
-            const c = await ctx.getChunk(req.params.id);
-            if (!c) return res.status(404).json({ error: 'chunk not found' });
-            if (await ctx.rejectIfChunkBookDenied(req, res, c.book_id)) return;
-            const audioPath = ctx.sceneAudioPath(c.build_id, c.book_id, c.chapter_id, c.scene_id);
-            if (!fs.existsSync(audioPath)) return res.status(404).json({ error: 'audio not ready' });
-            res.setHeader('Content-Type', 'audio/mpeg');
-            fs.createReadStream(audioPath).pipe(res);
-        } catch (err) {
-            res.status(500).json({ error: err.message });
-        }
-    });
-
-    app.get('/api/v1/chunk/:id/image', async (req, res) => {
-        const c = await ctx.getChunk(req.params.id);
-        if (!c) return res.status(404).json({ error: 'chunk not found' });
-        if (await ctx.rejectIfChunkBookDenied(req, res, c.book_id)) return;
-        if (!c.image) return res.status(404).json({ error: 'image not ready' });
-        const dir = ctx.buildDir(c.build_id);
-        if (!fs.existsSync(dir)) return res.status(404).json({ error: 'build directory not found' });
-        const files = fs.readdirSync(dir).filter(f => f.startsWith(naming.sceneArtifactPrefix(c.book_id, c.chapter_id, c.scene_id)) && f.endsWith('.png'));
-        if (!files.length) return res.status(404).json({ error: 'no image files' });
-        const filePath = path.join(dir, files[0]);
-        res.setHeader('Content-Type', 'image/png');
-        fs.createReadStream(filePath).pipe(res);
-    });
-
-    app.get('/api/v1/chunk/:id/video', async (req, res) => {
-        try {
-            const c = await ctx.getChunk(req.params.id);
-            if (!c) return res.status(404).json({ error: 'chunk not found' });
-            if (await ctx.rejectIfChunkBookDenied(req, res, c.book_id)) return;
-            const dir = ctx.buildDir(c.build_id);
-            if (!fs.existsSync(dir)) return res.status(404).json({ error: 'build directory not found' });
-            const filePath = ctx.resolveSceneVideoFile(dir, c.book_id, c.chapter_id, c.scene_id);
-            if (!filePath) return res.status(404).json({ error: 'video not ready' });
-            ctx.streamFileWithRange(req, res, filePath, 'video/mp4');
-        } catch (err) {
-            res.status(500).json({ error: err.message });
-        }
-    });
-
-    // ── Scene-keyed media (web + Android) ────────────────────────────────
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/audio', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
@@ -88,14 +51,20 @@ module.exports = function(app, ctx) {
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/image', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
-            const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-            const dir = ctx.buildDir(buildId);
-            if (!fs.existsSync(dir)) return res.status(404).json({ error: 'build directory not found' });
-            const files = fs.readdirSync(dir).filter(f => f.startsWith(naming.sceneArtifactPrefix(bookId, chapterId, sceneId)) && f.endsWith('.png'));
-            if (!files.length) return res.status(404).json({ error: 'no image files' });
-            const filePath = path.join(dir, files[0]);
-            res.setHeader('Content-Type', 'image/png');
-            fs.createReadStream(filePath).pipe(res);
+            let filePath = null;
+            if (chapterId === PAGES_CHAPTER) {
+                const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
+                filePath = path.join(ctx.buildDir(buildId), naming.pageImageName(bookId, sceneId));
+            } else {
+                // a scene has one picture per unit: the scene picture is the one of
+                // its first unit (JSON order) that has a file — exact names from the
+                // readiness answer, never a prefix scan of the build folder
+                const view = await ctx.readinessOf(bookId);
+                const img = view ? await view.get(chapterId, sceneId, 'image') : null;
+                filePath = img && img.file ? img.file : null;
+            }
+            if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'image not found' });
+            ctx.streamFileWithRange(req, res, filePath, 'image/png');
         } catch (err) {
             res.status(500).json({ error: err.message });
         }

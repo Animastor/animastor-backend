@@ -3,10 +3,10 @@
 // ======================================================
 // 2026-11-28 (ORCHESTRATION_V2 этап 4, шаг 7): moved verbatim out of the
 // deleted services/task-handler.cjs (protocol-2 result handling); the only
-// live caller is POST /book/:id/parse-full (routes/book/parse-routes.cjs).
+// live caller is POST /book/:id/snapshot (routes/book/source-routes.cjs).
 //
 // The snapshot is the serialized book model, so it carries the format
-// version in manifest.vbook_version. It is written only for a VBook 4 book
+// version in manifest.vbook_version. It is written only for a VBook 5 book
 // (loadBook refuses anything else); hero_issues is load-time state and is
 // not stored.
 

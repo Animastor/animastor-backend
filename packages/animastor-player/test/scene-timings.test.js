@@ -40,27 +40,37 @@ function makeIuRepo(initialRows) {
     };
 }
 
+// JSON units of the scene (0.3.0: units / text / order come from the book JSON only)
+let JSON_TEXTS = ['aaaa', 'bbbb', 'cccc'];
+
+function fakeReadiness() {
+    const loaded = { manifest: { build_id: 'b1' } };
+    return {
+        forBook: async () => ({
+            loaded, build_id: 'b1',
+            get: async (ch, sc, layer) => (layer === 'audio' ? { state: 'ready', version: 'a1', duration_sec: 30 } : { state: 'pending', version: null, units: {} }),
+            item: async () => ({ audio: { state: 'ready' }, image: { state: 'pending' }, video: { state: 'pending' } }),
+            duration: async () => 30,                // 30 s ready scene audio
+            estimate: async () => 0,
+        }),
+    };
+}
+
 function stubDeps(tmpDir, iuRepo) {
     const noop = () => {};
     return {
-        // Seams (composition-root contract): outputRoot replaces any direct
-        // config read; book content is reachable only via playerModel +
-        // bookProjections (no `book` / `config` keys exist in the package API).
         outputRoot: tmpDir,
-        state: {}, audio: {}, video: {},
-        image: { getSceneDuration: async () => 30 }, // 30s scene audio
-        playerModel: { loadBook: () => null },       // Phase 6: Player boundary fake
-        playerPorts: { assertBookAccess: async () => ({}), computeVideoStartMs: async () => false, computeWaveform: async () => [] },
-        orchestrator: {}, storage: {}, runtime: {}, activeScenes: {},
-        layerConfig: {}, genScope: {}, placeholderAudio: {},
+        image: {},
+        playerModel: { loadBook: () => ({ manifest: { build_id: 'b1' } }) },
+        playerPorts: { computeVideoStartMs: async () => false, computeWaveform: async () => [] },
         utils: { log: noop },
-        saveChunk: noop, getChunk: async () => null, getAllChunks: async () => [],
-        getBookWindowStatus: noop, detectAvailableMode: noop,
-        recoverChunksFromDisk: noop, recoverAllBooksFromDisk: noop,
-        cleanupService: {}, iuRepo, computeWaveform: noop,
-        computeIuReady: async () => 0,
-        sceneAssetsRepo: {},
-        bookProjections: { findSceneRuntimeData: () => null, collectSceneUnits: () => [] },
+        getBookWindowStatus: async () => ({}),
+        iuRepo,
+        readiness: fakeReadiness(),
+        bookProjections: {
+            findSceneRuntimeData: () => ({ payload: { units: JSON_TEXTS.map((t, i) => ({ id: `u${i}`, text: t })) } }),
+            collectSceneUnits: (p) => p.units, collectPlaybackOrder: () => [], findPage: () => null,
+        },
     };
 }
 
@@ -153,8 +163,9 @@ describe('Scene timings persistence (Edit waveform handles)', () => {
         expect(iuRepo.upsertCalls).to.have.length(3); // only the PUT writes
     });
 
-    it('GET recomputes from text proportions only when rows are truly untimed (0/0)', async () => {
+    it('GET recomputes from JSON text proportions when rows are untimed (0/0) — and writes nothing', async () => {
         // Scene without any audio-pipeline timings yet.
+        JSON_TEXTS = ['a', 'b', 'cc'];
         iuRepo = makeIuRepo([
             { unit_id: 'u0', scene_order: 0, text: 'a', text_length: 1, text_proportion: 0.25, estimated_duration_sec: 0, scene_duration_sec: 0, start_ms: 0, end_ms: 0 },
             { unit_id: 'u1', scene_order: 1, text: 'b', text_length: 1, text_proportion: 0.25, estimated_duration_sec: 0, scene_duration_sec: 0, start_ms: 0, end_ms: 0 },
@@ -179,7 +190,18 @@ describe('Scene timings persistence (Edit waveform handles)', () => {
             ['u1', 7500, 15000],
             ['u2', 15000, 30000],
         ]);
-        expect(iuRepo.upsertCalls.length).to.be.greaterThan(0); // persisted
+        expect(iuRepo.upsertCalls).to.have.length(0); // 0.3.0: GET never writes
+        JSON_TEXTS = ['aaaa', 'bbbb', 'cccc'];
+    });
+
+    it('a PG row of a unit the JSON does not have is ignored; JSON order wins', async () => {
+        iuRepo = makeIuRepo([...UNITS, { unit_id: 'ghost', scene_order: 3, start_ms: 30000, end_ms: 31000 }]);
+        delete require.cache[MODULE_RESOLVED];
+        const registered = [];
+        const app = { get: (p, h) => registered.push({ method: 'get', p, h }), post() {}, put() {}, delete() {} };
+        require(MODULE).createPlayerRoutes(app, {}, stubDeps(tmpDir, iuRepo));
+        const res = await hit(registered.find((r) => r.p === GET_ROUTE).h);
+        expect(res.body.units.map((u) => u.unit_id)).to.deep.equal(['u0', 'u1', 'u2']);
     });
 
     it('PUT clamps a handle dragged to the very end so the interval stays valid', async () => {

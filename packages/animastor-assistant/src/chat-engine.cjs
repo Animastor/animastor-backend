@@ -37,6 +37,16 @@ module.exports = function(config, deps = {}) {
     // composition root so the chat body is built exactly like the analysis
     // body and the provider connection test. Not injected → extras unchanged.
     const withReasoning = typeof deps.withReasoning === 'function' ? deps.withReasoning : (extras) => ({ ...(extras || {}) });
+    // VBook 5 §5: captions come from the ONE server helper (vbook-runtime
+    // labels / collectPlaybackOrder), injected by the composition root —
+    // the package holds no runtime require. Not injected → the stored chapter
+    // title and «Scene N».
+    const chapterLabels = typeof deps.chapterLabels === 'function' ? deps.chapterLabels : null;
+    const collectPlaybackOrder = typeof deps.collectPlaybackOrder === 'function' ? deps.collectPlaybackOrder : null;
+    const PAGES_CHAPTER = '_pages';
+    // pages.pagePrompt(kind, text, style) — rebuilds a page prompt after an
+    // edit of its text or style, like the editor page panel (injected).
+    const pagePrompt = typeof deps.pagePrompt === 'function' ? deps.pagePrompt : null;
 
     /** Token budget + thinking switch of the model, with the provider's reasoning settings on top. */
     function chatRequestExtras(input, ai) {
@@ -54,16 +64,30 @@ module.exports = function(config, deps = {}) {
             'Text or JSON written in your reply changes NOTHING: never paste a modified book, chapter, scene or unit as JSON instead of calling the tool.',
             'Never say that a change is done ("Done", "I have added…", "Готово", "Добавил…") unless you called `edit_book` in this turn — the server reports the real result to the user.',
             '',
-            '## Chapters, scenes and units',
-            '`chapters` is an array addressed by index: `/chapters/<chapter_index>/scenes/<scene_index>/units/<unit_index>/<field>` (indexes start at 0).',
+            '## Chapters, scenes and units (VBook 5)',
+            '`chapters` holds only the real sections of the text (prologue, chapters, epilogue, preface…). There is no cover chapter and no title scene: scene 0 of a chapter is the first scene of its text.',
+            'Chapters and scenes are addressed by index: `/chapters/<chapter_index>/scenes/<scene_index>/units/<unit_index>/<field>` (indexes start at 0, in the order of `chapters`). The book map below the book gives the path of every scene — take paths from it.',
+            'The name of a chapter is its field `title` (`/chapters/<i>/title`); `label` and `number_text` are the word and the number as in the book. A new name does not redraw the chapter title page — that is the editor action «Пересобрать титул».',
             'A new scene: `add /chapters/<chapter_index>/scenes/-` with the whole scene object, for example',
             '`{"scene_id": "sc-1a2b3c4d", "scene_title": "Title", "type": "narration", "participants": [], "units": [{"id": "iu-5e6f7a8b", "type": "narration", "text": "Unit text."}]}`.',
             'Ids: `sc-` / `iu-` followed by 8 lowercase hex characters, unique in the book (the server assigns them when they are missing).',
             'Unit fields: `text`, `audio` {speaker, text}, `image` {shot, prompt, negative}, `video` {action}.',
             'Use `add` to set a field that may not exist yet (`add /chapters/0/scenes/1/units/0/video/action` creates `video`); `replace` works only on an existing field.',
+            'Never create title scenes or cover chapters, scenes of type `chapter_intro` or `cover`, units of type `typography`, and never write `chapter_title` or `chapter_index` — they do not exist in VBook 5.',
             'Several changes — several operations in ONE `edit_book` call.',
             '',
-            '## Heroes (VBook 4)',
+            '## Pages (cover, title pages, epigraphs)',
+            'Typography is a page, not a chapter and not a scene: the cover (`book.cover`), the title page and the epigraph of a part (`book.structure.parts[i].title_page`, `.epigraph_page`), the title page of a chapter (`chapters[i].title_page`). The import makes them from the text — you never create them.',
+            'A page is addressed by its id: `/pages/<page_id>/<field>` (`page_id` is `pg-` + 8 hex; see the book map). A path into the stored page (`/book/cover/…`, `/chapters/<i>/title_page/…`) is read as the same page and follows the same rules.',
+            'Page fields: `text` (the text on the picture), `audio/text` (what the narrator reads), `audio/voice`, `audio` = null (the page without narration), `style`, `image/prompt`, `hold_seconds` (seconds on screen without narration; null — the default).',
+            'A new `text` or `style` without your own `image/prompt` rebuilds the picture prompt by itself.',
+            'A page is never added or removed by a patch: the cover is added and removed in the editor («Добавить обложку» / «Удалить обложку»).',
+            '',
+            '## Captions',
+            'Captions — `label` in the book map and `display_label` of chapters, scenes and pages — are made by the server in the language of the book («Глава первая — Земля», «Сцена 2», «Титул: Глава первая», «Обложка»). Use them when you name a place to the user; never number chapters or scenes yourself (the third element of `chapters` is not «Глава 3» when the book has a prologue).',
+            '`display_label` and `playback_order` are computed — never patch them.',
+            '',
+            '## Heroes',
             'Every character of the book — including the narrator — is a hero: one object in `heroes` (one file `characters/<id>.json`).',
             'A hero is addressed by its id, NEVER by an array index: `/heroes/<hero_id>/<field>`.',
             'Hero fields: `name`, `role`, `aliases` (how the author names the hero in the text), `notes` (for people only),',
@@ -135,37 +159,37 @@ module.exports = function(config, deps = {}) {
         if (bookData) {
             try {
                 const chapters = bookData.chapters || [];
-                // If chapterId is not provided, find the chapter that contains sceneId
-                // Modern lazy-book chapters carry `chapter_id`; legacy parse.js
-                // chapters carry `chapter`. Normalize so position context resolves
-                // for both formats.
-                const chIdOf = c => c.chapter_id ?? c.chapter;
-                const resolvedChapterId = chapterId || (sceneId
-                    ? chIdOf(chapters.find(c => c.scenes?.some(s => s.scene_id === sceneId)))
-                    : null);
-                if (!resolvedChapterId) { positionContext = ''; }
+                const lang = bookData.book && bookData.book.language;
+                // VBook 5: a position may be a page (chapterId '_pages', sceneId
+                // = page_id); its chapter is the owner from the playback order.
+                let order = [];
+                if (collectPlaybackOrder) { try { order = collectPlaybackOrder(bookData) || []; } catch (_) { order = []; } }
+                const item = sceneId ? order.find((it) => it.gen_scene_id === sceneId) : null;
+                const isPage = !!(item && item.kind === 'page') || chapterId === PAGES_CHAPTER;
+                const resolvedChapterId = (chapterId && chapterId !== PAGES_CHAPTER ? chapterId : null)
+                    || (item ? item.chapter_id : null)
+                    || (sceneId ? (chapters.find(c => c.scenes?.some(s => s.scene_id === sceneId)) || {}).chapter_id : null)
+                    || null;
+                if (!resolvedChapterId && !isPage) { positionContext = ''; }
                 else {
-                const ch = chapters.find(c => chIdOf(c) === resolvedChapterId);
-                const isSpecial = ch?.type === 'cover' || ch?.type === 'prologue';
-                const chTitle = ch?.chapter_title || '';
-                let chName = chapterId;
-                if (isSpecial) {
-                    chName = chTitle || ch?.type || chapterId;
-                } else if (chTitle) {
-                    chName = chTitle;
-                } else if (ch?.display_number != null) {
-                    chName = `Chapter ${ch.display_number}`;
+                const ch = resolvedChapterId ? chapters.find(c => c.chapter_id === resolvedChapterId) : null;
+                let chName = null;
+                if (ch && chapterLabels) {
+                    try { chName = chapterLabels(bookData, lang).get(ch.chapter_id) || null; } catch (_) { chName = null; }
                 }
+                if (!chName && ch) chName = (typeof ch.title === 'string' && ch.title.trim()) ? ch.title.trim() : ch.chapter_id;
 
                 let scName = '';
                 let unitDesc = '';
-                if (sceneId) {
+                if (isPage) {
+                    scName = (item && item.label) || 'Page';
+                } else if (sceneId) {
                     const scenes = ch?.scenes || [];
                     const sc = scenes.find(s => s.scene_id === sceneId);
                     const scIdx = scenes.indexOf(sc) + 1;
                     if (scIdx > 0) {
                         const titleSuffix = sc?.scene_title ? ` — ${sc.scene_title}` : '';
-                        scName = `Scene ${scIdx}${titleSuffix}`;
+                        scName = `${(item && item.label) || `Scene ${scIdx}`}${titleSuffix}`;
                     }
                     if (unitIndex != null && unitIndex >= 0) {
                         const units = sc?.units || [];
@@ -180,7 +204,7 @@ module.exports = function(config, deps = {}) {
                     }
                 }
 
-                const parts = [`Current position: ${chName}`];
+                const parts = [`Current position: ${chName || (isPage ? 'Book' : chapterId)}`];
                 if (scName) parts.push(scName);
                 if (unitDesc) parts.push(unitDesc);
                 positionContext = parts.join(' / ');
@@ -274,6 +298,40 @@ module.exports = function(config, deps = {}) {
             : 'Below is the current book JSON for reference. In this mode you cannot change the book — if the user asks for a change, tell them to switch to the Edit mode.';
     }
 
+    /**
+     * Book map (VBook 5 §5, §8): every element of the playback order with its
+     * server caption and the path the model must use — a page by id
+     * (/pages/<page_id>), a scene by its real index (no shift for a cover or
+     * title). Bounded by `max` lines. '' when the order helper is not injected.
+     */
+    function buildBookMap(bookData, max = 400) {
+        if (!bookData || !collectPlaybackOrder) return '';
+        let order = [];
+        try { order = collectPlaybackOrder(bookData, { lang: bookData.book && bookData.book.language }) || []; } catch (_) { return ''; }
+        if (order.length === 0) return '';
+        const chapters = Array.isArray(bookData.chapters) ? bookData.chapters : [];
+        const idx = new Map();
+        chapters.forEach((ch, i) => (Array.isArray(ch && ch.scenes) ? ch.scenes : []).forEach((sc, j) => {
+            if (sc && sc.scene_id) idx.set(sc.scene_id, `/chapters/${i}/scenes/${j}`);
+        }));
+        let names = null;
+        if (chapterLabels) { try { names = chapterLabels(bookData, bookData.book && bookData.book.language); } catch (_) { names = null; } }
+        const lines = ['Book map (playback order: caption — path):'];
+        let lastChapter;
+        for (const it of order.slice(0, max)) {
+            if (it.chapter_id && it.chapter_id !== lastChapter) {
+                const ci = chapters.findIndex((c) => c && c.chapter_id === it.chapter_id);
+                const name = (names && names.get(it.chapter_id)) || (ci >= 0 && chapters[ci].title) || it.chapter_id;
+                if (ci >= 0) lines.push(`- ${name} — /chapters/${ci}`);
+                lastChapter = it.chapter_id;
+            }
+            if (it.kind === 'page') lines.push(`  - ${it.label || 'Page'} — /pages/${it.page_id || it.gen_scene_id}`);
+            else lines.push(`  - ${it.label || 'Scene'} — ${idx.get(it.scene_id || it.gen_scene_id) || '?'}`);
+        }
+        if (order.length > max) lines.push(`  … ${order.length - max} more`);
+        return lines.join('\n');
+    }
+
     function buildBookContext(bookData, opts = {}) {
         if (!bookData) return '';
         const isLocked = bookData.manifest?.locked === true;
@@ -285,6 +343,8 @@ module.exports = function(config, deps = {}) {
         lines.push('```json');
         lines.push(JSON.stringify(bookData, null, 2));
         lines.push('```');
+        const map = buildBookMap(bookData);
+        if (map) { lines.push(''); lines.push(map); }
         return lines.join('\n');
     }
 
@@ -312,11 +372,15 @@ module.exports = function(config, deps = {}) {
         }
         const chapters = Array.isArray(bookData.chapters) ? bookData.chapters : [];
         lines.push(`Chapters: ${chapters.length}`);
+        // VBook 5: server captions and real paths (pages by id) — the book map;
+        // without the order helper, the stored titles with their paths.
+        const map = buildBookMap(bookData, 250);
+        if (map) { lines.push(map); return lines.join('\n'); }
         chapters.slice(0, MAX_CHAPTERS).forEach((ch, i) => {
             const scenes = Array.isArray(ch.scenes) ? ch.scenes : [];
-            lines.push(`- Chapter ${i + 1}${ch.chapter_id ? ` [${ch.chapter_id}]` : ''}${ch.title ? ` "${ch.title}"` : ''}: ${scenes.length} scene(s)`);
+            lines.push(`- ${ch.title ? `"${ch.title}"` : (ch.label || ch.type || 'chapter')}${ch.chapter_id ? ` [${ch.chapter_id}]` : ''} — /chapters/${i}: ${scenes.length} scene(s)`);
             scenes.slice(0, MAX_SCENES_PER_CHAPTER).forEach((sc, j) => {
-                lines.push(`  - Scene ${j + 1} [${sc.scene_id || '?'}]${sc.scene_title ? ` "${sc.scene_title}"` : ''} (${sc.type || 'default'})`);
+                lines.push(`  - [${sc.scene_id || '?'}]${sc.scene_title ? ` "${sc.scene_title}"` : ''} (${sc.type || 'default'}) — /chapters/${i}/scenes/${j}`);
             });
         });
         return lines.join('\n');
@@ -327,7 +391,7 @@ module.exports = function(config, deps = {}) {
         type: 'function',
         function: {
             name: 'edit_book',
-            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile). Do NOT call if the book is locked.',
+            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, pages, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile); pages (cover, title pages, epigraphs) by id: /pages/{page_id}/{field}. Do NOT call if the book is locked.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -338,7 +402,7 @@ module.exports = function(config, deps = {}) {
                             type: 'object',
                             properties: {
                                 op: { type: 'string', enum: ['replace', 'add', 'remove'], description: 'Operation type' },
-                                path: { type: 'string', description: 'JSON path like /book/title, /chapters/0/scenes/1/units/0/text, /heroes/yura/passport/clothes, /heroes/yura/behaviour/profile' },
+                                path: { type: 'string', description: 'JSON path like /book/title, /chapters/0/scenes/1/units/0/text, /pages/pg-1a2b3c4d/audio/text (a page — by its id), /heroes/yura/passport/clothes, /heroes/yura/behaviour/profile' },
                                 value: { description: 'New value (for replace/add)' },
                             },
                             required: ['op', 'path'],
@@ -590,22 +654,72 @@ module.exports = function(config, deps = {}) {
     // /heroes/<index>/… before the patches run. Refused (with a hint):
     //   - the 3.1 maps /characters, /voices, /behaviors, /behavior_rules,
     //     /mentions, /behavior;
-    //   - computed fields: /hero_issues, /scene_list, /heroes/<id>/rev;
+    //   - computed fields: /hero_issues, /scene_list, /playback_order,
+    //     /heroes/<id>/rev and any …/display_label (VBook 5 §5);
     //   - replacing or removing the whole /heroes list (a stale list would
     //     wipe the cast) and indexes /heroes/-, /heroes/<n> addressing;
     //   - removing the narrator; changing a hero's id or schema;
     //   - writing voice.reference (only the hero card pins a reference).
     // `add /heroes/<new_id>` appends a new hero (its value.id must be <new_id>).
     const LEGACY_ROOTS = ['characters', 'voices', 'behaviors', 'behavior_rules', 'mentions', 'behavior'];
-    const COMPUTED_ROOTS = ['hero_issues', 'scene_list'];
+    const COMPUTED_ROOTS = ['hero_issues', 'scene_list', 'playback_order'];
     const LEGACY_HINT = 'VBook 4 keeps every character in `heroes`: use /heroes/<hero_id>/… (for example /heroes/yura/behaviour/profile)';
+    // ── Page paths (VBOOK_FORMAT_V5 §8) ────────────────
+    // A page is addressed by id: /pages/<page_id>/<field>. The guard turns it
+    // into the real pointer (/book/cover/…, /book/structure/parts/<i>/title_page/…,
+    // /chapters/<i>/title_page/…). Editable fields only; a page is never added
+    // or removed by a patch (the cover is added by «Добавить обложку»).
+    const PAGE_EDITABLE = new Set(['text', 'style', 'image/prompt', 'audio', 'audio/text', 'audio/voice', 'hold_seconds']);
+    const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+    function pagePointer(book, pageId) {
+        if (!book) return null;
+        const b = book.book || {};
+        if (isObj(b.cover) && b.cover.page_id === pageId) return { ptr: '/book/cover', page: b.cover };
+        const parts = b.structure && Array.isArray(b.structure.parts) ? b.structure.parts : [];
+        for (let i = 0; i < parts.length; i++) {
+            for (const key of ['title_page', 'epigraph_page']) {
+                if (isObj(parts[i] && parts[i][key]) && parts[i][key].page_id === pageId) return { ptr: `/book/structure/parts/${i}/${key}`, page: parts[i][key] };
+            }
+        }
+        const chapters = Array.isArray(book.chapters) ? book.chapters : [];
+        for (let i = 0; i < chapters.length; i++) {
+            if (isObj(chapters[i] && chapters[i].title_page) && chapters[i].title_page.page_id === pageId) return { ptr: `/chapters/${i}/title_page`, page: chapters[i].title_page };
+        }
+        return null;
+    }
+    function pagePatch(book, patch, parts) {
+        const pageId = parts[2];
+        const field = parts.slice(3).join('/');
+        if (!pageId || !/^pg-[a-f0-9]{8}$/.test(pageId)) {
+            return { error: `Path ${patch.path}: pages are addressed by id — /pages/<page_id>/<field> (page_id is pg-xxxxxxxx)` };
+        }
+        if (!PAGE_EDITABLE.has(field)) {
+            return { error: `Path ${patch.path}: editable page fields are text, audio/text, audio/voice, style, image/prompt, hold_seconds` };
+        }
+        if (patch.op !== 'replace' && patch.op !== 'add') {
+            return { error: `Path ${patch.path}: a page field is replaced, not ${patch.op === 'remove' ? 'removed' : patch.op} (audio: null removes the narration)` };
+        }
+        if (field === 'audio' && patch.value !== null) {
+            return { error: `Path ${patch.path}: audio accepts only null — use /pages/${pageId}/audio/text and /audio/voice` };
+        }
+        const found = pagePointer(book, pageId);
+        if (!found) return { error: `Path ${patch.path}: no page ${pageId} in this book` };
+        if ((field === 'audio/text' || field === 'audio/voice') && !isObj(found.page.audio)) {
+            // a page without narration: audio/text brings it back with the narrator
+            if (field === 'audio/voice') return { error: `Path ${patch.path}: page ${pageId} has no narration — set /pages/${pageId}/audio/text first` };
+            return { patch: { op: 'add', path: `${found.ptr}/audio`, value: { voice: 'narrator', text: patch.value } } };
+        }
+        return { patch: { ...patch, op: 'add', path: `${found.ptr}/${field}` }, found, field };
+    }
+
     function normalizeHeroPatches(book, patches) {
         const errors = [];
         const out = [];
+        const pageEdits = new Map();
         const heroes = book && Array.isArray(book.heroes) ? book.heroes : null;
         const indexOf = (id) => (heroes ? heroes.findIndex((h) => h && h.id === id) : -1);
         const added = new Set();
-        for (const patch of Array.isArray(patches) ? patches : []) {
+        for (let patch of Array.isArray(patches) ? patches : []) {
             if (!patch || typeof patch.path !== 'string') { out.push(patch); continue; }
             const parts = patch.path.split('/');
             const root = parts[1];
@@ -613,8 +727,50 @@ module.exports = function(config, deps = {}) {
                 errors.push(`Path ${patch.path} is not part of VBook 4. ${LEGACY_HINT}`);
                 continue;
             }
-            if (COMPUTED_ROOTS.includes(root)) {
+            if (COMPUTED_ROOTS.includes(root) || parts.includes('display_label')) {
                 errors.push(`Path ${patch.path} is computed by the server and cannot be written`);
+                continue;
+            }
+            // VBook 5 §8: a page is written through /pages/<page_id>/… (the field
+            // list and the prompt rebuild live there). A path into its storage
+            // (/book/cover/…, /book/structure/parts/<i>/title_page|epigraph_page/…,
+            // /chapters/<i>/title_page/…) — what a model writes after reading the
+            // book JSON (seen on the real model, step 6 B) — is read as the same
+            // page's id path; no such page → refused with the id-path hint.
+            let pageParts = root === 'pages' ? parts : null;
+            const rawPage = (root === 'book' && (parts[2] === 'cover' || (parts[2] === 'structure' && parts[3] === 'parts' && /^(title_page|epigraph_page)$/.test(parts[5] || ''))))
+                || (root === 'chapters' && parts[3] === 'title_page');
+            if (rawPage) {
+                let pid = null; let rest = [];
+                if (root === 'book' && parts[2] === 'cover') {
+                    pid = book && book.book && book.book.cover && book.book.cover.page_id; rest = parts.slice(3);
+                } else if (root === 'chapters') {
+                    const ch = book && Array.isArray(book.chapters) ? book.chapters[Number(parts[2])] : null;
+                    pid = ch && ch.title_page && ch.title_page.page_id; rest = parts.slice(4);
+                } else {
+                    const pt = book && book.book && book.book.structure && Array.isArray(book.book.structure.parts) ? book.book.structure.parts[Number(parts[4])] : null;
+                    pid = pt && pt[parts[5]] && pt[parts[5]].page_id; rest = parts.slice(6);
+                }
+                if (!pid || rest.length === 0) {
+                    errors.push(`Path ${patch.path}: pages are addressed by id — /pages/${pid || '<page_id>'}/<field>`);
+                    continue;
+                }
+                pageParts = ['', 'pages', pid, ...rest];
+                patch = { ...patch, path: pageParts.join('/') };
+            }
+            if (pageParts) {
+                const r = pagePatch(book, patch, pageParts);
+                if (r.error) { errors.push(r.error); continue; }
+                out.push(r.patch);
+                if (r.found && (r.field === 'text' || r.field === 'style')) {
+                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    e[r.field] = patch.value;
+                    pageEdits.set(r.found.ptr, e);
+                } else if (r.found && r.field === 'image/prompt') {
+                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    e.prompt = true;
+                    pageEdits.set(r.found.ptr, e);
+                }
                 continue;
             }
             if (root !== 'heroes') { out.push(patch); continue; }
@@ -676,6 +832,20 @@ module.exports = function(config, deps = {}) {
             }
             if (idx < 0) { errors.push(`Hero ${heroId} not found (add it first: add /heroes/${heroId})`); continue; }
             out.push({ ...patch, path: `/heroes/${idx}/${rest.join('/')}` });
+        }
+        // text / style of a page changed without its own prompt → the template
+        // prompt from the new text and style (the editor page panel does the same)
+        if (pagePrompt) {
+            for (const e of pageEdits.values()) {
+                if (e.prompt) continue;
+                const pg = e.found.page;
+                const text = e.text !== undefined ? e.text : pg.text;
+                const style = e.style !== undefined ? e.style : pg.style;
+                if (typeof text !== 'string' || !text.trim()) continue;
+                try {
+                    out.push({ op: 'add', path: `${e.found.ptr}/image`, value: { ...(isObj(pg.image) ? pg.image : {}), prompt: pagePrompt(pg.kind, text, style) } });
+                } catch (_) { /* keep the stored prompt */ }
+            }
         }
         return { patches: out, errors };
     }
@@ -821,6 +991,7 @@ module.exports = function(config, deps = {}) {
         buildChatSystemPrompt,
         buildBookContext,
         buildCompactBookContext,
+        buildBookMap,
         getToolsForMode,
         parseAIResponse,
         resolvePath,

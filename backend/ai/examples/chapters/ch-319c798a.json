@@ -1,28 +1,25 @@
 {
   "chapter_id": "ch-319c798a",
-  "chapter_title": "Встреча у пруда",
-  "scenes": [
-    {
-      "scene_id": "sc-5c10f05f",
-      "scene_title": "Встреча у пруда",
-      "type": "chapter_intro",
-      "style": "soviet_book_page",
-      "audio": {
-        "voice": "narrator",
-        "full_text": "Глава первая. Встреча у пруда."
-      },
-      "units": [
-        {
-          "id": "iu-6de2005f",
-          "type": "typography",
-          "text": "Глава первая. Встреча у пруда.",
-          "image": {
-            "prompt": "full frame soviet literary title page, vertical composition, slightly aged paper texture, minimalist book design, elegant centered cyrillic typography, quiet literary atmosphere",
-            "quality": "sharp typography, clean composition, detailed paper texture"
-          }
-        }
-      ]
+  "type": "chapter",
+  "label": "Глава",
+  "number_text": "первая",
+  "title": "Встреча у пруда",
+  "header_line": "Глава первая. Встреча у пруда",
+  "title_page": {
+    "page_id": "pg-b7c2f245",
+    "kind": "chapter_title",
+    "text": "Глава первая\nВстреча у пруда",
+    "audio": {
+      "voice": "narrator",
+      "text": "Глава первая. Встреча у пруда."
     },
+    "style": "soviet_book_page",
+    "image": {
+      "prompt": "title page typography, soviet book style, vertical full-page composition, centered text layout, image quality: high detail, crisp lettering, sharp focus. text on the page: \"Глава первая\nВстреча у пруда\""
+    },
+    "hold_seconds": null
+  },
+  "scenes": [
     {
       "scene_id": "sc-63c47a84",
       "scene_title": "Разговор в парке",

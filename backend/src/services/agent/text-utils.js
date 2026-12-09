@@ -12,70 +12,8 @@ const {
     MAX_SCENES_PER_CHUNK, SCENE_TARGET_SEC, SCENE_MAX_SEC, SCENE_MIN_SEC,
 } = require('../agent-prompts');
 
-function stripStructureFromText(sourceText, structure) {
-    const lines = sourceText.split('\n');
-    const linesToRemove = new Set();
-
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line) continue;
-
-        if (structure.author && line === structure.author.trim()) {
-            linesToRemove.add(i);
-            continue;
-        }
-
-        if (structure.title && line === structure.title.trim()) {
-            linesToRemove.add(i);
-            continue;
-        }
-
-        // Part header: cut by header_line (the full line as in the book, v5
-        // step 1). `name` is the fallback for older structures, where it held
-        // only the number word ("первая") and never matched a real line.
-        let isPartLine = false;
-        for (const part of structure.parts || []) {
-            const hl = String(part.header_line || part.name || '').trim();
-            if (!hl) continue;
-            if (hl.split('\n').some(p => p.trim() && line === p.trim())) {
-                isPartLine = true;
-                break;
-            }
-            // Separate part title line ("ЧАСТЬ ПЕРВАЯ" + "ДОРОГА"), same rule as
-            // chapter titles below.
-            const partTitle = String(part.title || '').trim();
-            if (partTitle.length > 2 && line === partTitle) {
-                isPartLine = true;
-                break;
-            }
-        }
-        if (isPartLine) {
-            linesToRemove.add(i);
-            continue;
-        }
-
-        for (const ch of structure.chapters || []) {
-            const hl = (ch.header_line || '').trim();
-            if (!hl) continue;
-
-            const headerParts = hl.split('\n').map(p => p.trim()).filter(Boolean);
-            for (const part of headerParts) {
-                if (line === part) {
-                    linesToRemove.add(i);
-                    break;
-                }
-            }
-
-            const chTitle = (ch.title || '').trim();
-            if (chTitle && chTitle.length > 2 && line === chTitle && !linesToRemove.has(i)) {
-                linesToRemove.add(i);
-            }
-        }
-    }
-
-    const cleanLines = lines.filter((_, i) => !linesToRemove.has(i));
-    return cleanLines.join('\n').trim();
-}
+// stripStructureFromText removed (VBOOK_FORMAT_V5 §9): no caller; headings and
+// part lines live as pages, the source text is never cut.
 
 function splitIntoSentences(text) {
     return splitIntoSentencesWithOffsets(text).map(s => s.text);
@@ -195,7 +133,6 @@ function buildFallbackScenes(sceneText) {
 }
 
 module.exports = {
-    stripStructureFromText,
     splitIntoSentences,
     splitIntoSentencesWithOffsets,
     splitTextEvenlyByParagraphs,

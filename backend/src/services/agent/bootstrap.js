@@ -33,6 +33,33 @@ function errorProgressFields(err) {
  * Shared with /agent-status (layerConfig.getChunkSize) so the actual window
  * size the pipeline processes always matches the one the frontend displays.
  */
+
+/**
+ * The detector structure the next window follows: the previous session's
+ * window_data first (as before); without it — the analysis cache of the book
+ * (book.json.analysis.structure_map, VBOOK_FORMAT_V5 step 4b).
+ */
+function structureOfWindow(bookId, windowData) {
+    const ws = windowData && windowData.structure;
+    if (ws && ws.chapters) {
+        return {
+            chapters: ws.chapters, author: ws.author, title: ws.title, parts: ws.parts, segments: ws.segments,
+            country: ws.country || null, epoch: ws.epoch || null,
+        };
+    }
+    try {
+        const bookMeta = lazyBook.loadDraftBook(bookId).book;
+        const map = lazyBook.readStructureMap(bookMeta);
+        if (!map) return null;
+        return {
+            chapters: map.chapters, author: bookMeta.author || null, title: bookMeta.title || null,
+            parts: map.parts, segments: map.segments, country: null, epoch: null,
+        };
+    } catch (_) {
+        return null;
+    }
+}
+
 async function _readChunkSize(redis, bookId) {
     return layerConfig.getChunkSize(bookId);
 }
@@ -137,7 +164,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
         const structure = await pipelineSteps.stepAnalyzeStructure(sessionId, draft.sourceText, 0, _progress, language, { candidates });
 
         const windowInfo = pipelineRunner.getWindowText(draft.sourceText, [], [], 0, undefined, chunkSize, { chapterMap: structure.segments });
-        console.log(`[FIRST-WINDOW] currentOffset=${windowInfo.currentOffset}, chapterIndex=${windowInfo.chapterIndex}, chapterType=${windowInfo.chapterType}, chapterTitle="${windowInfo.chapterTitle}", textLen=${windowInfo.text.length}`);
+        console.log(`[FIRST-WINDOW] currentOffset=${windowInfo.currentOffset}, segmentIndex=${windowInfo.segmentIndex}, chapterType=${windowInfo.chapterType}, chapterTitle="${windowInfo.chapterTitle}", textLen=${windowInfo.text.length}`);
 
         if (structure.author || structure.title) {
             _progress({ stage: 'saving', message: `⟳ Обновляю метаданные: ${structure.title ? `«${structure.title}»` : ''} ${structure.author ? `(${structure.author})` : ''}` });
@@ -147,11 +174,9 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
                 const bookMeta = JSON.parse(fs.readFileSync(bp, 'utf8'));
                 if (structure.author) bookMeta.author = structure.author;
                 if (structure.title) bookMeta.title = structure.title;
-                if ((structure.parts && structure.parts.length > 0) || (structure.segments && structure.segments.length > 0)) {
-                    bookMeta.structure.has_prologue = !!structure.has_prologue;
-                    bookMeta.structure.has_epilogue = !!structure.has_epilogue;
-                    if (structure.parts) bookMeta.structure.parts = structure.parts;
-                }
+                // VBook 5: structure.parts (part_id, title / epigraph pages) and the
+                // cover are written by createFromAnalysis; has_prologue / has_epilogue
+                // are gone (VBOOK_FORMAT_V5 §4.3).
                 fs.writeFileSync(bp, JSON.stringify(bookMeta, null, 2));
                 console.log(`[AGENT] Book metadata updated: author=${structure.author}, title=${structure.title}`);
             }
@@ -185,7 +210,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             promptProfiles: profileOverride.resolvePromptProfiles(),
             analysisMode: analysisConfig.analysis_mode,
             analysisParallelism: analysisConfig.analysis_parallelism,
-            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure.segments, chapterIndex: windowInfo.chapterIndex, country: structure.country, epoch: structure.epoch, title: structure.title, author: structure.author }),
+            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure.segments, segmentIndex: windowInfo.segmentIndex, country: structure.country, epoch: structure.epoch, title: structure.title, author: structure.author }),
         });
 
         if (result.scenes.length === 0) {
@@ -206,7 +231,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
         const windowData = {
             window_index: 0,
             chapter_title: windowInfo.chapterTitle,
-            chapter_index: windowInfo.chapterIndex,
+            segment_index: windowInfo.segmentIndex,
             total_scenes: result.allScenes.length,
             created_scenes: result.scenes.length,
             cached_scenes: extraScenes,
@@ -244,6 +269,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             imaginedPassportsCache: result.imaginedPassportsCache,
             imaginedPassports: result.imaginedPassports === true,
             chapterTitle: chapterTitle,
+            segmentIndex: windowInfo.segmentIndex,
             maxScenes: chunkSize,
             structure: structure,
         });
@@ -513,17 +539,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             }
         );
 
-        const structure = (windowData?.structure && windowData.structure.chapters) ? {
-            chapters: windowData.structure.chapters,
-            author: windowData.structure.author,
-            title: windowData.structure.title,
-            has_prologue: windowData.structure.has_prologue,
-            has_epilogue: windowData.structure.has_epilogue,
-            parts: windowData.structure.parts,
-            segments: windowData.structure.segments,
-            country: windowData.structure.country || null,
-            epoch: windowData.structure.epoch || null,
-        } : null;
+        const structure = structureOfWindow(bookId, windowData);
 
         const bookResult = lazyBook.appendToBook(bookId, {
             characters: result.characters,
@@ -533,7 +549,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             imaginedPassports: cachedAnalysisConfig.imagined_passports === true && !!(draft && draft.sourceText),
             maxScenes: chunkSize,
             chapterTitle: windowData?.chapter_title || null,
-            chapterIndex: windowData?.chapter_index || 0,
+            segmentIndex: windowData?.segment_index || 0,
             structure: structure,
         });
 
@@ -604,17 +620,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 
     // Restore the AI-refined chapter map from the previous window so windows
     // keep following the same boundaries (v2 structure architecture).
-    const structure = (windowData?.structure && windowData.structure.chapters) ? {
-        chapters: windowData.structure.chapters,
-        author: windowData.structure.author,
-        title: windowData.structure.title,
-        has_prologue: windowData.structure.has_prologue,
-        has_epilogue: windowData.structure.has_epilogue,
-        parts: windowData.structure.parts,
-        segments: windowData.structure.segments,
-        country: windowData.structure.country || null,
-        epoch: windowData.structure.epoch || null,
-    } : null;
+    const structure = structureOfWindow(bookId, windowData);
 
     const windowInfo = pipelineRunner.getWindowText(draft.sourceText, existingChars, existingLocs, 1, currentOffset, chunkSize, { chapterMap: structure?.segments });
 
@@ -682,7 +688,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
         }
 
         const nextWindowIndex = (windowData?.window_index || 0) + 1;
-        const nextChapterIndex = windowInfo.chapterIndex;
+        const nextSegmentIndex = windowInfo.segmentIndex;
 
         const analysisConfig = await _readAnalysisConfig(redis, bookId);
     console.log(`[AGENT] bootstrapNextWindow: analysis_mode=${analysisConfig.analysis_mode}, parallelism=${analysisConfig.analysis_parallelism} for book ${bookId}`);
@@ -701,7 +707,7 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             promptProfiles: profileOverride.resolvePromptProfiles(),
             analysisMode: analysisConfig.analysis_mode,
             analysisParallelism: analysisConfig.analysis_parallelism,
-            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure?.segments, chapterIndex: windowInfo.chapterIndex, country: structure?.country, epoch: structure?.epoch }),
+            imaginedPassports: pipelineRunner.imaginedPassportsContext(draft, analysisConfig.imagined_passports, { chapterMap: structure?.segments, segmentIndex: windowInfo.segmentIndex, country: structure?.country, epoch: structure?.epoch }),
         });
 
         const extraScenes = result.extraScenes || [];
@@ -736,14 +742,14 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             imaginedPassports: result.imaginedPassports === true,
             maxScenes: chunkSize,
             chapterTitle: windowInfo.chapterTitle || null,
-            chapterIndex: nextChapterIndex,
+            segmentIndex: nextSegmentIndex,
             structure: structure,
         });
 
         const updatedWindowData = {
             window_index: nextWindowIndex,
             chapter_title: windowInfo.chapterTitle,
-            chapter_index: nextChapterIndex,
+            segment_index: nextSegmentIndex,
             total_scenes: result.allScenes.length,
             created_scenes: (windowData?.created_scenes || 0) + result.scenes.length,
             cached_scenes: extraScenes,
@@ -818,4 +824,6 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 module.exports = {
     bootstrapWithAgent,
     bootstrapNextWindow,
+    // test seam: the structure the next window follows (step 4b)
+    _structureOfWindow: structureOfWindow,
 };

@@ -481,16 +481,76 @@ async function mergeSceneVideoGroups(redis, buildId, bookId, chapterId, sceneId,
     }
 }
 
-/** Export build: merge the SOURCE group clips (_gN.mp4) into a single book
- *  video — NOT the playback-profile merged scene files, so the export keeps
- *  the pipeline's SOURCE/master quality (SOURCE_VIDEO_BITRATE_KBPS). Per scene
- *  the groups are aligned (profile-driven frameAlignment trim), concat'd, then
- *  re-encoded at SOURCE bitrate to force keyframes at unit boundaries (the
- *  re-encode also guarantees faststart in every scene segment). Single-group
- *  scenes get the same treatment so the book timeline matches audio exactly.
- *  Used by the export route; the Player keeps using the lightweight scene
- *  merges. */
-async function mergeBookVideosFromSources(redis, bookId, buildId, scenes) {
+/** width / height / fps of the first video stream (the frame profile of the book export). */
+function probeVideoFormat(filePath) {
+    return new Promise(resolve => {
+        const proc = spawn('ffprobe', [
+            '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=width,height,r_frame_rate', '-of', 'json', filePath,
+        ], { stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        proc.stdout.on('data', d => { out += d.toString(); });
+        proc.on('error', () => resolve(null));
+        proc.on('close', () => {
+            try {
+                const st = (JSON.parse(out).streams || [])[0];
+                if (!st || !(st.width > 0) || !(st.height > 0)) return resolve(null);
+                const [n, dd] = String(st.r_frame_rate || '').split('/').map(Number);
+                const fps = n > 0 && dd > 0 ? n / dd : ALIGN_FPS;
+                resolve({ width: st.width, height: st.height, fps, fpsExpr: n > 0 && dd > 0 ? `${n}/${dd}` : String(ALIGN_FPS) });
+            } catch (_) { resolve(null); }
+        });
+    });
+}
+
+/**
+ * A still clip of `seconds` in the export frame profile (VBook 5 §6.3): the
+ * page picture letterboxed into the frame, or a black frame (picture = null).
+ * Exactly round(seconds × fps) frames, SOURCE bitrate, no audio track.
+ */
+async function makeStillClip(picture, seconds, fmt, outPath) {
+    const frames = Math.max(1, Math.round(seconds * fmt.fps));
+    const size = `${fmt.width}x${fmt.height}`;
+    const input = picture
+        ? ['-loop', '1', '-framerate', fmt.fpsExpr, '-i', picture]
+        : ['-f', 'lavfi', '-i', `color=c=black:s=${size}:r=${fmt.fpsExpr}`];
+    const vf = picture
+        ? `scale=${fmt.width}:${fmt.height}:force_original_aspect_ratio=decrease,pad=${fmt.width}:${fmt.height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p`
+        : 'setsar=1,format=yuv420p';
+    await runFFmpeg([
+        '-y', ...input,
+        '-vf', vf, '-r', fmt.fpsExpr, '-frames:v', String(frames),
+        ...profileVideoEncodeArgs(config.SOURCE_VIDEO_BITRATE_KBPS),
+        '-an', '-movflags', '+faststart', outPath, '-loglevel', 'error',
+    ]);
+    return outPath;
+}
+
+/** The video source of one scene: its group clips (_gN.mp4) or the playback file; null when none. */
+function sceneVideoSource(buildId, bookId, chapterId, sceneId) {
+    const groups = findSceneVideoGroups(buildId, bookId, chapterId, sceneId);
+    if (groups.length) return { groups, playback: null, probe: groups[0] };
+    const playback = getOutputPath(buildId, artifactNaming.sceneVideoName(bookId, chapterId, sceneId));
+    if (fs.existsSync(playback)) return { groups: [], playback, probe: playback };
+    return null;
+}
+
+/** Export build: merge the book video in PLAYBACK ORDER (VBook 5 §6.3,
+ *  services/book-timeline) — the same layout as the merged mp3:
+ *    page                      → its picture for D seconds (no picture → black frame);
+ *    scene with video          → the SOURCE group clips (_gN.mp4), as before;
+ *    scene with audio, no video→ black frame for D (logged);
+ *    scene without audio       → skipped on both tracks.
+ *  Scenes use the SOURCE group clips — NOT the playback-profile merged scene
+ *  files, so the export keeps the pipeline's SOURCE/master quality
+ *  (SOURCE_VIDEO_BITRATE_KBPS). Per scene the groups are aligned
+ *  (profile-driven frameAlignment trim), concat'd, then re-encoded at SOURCE
+ *  bitrate to force keyframes at unit boundaries (the re-encode also
+ *  guarantees faststart in every scene segment). The still clips are encoded
+ *  in the frame profile of the first scene video (size, fps). No scene video
+ *  at all → null (nothing to export, as before). Used by the export route;
+ *  the Player keeps using the lightweight scene merges. */
+async function mergeBookVideosFromSources(redis, bookId, buildId, entries, opts = {}) {
     const lockKey = `animastor:video-book-merge-lock:${bookId}`;
     const lock = await redis.set(lockKey, buildId, 'NX', 'EX', 600);
     if (!lock) {
@@ -500,24 +560,59 @@ async function mergeBookVideosFromSources(redis, bookId, buildId, scenes) {
     try {
         const finalPath = getOutputPath(buildId, artifactNaming.bookVideoName(bookId));
         const tempPath = finalPath + '.book.mp4';
-        const sceneVideos = [];
+        const parts = [];
         const temps = [];
         // Profile-driven alignment for the export path: resolve once for the
         // whole book (all scenes use the same video model).
         const videoMeta = resolveVideoProfileMeta();
         try {
-            for (const scene of scenes) {
-                const groups = findSceneVideoGroups(buildId, bookId, scene.chapter_id, scene.scene_id);
-                if (groups.length === 0) {
+            const timeline = require('../services/book-timeline');
+            const { items } = await timeline.buildBookTimeline({
+                entries, buildId, bookId,
+                readiness: opts.readiness,
+                holdDefault: opts.holdDefault,
+                warn,
+            });
+            const sources = new Map();
+            let fmt = null;
+            for (const it of items) {
+                // step 4c: only a READY scene video (readiness) is a source; else black frame
+                if (it.kind !== 'scene' || !it.video_ready) continue;
+                const src = sceneVideoSource(buildId, bookId, it.chapter_id, it.scene_id);
+                sources.set(it.scene_id + '\u0000' + it.chapter_id, src);
+                if (src && !fmt) fmt = await probeVideoFormat(src.probe);
+            }
+            if (!fmt) {
+                log(`No source videos to export for book ${bookId}`);
+                return null;
+            }
+            const stillPath = (it, what) => getOutputPath(buildId, `${artifactNaming.scenePrefix(bookId, it.chapter_id, it.scene_id)}.${what}.export.mp4`);
+
+            for (const it of items) {
+                if (it.kind === 'page') {
+                    const clip = stillPath(it, 'page');
+                    await makeStillClip(it.image, it.duration, fmt, clip);
+                    if (!it.image) log(`Export: page ${it.scene_id} has no picture — black frame ${it.duration.toFixed(3)} s`);
+                    temps.push(clip);
+                    parts.push(clip);
+                    continue;
+                }
+                const src = sources.get(it.scene_id + '\u0000' + it.chapter_id);
+                if (!src) {
+                    const clip = stillPath(it, 'black');
+                    await makeStillClip(null, it.duration, fmt, clip);
+                    log(`Export: scene ${it.chapter_id}/${it.scene_id} has audio but no video — black frame ${it.duration.toFixed(3)} s`);
+                    temps.push(clip);
+                    parts.push(clip);
+                    continue;
+                }
+                if (!src.groups.length) {
                     // Fallback: no source clips for this scene (prebuilt/demo
                     // books without _gN.mp4) — use the Player's merged scene
                     // file so the export doesn't 404. Quality is the playback
                     // profile, not master — better than no export at all.
-                    const scenePlayback = getOutputPath(buildId, artifactNaming.sceneVideoName(bookId, scene.chapter_id, scene.scene_id));
-                    if (fs.existsSync(scenePlayback)) {
-                        log(`Export fallback: ${bookId}/${scene.chapter_id}/${scene.scene_id} has no sources — using playback file`);
-                        sceneVideos.push(scenePlayback);
-                    }
+                    log(`Export fallback: ${bookId}/${it.chapter_id}/${it.scene_id} has no sources — using playback file`);
+                    parts.push(src.playback);
                     continue;
                 }
                 // Profile-driven alignment: trim group clips to exact audio frame counts
@@ -525,9 +620,9 @@ async function mergeBookVideosFromSources(redis, bookId, buildId, scenes) {
                 // profile requires it). Single-group scenes flow through the
                 // same path so the exported book timeline matches audio exactly.
                 const aligned = await alignGroupClips(
-                    groups, buildId, bookId, scene.chapter_id, scene.scene_id, videoMeta
+                    src.groups, buildId, bookId, it.chapter_id, it.scene_id, videoMeta
                 );
-                const sceneTemp = getOutputPath(buildId, `${artifactNaming.sceneVideoName(bookId, scene.chapter_id, scene.scene_id)}.src.mp4`);
+                const sceneTemp = getOutputPath(buildId, `${artifactNaming.sceneVideoName(bookId, it.chapter_id, it.scene_id)}.src.mp4`);
                 const merged = await concatVideos(aligned, sceneTemp);
                 if (!merged) continue;
 
@@ -535,7 +630,7 @@ async function mergeBookVideosFromSources(redis, bookId, buildId, scenes) {
                 // (SOURCE bitrate — export quality, not playback).
                 if (videoMeta?.requiresKeyframeForcing !== false) {
                     await forceKeyframesAtUnitBoundaries(
-                        sceneTemp, buildId, bookId, scene.chapter_id, scene.scene_id,
+                        sceneTemp, buildId, bookId, it.chapter_id, it.scene_id,
                         null, config.SOURCE_VIDEO_BITRATE_KBPS
                     );
                 }
@@ -548,23 +643,22 @@ async function mergeBookVideosFromSources(redis, bookId, buildId, scenes) {
                 }
 
                 temps.push(sceneTemp);
-                sceneVideos.push(sceneTemp);
+                parts.push(sceneTemp);
             }
 
-            if (sceneVideos.length === 0) {
+            if (parts.length === 0) {
                 log(`No source videos to export for book ${bookId}`);
                 return null;
             }
 
-            if (sceneVideos.length === 1) {
-                // Single scene — still produce the final file at source quality.
-                fs.copyFileSync(sceneVideos[0], tempPath);
+            if (parts.length === 1) {
+                fs.copyFileSync(parts[0], tempPath);
             } else {
-                const result = await concatVideos(sceneVideos, tempPath);
+                const result = await concatVideos(parts, tempPath);
                 if (!result) return null;
             }
             fs.renameSync(tempPath, finalPath);
-            log(`Book merge from SOURCES complete: ${bookId} → ${path.basename(finalPath)}`);
+            log(`Book merge from SOURCES complete: ${bookId} → ${path.basename(finalPath)} (${items.length} elements, ${timeline.timelineSeconds(items).toFixed(3)} s planned)`);
             return finalPath;
         } finally {
             for (const t of temps) { try { fs.unlinkSync(t); } catch {} }
@@ -661,6 +755,8 @@ module.exports = {
     mergeSceneVideoGroups,
     mergeBookVideos,
     mergeBookVideosFromSources,
+    makeStillClip,
+    probeVideoFormat,
     concatVideos,
     muxVideoAudio,
     encodePlaybackProfile,

@@ -78,19 +78,19 @@ function writeBook(booksDir, bookId, { heroes = [NARRATOR(), YURA(), SVETA()], e
     const dir = path.join(booksDir, bookId);
     fs.mkdirSync(path.join(dir, 'chapters'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'characters'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ book_id: bookId, vbook_version: 4, build_id: `build_${bookId}`, state: 'BOOTSTRAPPED' }, null, 2));
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ book_id: bookId, vbook_version: 5, build_id: `build_${bookId}`, state: 'BOOTSTRAPPED' }, null, 2));
     fs.writeFileSync(path.join(dir, 'book.json'), JSON.stringify({ book_id: bookId, title: 'Hero Book', language: 'ru', structure: { chapters_order: [`${CH1}.json`, `${CH2}.json`], characters_order: ['narrator', 'yura', 'sveta'] } }, null, 2));
     fs.writeFileSync(path.join(dir, 'behaviour.json'), JSON.stringify({ schema: 'animastor.behaviour-globals/1', defaults: { max_per_scene: 2 }, rules: [{ id: 'global.sigh', when: { emotion: ['sad'] }, then: { action: 'sighs' } }] }, null, 2));
     const unit = (id, text) => ({ id, type: 'narration', text, image: { prompt: text } });
     fs.writeFileSync(path.join(dir, 'chapters', `${CH1}.json`), JSON.stringify({
-        chapter_id: CH1, chapter_title: 'One', type: 'chapter',
+        chapter_id: CH1, title: 'One', type: 'chapter',
         scenes: [
             { scene_id: 'sc-00000001', type: 'narration', participants: ['yura', 'sveta'], location: { id: 'street' }, audio: { voice: 'narrator', full_text: 'A.' }, units: [unit('iu-00000001', 'A.')] },
             { scene_id: 'sc-00000002', type: 'narration', participants: ['yura'], location: { id: 'street' }, audio: { voice: 'narrator', full_text: 'B.' }, units: [unit('iu-00000002', 'B.')] },
         ],
     }, null, 2));
     fs.writeFileSync(path.join(dir, 'chapters', `${CH2}.json`), JSON.stringify({
-        chapter_id: CH2, chapter_title: 'Two', type: 'chapter',
+        chapter_id: CH2, title: 'Two', type: 'chapter',
         scenes: [{ scene_id: 'sc-00000003', type: 'narration', participants: ['sveta'], location: { id: 'street' }, audio: { voice: 'narrator', full_text: 'C.' }, units: [unit('iu-00000003', 'C.')] }],
     }, null, 2));
     fs.writeFileSync(path.join(dir, 'locations.json'), JSON.stringify({ street: { description: 'street' } }, null, 2));
@@ -103,7 +103,7 @@ function writeBook(booksDir, bookId, { heroes = [NARRATOR(), YURA(), SVETA()], e
  * Start a server with the editor registrars. Returns helpers; `calls` records
  * the dirty fan-out (bumpSceneVersions).
  */
-async function startHeroServer() {
+async function startHeroServer({ ports = {} } = {}) {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'hero-api-'));
     const booksDir = path.join(sandbox, 'books');
     const outputDir = path.join(sandbox, 'output');
@@ -129,6 +129,7 @@ async function startHeroServer() {
             resolveOwnership: async () => 'ws',
             rollbackOwnership: async () => {},
             outputRoot: outputDir,
+            ...ports, // 0.9.0: persist / layerConfig (v5-step4c.test.js)
         },
         utils: { log: () => {} },
     };

@@ -155,16 +155,12 @@ describe('Parser Core purity: parser.js has no persistence/state imports', () =>
 });
 
 // ── Guard 7: parse.js (Book Writer) is NOT part of Parser Core ──────────────
+// VBook 5 (VBOOK_FORMAT_V5 §9): the lazy-parse Book Writer is deleted outright.
 describe('Parser Core boundary: parse.js (Book Writer) is excluded', () => {
-    it('parse.js is not in the Parser Core file set', () => {
+    it('parse.js is not in the Parser Core file set and no longer exists (VBook 5)', () => {
         const parseJsPath = path.join(REPO_ROOT, 'packages/animastor-vbook-runtime/src/lazy-book/parse.js');
         expect(PARSER_CORE_FILES).to.not.include(parseJsPath);
-    });
-
-    it('parse.js imports fs (confirming it is NOT pure parser)', () => {
-        const parseJsPath = path.join(REPO_ROOT, 'packages/animastor-vbook-runtime/src/lazy-book/parse.js');
-        const src = readSource(parseJsPath);
-        expect(src).to.include("require('fs')", 'parse.js uses fs (Book Writer, not Parser Core)');
+        expect(fs.existsSync(parseJsPath)).to.equal(false);
     });
 });
 

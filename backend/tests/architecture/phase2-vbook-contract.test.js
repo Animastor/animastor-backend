@@ -82,12 +82,12 @@ describe('architecture: VBook manifest contract', () => {
         expect(v).to.include('book.json');
         expect(v).to.include('bible.json');
         expect(v).to.include('locations.json');
-        // VBook 4: one file per hero + behaviour.json; the 3.1 files are named
+        // VBook 4/5: one file per hero + behaviour.json; the 3.1 files are named
         // only to be refused.
         expect(v).to.include('behaviour.json');
         expect(v).to.include('characters/');
         expect(v).to.include('validateCharacterFile');
-        expect(v).to.include('not a VBook 4 file');
+        expect(v).to.include('not a VBook 5 file');
         // Validator enforces chapter scene.participants shape (the field that
         // historically broke canonical state via model hallucination).
         expect(v).to.include('participants');

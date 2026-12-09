@@ -19,7 +19,7 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
 const fs = require('fs');
 
 module.exports = function(app, redis, deps) {
-    const { config, book, utils, getChunk } = deps;
+    const { config, book, utils, readiness } = deps;
     const { log } = utils;
     const OUTPUT_DIR = config.OUTPUT_DIR;
 
@@ -36,8 +36,12 @@ module.exports = function(app, redis, deps) {
             let files = [];
             try { files = fs.readdirSync(dir).filter(f => f.startsWith(artifactNaming.scenePrefix(bookId, chapterId, sceneId))); } catch (_) {}
 
-            const chunkId = artifactNaming.sceneChunkAudioName(bookId, chapterId, sceneId, 1).replace(/\.mp3$/, '');
-            const chunk = await getChunk(chunkId);
+            // VBook 5 step 4c: the readiness answer of the element (no Redis chunk record)
+            let state = null;
+            try {
+                const view = readiness ? await readiness.forBook(bookId) : null;
+                state = view ? await view.item(chapterId, sceneId) : null;
+            } catch (_) { state = null; }
 
             const sceneBook = book.loadBook(bookId);
             let sceneData = null;
@@ -54,7 +58,7 @@ module.exports = function(app, redis, deps) {
 
             res.json({
                 book_id: bookId, chapter_id: chapterId, scene_id: sceneId, build_id: buildId,
-                files, chunk, scene_data: sceneData,
+                files, readiness: state, scene_data: sceneData,
             });
         } catch (err) {
             res.status(500).json({ error: err.message });

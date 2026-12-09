@@ -186,7 +186,7 @@ describe('voice port (VOICE_REFERENCES.md) on VBook 4 storage', () => {
 
     it('bundle validator checks the voice fields and the reference link of a hero', () => {
         const base = {
-            manifest: { book_id: 'b', vbook_version: 4 }, book: { structure: { chapters_order: [] } },
+            manifest: { book_id: 'b', vbook_version: 5 }, book: { structure: { chapters_order: [] } },
             locations: {}, behaviour: { schema: 'animastor.behaviour-globals/1', rules: [] },
         };
         const ok = validateBundleObject({ ...base, heroes: [hero('anna', { timbre: 't', manner: '', timbre_source: 'user', reference: ref() })] });
@@ -195,6 +195,6 @@ describe('voice port (VOICE_REFERENCES.md) on VBook 4 storage', () => {
         expect(bad.errors.join('\n')).to.match(/voice\.timbre: must be a string/)
             .and.match(/voice\.reference\.source/).and.match(/must be the hero id "anna"/);
         const legacy = validateBundleObject({ ...base, heroes: [], voices: { anna: { timbre: 't' } } });
-        expect(legacy.errors.join('\n')).to.match(/voices: not part of VBook 4/);
+        expect(legacy.errors.join('\n')).to.match(/voices: not part of VBook 5/);
     });
 });

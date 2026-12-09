@@ -10,7 +10,9 @@
 //
 // Contract (every member is required — see assertAssistantPorts):
 //   loadBook(bookId)                → canonical||draft book read (lazy mode)
-//   persistBook(bookId, bundle)     → ONE save semantics: full bundle save
+//   persistBook(bookId, bundle)     → ONE save semantics (0.5.0: may return a
+//                                     Promise — awaited; the host saves through
+//                                     its book-persist): full bundle save
 //                                     when chapters are intact; targeted
 //                                     per-file save (chapters skipped) on a
 //                                     corrupted zero-chapter load

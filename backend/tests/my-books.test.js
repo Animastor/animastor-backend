@@ -96,7 +96,7 @@ describe('«Мои книги»', () => {
                 hasGeneratedContent: (id) => id === 'fresh_opened',
             });
             expect(books.map((b) => b.book_id)).to.deep.equal(['fresh_opened', 'old_opened', 'new_never']);
-            expect(books[0]).to.include({ last_opened_at: 1795300000000, vbook_version: 4, has_generated_content: true });
+            expect(books[0]).to.include({ last_opened_at: 1795300000000, vbook_version: 5, has_generated_content: true });
             expect(books[1]).to.include({ last_opened_at: 1795200000000, has_generated_content: false });
             expect(books[2]).to.include({ last_opened_at: null, updated_at_ms: Date.parse('2026-11-20T00:00:00Z') });
             // updated_at keeps its source shape for older clients
@@ -118,7 +118,7 @@ describe('«Мои книги»', () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-blank-'));
             try {
                 const created = '2026-11-24T14:38:10.619Z';
-                fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ vbook_version: 4, book_id: 'blank', build_id: 'manual_blank', created_at: created }));
+                fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ vbook_version: 5, book_id: 'blank', build_id: 'manual_blank', created_at: created }));
                 const d = deps({
                     owned: [{ book_id: 'blank', workspace_id: ws, last_opened_at: null }],
                     statuses: { blank: { title: 'Blank', state: null, updatedAt: undefined } },
@@ -183,7 +183,7 @@ describe('«Мои книги»', () => {
             out = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-cache-out-'));
             booksDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-cache-books-'));
             // book text (VBook 4 layout) — must survive
-            touch(path.join(booksDir, bookId, 'manifest.json'), '{"vbook_version":4}');
+            touch(path.join(booksDir, bookId, 'manifest.json'), '{"vbook_version":5}');
             touch(path.join(booksDir, bookId, 'book.json'), '{"title":"T"}');
             touch(path.join(booksDir, bookId, 'chapters', 'ch-1.json'), '{"scenes":[]}');
             // voice references — must survive
@@ -197,14 +197,11 @@ describe('«Мои книги»', () => {
                 redis: {},
                 config: { OUTPUT_DIR: out, BOOKS_DIR: booksDir },
                 storage: { postgres: { query: async (sql) => { pgDeleted.push(sql.split(' ')[2]); return { rowCount: 0 }; } } },
-                path, fs,
-                getAllChunks: async () => [],
-                getChunk: async () => null,
                 cleanBookRedisKeys: async () => ({ deleted: 0 }),
                 purgeAssistantForBook: async () => {},
                 orchV2: { cancelBook: async () => ({ commands_cancelled: 0, jobs_cancelled: 0 }) },
-                // the v4 build dir is named by manifest.build_id — no Redis chunk names it
-                getBookManifest: (id) => (id === bookId ? { vbook_version: 4, build_id: build } : null),
+                // the build dir is named by manifest.build_id (no Redis chunk records since v5 step 4c)
+                getBookManifest: (id) => (id === bookId ? { vbook_version: 5, build_id: build } : null),
                 log: () => {},
             });
             server = app.listen(0);
@@ -286,7 +283,7 @@ describe('«Мои книги»', () => {
 
         function writeBook(id, buildId) {
             fs.mkdirSync(path.join(booksDir, id), { recursive: true });
-            fs.writeFileSync(path.join(booksDir, id, 'manifest.json'), JSON.stringify({ vbook_version: 4, book_id: id, build_id: buildId }));
+            fs.writeFileSync(path.join(booksDir, id, 'manifest.json'), JSON.stringify({ vbook_version: 5, book_id: id, build_id: buildId }));
             return { manifest: { book_id: id, build_id: buildId }, chapters: [] };
         }
         function writeArtifact(buildId, name, data = 'x') {
@@ -362,7 +359,7 @@ describe('«Мои книги»', () => {
         it('a book without a build id in its manifest: its files in default/ go, default/ and voices/ stay', async () => {
             const A = 'mb_nobid_a';
             fs.mkdirSync(path.join(booksDir, A), { recursive: true });
-            fs.writeFileSync(path.join(booksDir, A, 'manifest.json'), JSON.stringify({ vbook_version: 4, book_id: A }));
+            fs.writeFileSync(path.join(booksDir, A, 'manifest.json'), JSON.stringify({ vbook_version: 5, book_id: A }));
             const bundles = { [A]: { manifest: { book_id: A }, chapters: [] } };
             const mine = writeArtifact('default', `${A}_ch-1_sc-1.mp3`);
             const voice = writeArtifact('default', 'voices/narrator.wav');
@@ -471,7 +468,7 @@ describe('«Мои книги»', () => {
             expect(books[0].last_opened_at).to.be.a('number');
             expect(books[1].last_opened_at).to.equal(null);
             for (const b of books) {
-                expect(b).to.have.property('vbook_version', 4);
+                expect(b).to.have.property('vbook_version', 5);
                 expect(b).to.have.property('has_generated_content');
             }
             expect(books.map((b) => b.book_id)).to.not.include(bobBook);

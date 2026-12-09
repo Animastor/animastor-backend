@@ -16,7 +16,8 @@ const Ajv2020 = require('ajv/dist/2020');
 const { validateCharacterFile, validateBehaviourGlobals, validateBundleObject } = require('../src/bundle-validator.cjs');
 
 const SCHEMA_PATH = path.join(__dirname, '..', 'schemas', 'character-1.schema.json');
-const BUNDLE_SCHEMA_PATH = path.join(__dirname, '..', 'schemas', 'vbook-bundle-4.schema.json');
+const BUNDLE_SCHEMA_PATH = path.join(__dirname, '..', 'schemas', 'vbook-bundle-5.schema.json');
+const PAGE_SCHEMA_PATH = path.join(__dirname, '..', 'schemas', 'vbook-page-5.schema.json');
 const EXAMPLES_DIR = path.join(__dirname, 'fixtures', 'character-examples');
 const DOCS_ROOT = process.env.ANIMASTOR_DOCS_ROOT || path.resolve(__dirname, '../../../../animastor-docs');
 const DOCS_SCHEMAS = path.join(DOCS_ROOT, 'architecture', 'schemas');
@@ -37,6 +38,7 @@ const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 const bundleSchema = JSON.parse(fs.readFileSync(BUNDLE_SCHEMA_PATH, 'utf8'));
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 ajv.addSchema(schema);
+ajv.addSchema(JSON.parse(fs.readFileSync(PAGE_SCHEMA_PATH, 'utf8')));
 const schemaAccepts = ajv.compile(schema);
 const bundleSchemaAccepts = ajv.compile(bundleSchema);
 const globalsAccepts = ajv.compile({ $ref: `${bundleSchema.$id}#/$defs/behaviourGlobals` });
@@ -348,10 +350,10 @@ describe('validateBehaviourGlobals (behaviour.json, §6.3)', () => {
     });
 });
 
-describe('vbook-bundle-4 schema ↔ validateBundleObject', () => {
+describe('vbook-bundle-5 schema ↔ validateBundleObject', () => {
     const CH = { chapter_id: 'ch-aaaaaa', scenes: [{ scene_id: 'sc-aaaaaa', participants: ['yura'] }] };
     const bundle = () => ({
-        manifest: { book_id: 'b1', vbook_version: 4 },
+        manifest: { book_id: 'b1', vbook_version: 5 },
         book: { structure: { chapters_order: ['ch-aaaaaa.json'], characters_order: ['narrator', 'yura'] } },
         locations: {},
         behaviour: { schema: 'animastor.behaviour-globals/1', rules: [] },

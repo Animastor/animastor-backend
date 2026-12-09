@@ -34,7 +34,7 @@ const ORIG_BOOKS_DIR = config.BOOKS_DIR;
 
 function makeFixtureBook(overrides = {}) {
     return {
-        manifest: { book_id: 'test-part', vbook_version: 4, state: 'BOOTSTRAPPED' },
+        manifest: { book_id: 'test-part', vbook_version: 5, state: 'BOOTSTRAPPED' },
         book: { book_id: 'test-part', title: 'Participants Test', structure: { chapters_order: [] } },
         bible: {},
         locations: {},
@@ -140,7 +140,7 @@ describe('Scene Participants doctrine — normalization + validation', () => {
         try {
             // Fix corrupted value on disk first: unwrap {"item": ...} via the
             // normalized engine result, then save.
-            const book = makeFixtureBook({ manifest: { book_id: bookId, vbook_version: 4, state: 'BOOTSTRAPPED' }, book: { book_id: bookId, title: 'Participants Test', structure: { chapters_order: [] } } });
+            const book = makeFixtureBook({ manifest: { book_id: bookId, vbook_version: 5, state: 'BOOTSTRAPPED' }, book: { book_id: bookId, title: 'Participants Test', structure: { chapters_order: [] } } });
             const fixed = chatEngine.applyPatchesValidated(book, []).result;
             expect(fixed).to.not.be.null;
             bookModule.saveBookBundle(fixed);

@@ -16,6 +16,7 @@ const sd = require('@animastor/ai-analysis/tasks/structure-detector-deterministi
 const sa = require('@animastor/ai-analysis/tasks/structure-analyzer');
 const parser = require('@animastor/parser');
 const chapterUtils = require('../src/book/lazy-book/chapter-utils');
+const pages = require('@animastor/vbook-runtime/pages');
 const lazyBook = require('../src/book/lazy-book');
 const pipelineRunner = require('../src/services/agent/pipeline-runner');
 const textUtils = require('../src/services/agent/text-utils');
@@ -245,10 +246,9 @@ describe('structure-detector (v2)', () => {
             expect(chapters[1].title).to.equal('ПОНТИЙ ПИЛАТ');
             expect(chapters[0].headerLine).to.equal('Глава 1');
             expect(chapters[1].headerLine).to.equal('Глава 2');
-            // The intro unit text built from the merged map must NOT be "Глава 1\n1".
-            const intro = chapterUtils.buildSegmentIntro(
-                sa.mapToStructureChapters(map)[0], 'ru');
-            expect(intro.text).to.equal('Глава 1\nНИКОГДА НЕ РАЗГОВАРИВАЙТЕ С НЕИЗВЕСТНЫМИ');
+            // The title page built from the merged map must NOT be "Глава 1\n1" (VBook 5 page).
+            const page = pages.buildChapterTitlePage(sa.mapToStructureChapters(map)[0]);
+            expect(page.text).to.equal('Глава 1\nНИКОГДА НЕ РАЗГОВАРИВАЙТЕ С НЕИЗВЕСТНЫМИ');
         });
 
         it('keeps multi-line headers merged when the LLM titles only the "Глава N" line (no duplicate segment)', () => {
@@ -416,7 +416,7 @@ describe('structure-detector (v2)', () => {
         });
     });
 
-    describe('createFromAnalysis integration (v2 chapter materialization)', () => {
+    describe('createFromAnalysis integration (VBook 5 chapter materialization)', () => {
         let bookId;
         before(() => {
             const draft = lazyBook.createDraftBook(BOOK, lazyBook.SourceType.TXT, 'test.txt');
@@ -425,8 +425,6 @@ describe('structure-detector (v2)', () => {
             const structure = {
                 title: map.title.text,
                 author: map.author.text,
-                has_prologue: map.hasPrologue,
-                has_epilogue: map.hasEpilogue,
                 parts: map.parts,
                 chapters: sa.mapToStructureChapters(map),
                 segments: map.segments,
@@ -440,67 +438,58 @@ describe('structure-detector (v2)', () => {
                 if (i === 0) {
                     lazyBook.createFromAnalysis(bookId, {
                         characters: [], locations: [], mentions: {},
-                        scenes, chapterTitle: win.chapterTitle, maxScenes: 3, structure,
+                        scenes, chapterTitle: win.chapterTitle, segmentIndex: win.segmentIndex, maxScenes: 3, structure,
                     });
                 } else {
                     lazyBook.appendToBook(bookId, {
                         characters: [], locations: [], mentions: {},
-                        scenes, maxScenes: 3, chapterTitle: win.chapterTitle, chapterIndex: i, structure,
+                        scenes, maxScenes: 3, chapterTitle: win.chapterTitle, segmentIndex: win.segmentIndex, structure,
                     });
                 }
                 offset = win.currentOffset;
             }
         });
 
-        it('writes title/author/has_prologue into book.json', () => {
+        it('writes title/author and the cover page into book.json; no has_prologue', () => {
             const bm = JSON.parse(fs.readFileSync(lazyBook.getBookMetaPath(lazyBook.getBookDir(bookId)), 'utf8'));
             expect(bm.title).to.equal('За пределами алгоритмов');
             expect(bm.author).to.equal('С.А. Хабаров');
-            expect(bm.structure.has_prologue).to.equal(true);
+            expect(bm.structure).to.not.have.property('has_prologue');
+            expect(bm.cover).to.include({ kind: 'cover', text: 'За пределами алгоритмов\n\nС.А. Хабаров' });
+            expect(bm.cover.audio.text).to.equal('С.А. Хабаров. «За пределами алгоритмов».');
+            expect(bm.cover.image.prompt).to.contain('За пределами алгоритмов');
+            expect(bm.cover).to.not.have.property('video');
         });
 
-        it('creates cover + prologue(index 0) + 3 chapters, each as its own JSON with a typography intro', () => {
+        it('creates prologue (segment 0) + 3 chapters, each its own JSON with a title page; no cover chapter, no typography scenes', () => {
             const chDir = lazyBook.getChapterDir(lazyBook.getBookDir(bookId));
             const files = fs.readdirSync(chDir).filter(f => f.endsWith('.json')).sort();
             const chapters = files.map(f => JSON.parse(fs.readFileSync(path.join(chDir, f), 'utf8')));
-
-            const cover = chapters.find(c => c.type === 'cover');
-            expect(cover).to.exist;
-            const coverUnit = cover.scenes[0].units[0];
-            expect(coverUnit.type).to.equal('typography');
-            expect(coverUnit.text).to.contain('За пределами алгоритмов');
-            expect(coverUnit.text).to.contain('С.А. Хабаров');
-            // Typography prompt carries the page text; video.action copies it
-            expect(coverUnit.image.prompt).to.contain('За пределами алгоритмов');
-            expect(coverUnit.video.action).to.equal(coverUnit.image.prompt);
+            expect(chapters.find(c => c.type === 'cover')).to.equal(undefined);
+            for (const ch of chapters) {
+                expect(ch).to.not.have.property('chapter_index');
+                expect(ch).to.not.have.property('intro');
+                expect(ch.scenes.every(sc => sc.type !== 'chapter_intro' && (sc.units || []).every(u => u.type !== 'typography'))).to.equal(true);
+            }
 
             const prologue = chapters.find(c => c.type === 'prologue');
-            expect(prologue.chapter_index).to.equal(0);
-            expect(prologue.chapter_title).to.equal('Пролог');
-            const prologueUnit = prologue.scenes[0].units[0];
-            expect(prologueUnit.type).to.equal('typography');
-            expect(prologueUnit.text).to.equal('Пролог\nМир на переломе эпох');
+            expect(prologue.segment_index).to.equal(0);
+            expect(prologue.title_page.text).to.equal('Пролог\nМир на переломе эпох');
             // Typography prompt: English-only instructions + delimited content block
             // (exact format is locked — no Russian inside the instructions, no dups).
-            expect(prologueUnit.image.prompt).to.equal(
+            expect(prologue.title_page.image.prompt).to.equal(
                 'title page typography, soviet book style, vertical full-page composition, centered text layout, image quality: high detail, crisp lettering, sharp focus. text on the page: "Пролог\nМир на переломе эпох"'
             );
-            // video.action copies image.prompt on typography units
-            expect(prologueUnit.video.action).to.equal(prologueUnit.image.prompt);
 
-            const numbered = chapters.filter(c => c.type === 'chapter').sort((a, b) => a.chapter_index - b.chapter_index);
+            const numbered = chapters.filter(c => c.type === 'chapter').sort((a, b) => a.segment_index - b.segment_index);
             expect(numbered.length).to.equal(3);
-            expect(numbered.map(c => c.chapter_title)).to.deep.equal(['Земля', 'Первый полёт', 'Процветание']);
-            expect(numbered.map(c => c.chapter_index)).to.deep.equal([1, 2, 3]);
-            for (const ch of numbered) {
-                const unit = ch.scenes[0].units[0];
-                expect(unit.type).to.equal('typography');
-                // video.action always copies image.prompt on typography units
-                expect(unit.video.action).to.equal(unit.image.prompt);
-            }
-            expect(numbered[0].scenes[0].units[0].text).to.equal('Глава 1\nЗемля');
-            expect(numbered[0].scenes[0].units[0].image.prompt).to.contain('Глава 1');
-            expect(numbered[0].scenes[0].units[0].image.prompt).to.contain('Земля');
+            expect(numbered.map(c => c.title)).to.deep.equal(['Земля', 'Первый полёт', 'Процветание']);
+            expect(numbered.map(c => c.segment_index)).to.deep.equal([1, 2, 3]);
+            expect(numbered[0].title_page.text).to.equal('Глава 1\nЗемля');
+            expect(numbered[0].title_page.image.prompt).to.contain('Глава 1').and.to.contain('Земля');
+            // chapters_order is the reading order (prologue first)
+            const order = JSON.parse(fs.readFileSync(lazyBook.getBookMetaPath(lazyBook.getBookDir(bookId)), 'utf8')).structure.chapters_order;
+            expect(order).to.deep.equal([prologue, ...numbered].map(c => `${c.chapter_id}.json`));
         });
     });
 
@@ -819,45 +808,37 @@ describe('structure-detector (v2)', () => {
         });
     });
 
-    describe('buildSegmentIntro (typography scenes)', () => {
+    describe('chapter title page (VBook 5, was buildSegmentIntro)', () => {
+        const tp = (info) => pages.buildChapterTitlePage(info);
         it('prologue → «Пролог» + title, narrator-voiced', () => {
-            const intro = chapterUtils.buildSegmentIntro(
-                { type: 'prologue', title: 'Мир на переломе эпох', number: null, label: 'Пролог' }, 'ru');
-            expect(intro.text).to.equal('Пролог\nМир на переломе эпох');
-            expect(intro.scene_title).to.equal('Пролог');
+            const page = tp({ type: 'prologue', title: 'Мир на переломе эпох', number_text: null, label: 'Пролог' });
+            expect(page.text).to.equal('Пролог\nМир на переломе эпох');
+            expect(page.audio).to.deep.equal({ voice: 'narrator', text: 'Пролог. Мир на переломе эпох.' });
+            expect(page.kind).to.equal('chapter_title');
         });
 
         it('chapter → «Глава N» + title', () => {
-            const intro = chapterUtils.buildSegmentIntro(
-                { type: 'chapter', title: 'Земля', number: 1, label: 'Глава' }, 'ru');
-            expect(intro.text).to.equal('Глава 1\nЗемля');
+            expect(tp({ type: 'chapter', title: 'Земля', number_text: '1', label: 'Глава' }).text).to.equal('Глава 1\nЗемля');
         });
 
         it('never renders «Глава 1\n1» when the title is the bare number (import_1786345731767)', () => {
-            // LLM-артефакт: title '1' при number 1 — число, повторённое как
-            // заголовок. Юнит должен быть «Глава 1», а не «Глава 1\n1»
-            // («два раза единица»).
-            const intro = chapterUtils.buildSegmentIntro(
-                { type: 'chapter', title: '1', number: 1, label: 'Глава' }, 'ru');
-            expect(intro.text).to.equal('Глава 1');
-            expect(intro.text).to.not.contain('Глава 1\n1');
+            // LLM-артефакт: title '1' при номере 1 — число, повторённое как заголовок.
+            const page = tp({ type: 'chapter', title: '1', number_text: '1', label: 'Глава' });
+            expect(page.text).to.equal('Глава 1');
+            expect(page.text).to.not.contain('Глава 1\n1');
         });
 
         it('keeps a real multi-digit title that is not the chapter number', () => {
-            // «Глава 1984» — заголовок 1984 не равен number, остаётся.
-            const intro = chapterUtils.buildSegmentIntro(
-                { type: 'chapter', title: '1984', number: 1, label: 'Глава' }, 'ru');
-            expect(intro.text).to.equal('Глава 1\n1984');
+            expect(tp({ type: 'chapter', title: '1984', number_text: '1', label: 'Глава' }).text).to.equal('Глава 1\n1984');
         });
 
-        it('body/poem → null (no forced title card)', () => {
-            expect(chapterUtils.buildSegmentIntro({ type: 'body', title: null }, 'ru')).to.equal(null);
+        it('body/poem → null (no forced title page)', () => {
+            expect(tp({ type: 'body', title: null })).to.equal(null);
+            expect(tp({ type: 'poem', title: null })).to.equal(null);
         });
 
-        it('english chapter label', () => {
-            const intro = chapterUtils.buildSegmentIntro(
-                { type: 'chapter', title: 'Earth', number: 1, label: 'Chapter' }, 'en');
-            expect(intro.text).to.equal('Chapter 1\nEarth');
+        it('english chapter label — the words of the book, no dictionary', () => {
+            expect(tp({ type: 'chapter', title: 'Earth', number_text: '1', label: 'Chapter' }).text).to.equal('Chapter 1\nEarth');
         });
     });
 
@@ -1045,30 +1026,16 @@ describe('structure-detector — v5 step 1 (number_text, parts, body)', () => {
             expect(sc[0]).to.include({ type: 'body', number: null, number_text: null, label: null });
         });
 
-        it('v4: a body segment gets NO title card (buildSegmentIntro → null)', () => {
+        it('v5: a body segment gets NO title page', () => {
             const t = 'Снег ложился на крыши домов. Город засыпал под тёплым одеялом тумана.';
             const sc = sa.mapToStructureChapters(sd.buildDeterministicMap(t));
-            expect(chapterUtils.buildSegmentIntro(sc[0], 'ru')).to.equal(null);
+            expect(pages.buildChapterTitlePage(sc[0])).to.equal(null);
         });
 
         it('leading untitled prose before the first chapter is body, the chapters stay chapters', () => {
             const t = `${P}\n\n${P}\n\nГлава 1. Земля\n\n${P}`;
             const sc = sa.mapToStructureChapters(sd.buildDeterministicMap(t));
             expect(sc.map(c => c.type)).to.deep.equal(['body', 'chapter']);
-        });
-    });
-
-    describe('text-utils.stripStructureFromText — part line cut by header_line', () => {
-        it('removes «Часть первая» (it was never removed with the old trimmed name «первая»)', () => {
-            const map = sd.buildDeterministicMap(PARTS_BOOK);
-            const structure = { parts: map.parts, chapters: sa.mapToStructureChapters(map) };
-            const out = textUtils.stripStructureFromText(PARTS_BOOK, structure);
-            expect(out).to.not.match(/^Часть (первая|вторая)$/m);
-            expect(out).to.not.match(/^Глава 1\. Маргарита$/m);
-            expect(out).to.include('Он шёл долго');
-            // Old-shape part ({ name: 'первая' }) keeps the old behavior.
-            const old = textUtils.stripStructureFromText('Часть первая\n\nтекст', { parts: [{ name: 'первая', order: 1 }] });
-            expect(old).to.include('Часть первая');
         });
     });
 
@@ -1157,6 +1124,112 @@ describe('structure-detector — v5 step 1 (number_text, parts, body)', () => {
             const t = 'Снег ложился на крыши домов. Город засыпал под тёплым одеялом тумана.';
             const sc = sa.mapToStructureChapters(sa.mergeAiDecisions(t, { elements: [] }));
             expect(sc.map(c => c.type)).to.deep.equal(['body']);
+        });
+    });
+});
+
+describe('structure-detector — v5 step 2 (part epigraph, preface)', () => {
+    const P = 'Он шёл долго и упорно по пыльной дороге, не замечая ничего вокруг себя, и думал о том, что будет завтра, когда всё закончится.\n'
+        + 'Вечером он пришёл в город и остановился у старого дома, где когда-то жил его отец.';
+    const EPIGRAPH = 'Не всё то золото, что блестит.\n            Пословица';
+    const BOOK = [
+        'Повесть о дальней дороге', '',
+        'ЧАСТЬ ПЕРВАЯ', 'ДОРОГА', '',
+        EPIGRAPH, '',
+        'Глава 1. Утро', '', P, '',
+        'Глава 2. День', '', P, '',
+        'Часть вторая', '',
+        'Глава 1. Вечер', '', P, '',
+        'Глава 2. Ночь', '', P,
+    ].join('\n');
+    const slice = (text, r) => text.slice(r.start_offset, r.end_offset);
+
+    describe('deterministic path', () => {
+        it('a part with an epigraph: range = text between the part header (+ its title line) and the first chapter, verbatim', () => {
+            const map = sd.buildDeterministicMap(BOOK);
+            expect(map.parts).to.have.lengthOf(2);
+            const [p1] = map.parts;
+            expect(p1).to.deep.include({ name: 'ЧАСТЬ ПЕРВАЯ', number_text: 'ПЕРВАЯ', title: 'ДОРОГА', first_segment_index: 0 });
+            expect(p1.epigraph).to.be.an('object');
+            expect(slice(BOOK, p1.epigraph)).to.equal(EPIGRAPH);
+            // the epigraph never overlaps a chapter
+            expect(p1.epigraph.end_offset).to.be.at.most(map.segments[0].startOffset);
+        });
+
+        it('a part without an epigraph → epigraph null', () => {
+            const map = sd.buildDeterministicMap(BOOK);
+            expect(map.parts[1]).to.deep.include({ name: 'Часть вторая', title: null, epigraph: null, first_segment_index: 2 });
+        });
+
+        it('a part with only a title line → title taken, epigraph null', () => {
+            const text = BOOK.replace(`${EPIGRAPH}\n\n`, '');
+            const p1 = sd.buildDeterministicMap(text).parts[0];
+            expect(p1.title).to.equal('ДОРОГА');
+            expect(p1.epigraph).to.equal(null);
+        });
+
+        it('a one-line sentence under the part line is an epigraph, not a title', () => {
+            const text = BOOK.replace('ДОРОГА\n', '');
+            const p1 = sd.buildDeterministicMap(text).parts[0];
+            expect(p1.title).to.equal(null);
+            expect(slice(text, p1.epigraph)).to.equal(EPIGRAPH);
+        });
+
+        it('the map with epigraphs satisfies the parser contract', () => {
+            const contracts = require('@animastor/parser/contracts/parser-contract');
+            const map = sd.buildDeterministicMap(BOOK);
+            const res = contracts.validateParserResult(map, { sourceText: BOOK });
+            expect(res.ok, JSON.stringify(res.errors)).to.equal(true);
+            const bad = { ...map, parts: [{ ...map.parts[0], epigraph: { start_offset: 5, end_offset: 2 } }] };
+            expect(contracts.validateParserResult(bad, { sourceText: BOOK }).errors.map(e => e.code)).to.include('INVALID_PART_EPIGRAPH');
+        });
+
+        it('«Предисловие» is its own type preface (ADR §2), not introduction', () => {
+            const text = ['Предисловие', '', P, '', 'Введение', '', P, '', 'Глава 1. Утро', '', P].join('\n');
+            const map = sd.buildDeterministicMap(text);
+            expect(map.segments.map(s => s.type)).to.deep.equal(['preface', 'introduction', 'chapter']);
+            expect(map.segments[0]).to.deep.include({ label: 'Предисловие', numberText: null });
+        });
+    });
+
+    describe('ai-merge (LLM answer mocked)', () => {
+        it('a part from the model keeps its epigraph range; the LLM title is cut from it', () => {
+            const { candidates } = sd.extractCandidates(BOOK);
+            const id = (line) => candidates.find(c => c.text === line).id;
+            const map = sa.mergeAiDecisions(BOOK, {
+                title: { candidate_id: id('Повесть о дальней дороге'), text: 'Повесть о дальней дороге' },
+                elements: [
+                    { candidate_id: id('ЧАСТЬ ПЕРВАЯ'), kind: 'part', title: 'ДОРОГА', number_text: 'ПЕРВАЯ', confidence: 0.9 },
+                    { candidate_id: id('Глава 1. Утро'), kind: 'chapter', title: 'Утро', number: 1, number_text: '1', confidence: 0.9 },
+                    { candidate_id: id('Глава 2. День'), kind: 'chapter', title: 'День', number: 2, number_text: '2', confidence: 0.9 },
+                    { candidate_id: id('Часть вторая'), kind: 'part', title: '', number_text: 'вторая', confidence: 0.9 },
+                    { candidate_id: id('Глава 1. Вечер'), kind: 'chapter', title: 'Вечер', number: 3, number_text: '1', confidence: 0.9 },
+                    { candidate_id: id('Глава 2. Ночь'), kind: 'chapter', title: 'Ночь', number: 4, number_text: '2', confidence: 0.9 },
+                ],
+            });
+            expect(map.parts.map(p => p.name)).to.deep.equal(['ЧАСТЬ ПЕРВАЯ', 'Часть вторая']);
+            expect(map.parts[0].title).to.equal('ДОРОГА');
+            expect(slice(BOOK, map.parts[0].epigraph)).to.equal(EPIGRAPH);
+            expect(map.parts[1].epigraph).to.equal(null);
+            expect(map.segments.filter(s => s.type === 'chapter')).to.have.lengthOf(4);
+        });
+
+        it('kind "preface" from the model is kept (was dropped by normalizeKind); introduction/afterword/appendix too', () => {
+            const text = ['Записки', '', 'От автора', '', P, '', 'Начало', '', P, '', 'Конец', '', P, '', 'Таблицы', '', P].join('\n');
+            const { candidates } = sd.extractCandidates(text);
+            const id = (line) => candidates.find(c => c.text === line)?.id;
+            for (const l of ['От автора', 'Начало', 'Конец', 'Таблицы']) expect(id(l), l).to.be.a('string');
+            const map = sa.mergeAiDecisions(text, {
+                elements: [
+                    { candidate_id: id('От автора'), kind: 'preface', title: 'От автора', confidence: 0.9 },
+                    { candidate_id: id('Начало'), kind: 'introduction', title: 'Начало', confidence: 0.9 },
+                    { candidate_id: id('Конец'), kind: 'afterword', title: 'Конец', confidence: 0.9 },
+                    { candidate_id: id('Таблицы'), kind: 'appendix', title: 'Таблицы', confidence: 0.9 },
+                ],
+            });
+            expect(map.segments.map(s => s.type)).to.deep.equal(['preface', 'introduction', 'afterword', 'appendix']);
+            const sc = sa.mapToStructureChapters(map);
+            expect(sc.map(c => c.type)).to.deep.equal(['preface', 'introduction', 'afterword', 'appendix']);
         });
     });
 });

@@ -44,6 +44,31 @@ function unknownKind(kind) {
 const { createProgressAdapter } = require('./progress-adapter');
 const { createProgressHub } = require('./progress-hub');
 
+/**
+ * VBook 5 step 4c (§4): the duration the acceptance writes into
+ * scene_assets.duration_sec for a merged scene audio is the EXACT length of the
+ * accepted file (ffprobe), not the core's MP3 frame count (frames × 1152 /
+ * rate — it counts the encoder padding: +0.024 s on the recon's book). The
+ * core validator still decides ok / silence; only durationSec is replaced, and
+ * only for audio_merge (the scene file the player plays). ffprobe unavailable
+ * (0) → the core's value stays.
+ */
+function exactAudioDuration(validate, probe, log = () => {}) {
+    return async function validateResult(job, tmpPath) {
+        const v = await validate(job, tmpPath);
+        if (!v || v.ok !== true || !job || job.kind !== 'audio_merge') return v;
+        let exact = 0;
+        try { exact = Number(await probe(tmpPath)) || 0; } catch (_) { exact = 0; }
+        if (exact > 0) {
+            if (Number.isFinite(v.durationSec) && Math.abs(exact - v.durationSec) > 0.0005) {
+                log(`[ORCH-V2] ${job.chapter_id}/${job.scene_id}: duration ${exact.toFixed(3)} s (ffprobe; frame count ${Number(v.durationSec).toFixed(3)} s)`);
+            }
+            return { ...v, durationSec: exact };
+        }
+        return v;
+    };
+}
+
 function flagOn(v) { return v === '1' || v === 'true' || v === 'yes'; }
 
 function hasFfmpeg(bin = 'ffmpeg') {
@@ -137,10 +162,10 @@ function createOrchV2Host(o) {
             },
             onArtifactPlaced: (job, finalPath, ctx) => byKind(job.kind).onArtifactPlaced(job, finalPath, ctx),
             inputFiles: (job) => byKind(job.kind).inputFiles ? byKind(job.kind).inputFiles(job) : [],
-            validateResult: gen.defaults.createDefaultValidateResult({
+            validateResult: exactAudioDuration(gen.defaults.createDefaultValidateResult({
                 rmsThresholdDbfs: numEnv('ORCH_V2_SILENCE_DBFS', gen.media.DEFAULT_RMS_THRESHOLD_DBFS),
                 minLumaStddev: numEnv('ORCH_V2_MIN_LUMA_STDDEV', gen.media.DEFAULT_MIN_LUMA_STDDEV),
-            }),
+            }), (o.portOverrides && o.portOverrides.probeDuration) || require('../audio/ffmpeg').probeDuration, log),
             laneFor: gen.defaults.makeLaneFor({
                 hasActivePrivateWorker: (ws, type) => dispatcher.workspaceHasPrivateWorker(ws, type),
                 grantPolicyLane: (ws, type) => dispatcher.workspaceGrantPolicyLane(ws, type),
@@ -159,7 +184,7 @@ function createOrchV2Host(o) {
             pool, ports, uploadSecret: secret, outputDir: o.outputDir, sharedLimit: null,
             maxUploadBytes, logger: console,
         });
-        state.progress = createProgressAdapter({ orch: state.orch, book: o.book });
+        state.progress = createProgressAdapter({ orch: state.orch, book: o.book, readiness: o.readiness || null, log });
         // ADR §4.3 / §9 (2026-11-27): progress goes ONLY through PG NOTIFY. One
         // LISTEN gen_progress per process; the hub fans events out to the SSE
         // clients of the book in process (/generate/stream, /progress-stream).
@@ -244,4 +269,4 @@ function createOrchV2Host(o) {
     };
 }
 
-module.exports = { createOrchV2Host, hasFfmpeg, PORT_OF_KIND };
+module.exports = { createOrchV2Host, hasFfmpeg, PORT_OF_KIND, exactAudioDuration };

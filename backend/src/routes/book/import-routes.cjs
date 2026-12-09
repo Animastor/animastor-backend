@@ -20,8 +20,9 @@ function analysisErrorBody(err) {
     }
     return body;
 }
-// S-4: filename grammar composed from the canonical owner (bytes unchanged)
-const artifactNaming = require('@animastor/generation').artifactNaming;
+// VBook 5 §6.3: window totals follow the playback order (scenes + pages)
+const genTargets = require('../../orchestration-v2/gen-targets');
+const { chapterDisplayLabel } = require('../../helpers/chapter-labels.cjs');
 // VBook agent-session store (host-side domain module): import/bootstrap flows
 // read session state through it, not through the raw storage barrel.
 const agentSessionDefault = require('../../services/agent-session');
@@ -66,12 +67,18 @@ function findLazyBooksByHash(fileHash, booksDir, fileSize) {
 }
 
 module.exports = function(app, redis, deps) {
+    /** gen-targets entries of a book on disk ([] when it cannot be loaded). */
+    function entriesOf(bookId) {
+        try {
+            const loaded = deps.book.loadBook(bookId);
+            return loaded ? genTargets.genEntries(deps.book, loaded) : [];
+        } catch (_) { return []; }
+    }
     const {
         config, audio, image, video, book, storage,
         txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
         placeholderAudio, layerConfig, genScope,
-        utils, saveChunk, getChunk, getAllChunks, getBookWindowStatus,
-        recoverChunksFromDisk,
+        utils, getBookWindowStatus,
         cleanupService, bookDiff, windowGenerator,
         iuRepo, cleanBookRedisKeys,
     } = deps;
@@ -355,71 +362,57 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
     if (!result.ok) return res.status(result.status).json(result.body);
     const { bookId, buildId, bookData, loadedBook, wasExisting } = result;
 
-    if (wasExisting) {
-        const existingScenes = book.collectScenes(loadedBook);
-        const chunks = await getAllChunks(bookId);
-        if (chunks.length === 0) {
-            log(`[${tag}] No chunks in Redis — attempting recovery from disk for ${existingScenes.length} scenes`);
-            const recovered = await recoverChunksFromDisk(bookId, buildId, existingScenes);
-            if (recovered.length > 0) {
-                log(`[${tag}] Recovered ${recovered.length}/${existingScenes.length} chunks from disk for ${bookId}`);
-                await redis.set(config.BOOK_SCENE_TOTAL(bookId), existingScenes.length);
-                await redis.set(config.BOOK_SCENE_NEXT(bookId), recovered.length);
-            } else {
-                log(`[${tag}] No files on disk for ${bookId} — generation needed`);
-            }
-        } else {
-            log(`[${tag}] Found ${chunks.length} chunks in Redis for ${bookId}`);
-        }
-    }
-
-    const scenes = book.collectScenes(loadedBook || bookData);
+    // elements of the playback order: scenes and pages (VBook 5 §6.3)
+    const entries = genTargets.genEntries(book, loadedBook || bookData);
+    const scenes = entries.filter((e) => !genTargets.isPageEntry(e));
     const chapterCount = loadedBook?.chapters?.length || bookData.chapters?.length || 0;
     const sceneCount = scenes.length;
     const title = bookData.manifest?.title || loadedBook?.manifest?.title || bookId;
 
     log(`[${tag}] ${bookId}: ${chapterCount} chapters, ${sceneCount} scenes`);
 
-    const existingChunksAfterLoad = await getAllChunks(bookId);
-    if (existingChunksAfterLoad.length === 0) {
-        log(`[${tag}] Creating chunks + placeholder audio for ${scenes.length} scenes...`);
-        for (const s of scenes) {
-            const chunkId = artifactNaming.sceneChunkAudioName(bookId, s.chapter_id, s.scene_id, 1).replace(/\.mp3$/, '');
-            try {
-                await saveChunk(chunkId, {
-                    build_id: buildId, book_id: bookId, scene_order: s.scene_order || 0,
-                    chapter_id: s.chapter_id, scene_id: s.scene_id, chunk_index: '0001',
-                    expected_chunk_count: 1, scene_type: s.scene_type || 'narration',
-                    audio: true, audio_status: 'placeholder', image: false, video: false,
-                    video_status: 'pending', padded_text: false,
-                });
-            } catch (chunkErr) {
-                console.warn(`[${tag}] Failed to create chunk ${chunkId}: ${chunkErr.message}`);
-            }
-        }
-        const phScenes = scenes.map(s => ({ chapter_id: s.chapter_id, scene_id: s.scene_id }));
+    // VBook 5 step 4c (решение 22): no Redis chunk records — the text, units and
+    // order are in the book JSON, readiness in scene_assets + files. Redis keeps
+    // the window counters only (the playback order: scenes + pages).
+    try {
+        await redis.set(config.BOOK_SCENE_TOTAL(bookId), entries.length);
+        await redis.set(config.BOOK_SCENE_NEXT(bookId), entries.length);
+    } catch (idxErr) {
+        console.warn(`[${tag}] Failed to set scene index: ${idxErr.message}`);
+    }
+    const phScenes = scenes.map(s => ({ chapter_id: s.chapter_id, scene_id: s.scene_id }));
+    const placeholders = async () => {
         const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
         log(`[${tag}] Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
-        try {
-            await redis.set(config.BOOK_SCENE_TOTAL(bookId), scenes.length);
-            await redis.set(config.BOOK_SCENE_NEXT(bookId), scenes.length);
-        } catch (idxErr) {
-            console.warn(`[${tag}] Failed to set scene index: ${idxErr.message}`);
-        }
+    };
+    if (!wasExisting) {
+        await placeholders();
     } else {
-        log(`[${tag}] ${existingChunksAfterLoad.length} chunks exist — async placeholder generation`);
-        setImmediate(async () => {
-            try {
-                const phScenes = scenes.map(s => ({ chapter_id: s.chapter_id, scene_id: s.scene_id }));
-                const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
-                log(`[${tag}] Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
-            } catch (phErr) {
-                console.warn(`[${tag}] Placeholder audio generation failed: ${phErr.message}`);
-            }
-        });
+        setImmediate(() => placeholders().catch((phErr) => console.warn(`[${tag}] Placeholder audio generation failed: ${phErr.message}`)));
     }
 
     await attachBookWorkspace(bookId, title, req.workspace?.id);
+    // VBook 5 step 4c (§5): a NEW book goes through book-persist like every
+    // other writer — every scene and page is `added` (PG scene rows, hashes,
+    // versions). A re-import keeps the book as it is (vbook-import), nothing to sync.
+    if (!wasExisting && deps.bookPersist && typeof deps.bookPersist.syncNew === 'function') {
+        try {
+            const synced = await deps.bookPersist.syncNew(bookId, loadedBook || book.loadBook(bookId), { tag });
+            log(`[${tag}] book-persist: ${synced.dirty_scenes.length} added${synced.errors.length ? `, errors: ${synced.errors.join('; ')}` : ''}`);
+        } catch (bpErr) {
+            console.warn(`[${tag}] book-persist sync failed: ${bpErr.message}`);
+        }
+    }
+    // VBook 5 step 4c (решение 22): layer_config of the archive is the initial
+    // value of the PG row (book.json never keeps it); a re-import keeps the row
+    if (!wasExisting && bookData && bookData.book && bookData.book.layer_config && layerConfig && typeof layerConfig.seed === 'function') {
+        try {
+            const seeded = await layerConfig.seed(bookId, bookData.book.layer_config);
+            log(`[${tag}] layer_config of the archive → PG: ${seeded ? 'seeded' : 'book not registered, skipped'}`);
+        } catch (lcErr) {
+            console.warn(`[${tag}] layer_config seed failed: ${lcErr.message}`);
+        }
+    }
     return res.json({
         ...extraBody,
         book_id: bookId, build_id: buildId, title,
@@ -530,7 +523,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                     characters: result.characters, locations: result.locations,
                     scenes: result.scenes, session_id: null,
                     total_scenes_found: null, remaining_scenes: null,
-                    chapters: (result.chapters_summary || []).map(ch => ({ chapter: ch.chapter_id, ...ch })),
+                    // VBook 5 §5: the field set of GET /book chapters (no legacy `chapter` alias)
+                    chapters: result.chapters_summary || [],
                 };
             }
 
@@ -551,26 +545,12 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 // (gave "undefined" in chunk / audio names, ba_1795695606197).
                 const chapterId = result.chapter.chapter_id;
 
-                log(`[BOOTSTRAP] Creating ${result.chapter.scenes.length} chunks for ${bookId}...`);
-                for (let i = 0; i < result.chapter.scenes.length; i++) {
-                    const s = result.chapter.scenes[i];
-                    const chunkId = artifactNaming.sceneChunkAudioName(bookId, chapterId, s.scene_id, 1).replace(/\.mp3$/, '');
-                    try {
-                        await saveChunk(chunkId, {
-                            build_id: buildId, book_id: bookId, scene_order: i,
-                            chapter_id: chapterId, scene_id: s.scene_id, chunk_index: '0001',
-                            expected_chunk_count: 1, scene_type: s.type || 'narration',
-                            audio: true, audio_status: 'placeholder', image: false, video: false,
-                            video_status: 'pending', padded_text: false,
-                        });
-                    } catch (chunkErr) {
-                        console.warn(`[BOOTSTRAP] Failed to create chunk ${chunkId}: ${chunkErr.message}`);
-                    }
-                }
-
+                // VBook 5 step 4c: no Redis chunk records; the window counters count the
+                // elements of the playback order on disk (scenes + pages of window 0)
+                const windowTotal = entriesOf(bookId).length || result.chapter.scenes.length;
                 try {
-                    await redis.set(config.BOOK_SCENE_TOTAL(bookId), result.chapter.scenes.length);
-                    await redis.set(config.BOOK_SCENE_NEXT(bookId), result.chapter.scenes.length);
+                    await redis.set(config.BOOK_SCENE_TOTAL(bookId), windowTotal);
+                    await redis.set(config.BOOK_SCENE_NEXT(bookId), windowTotal);
                 } catch (idxErr) {
                     console.warn(`[BOOTSTRAP] Failed to set scene index: ${idxErr.message}`);
                 }
@@ -593,12 +573,12 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 scenes: result.scenes, session_id: result.session_id || null,
                 total_scenes_found: result.total_scenes_found || null,
                 remaining_scenes: result.remaining_scenes || null,
-                // `chapter` is kept for existing clients (now the real id);
-                // `chapter_id` is the canonical field.
                 chapters: result.chapter ? [{
-                    chapter: result.chapter.chapter_id, chapter_id: result.chapter.chapter_id,
-                    chapter_title: result.chapter.chapter_title,
-                    chapter_index: result.chapter.chapter_index, status: result.chapter.status,
+                    chapter_id: result.chapter.chapter_id,
+                    // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
+                    title: result.chapter.title ?? null,
+                    segment_index: result.chapter.segment_index ?? null, status: result.chapter.status,
+                    display_label: chapterDisplayLabel(deps.book && deps.book.loadBook, result.bookId, result.chapter.chapter_id),
                     scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
                 }] : [],
             };
@@ -686,13 +666,11 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 }
 
                 if (found) {
-                    // 1. Content tail check: is this the last non-cover, non-intro scene?
+                    // 1. Content tail check: is this the last scene of the book?
                     const allContentScenes = [];
                     for (const ch of chapters) {
                         for (const sc of (ch.scenes || [])) {
-                            if (sc.type !== 'cover' && sc.type !== 'chapter_intro') {
-                                allContentScenes.push({ chapter: ch.chapter_id, sceneId: sc.scene_id });
-                            }
+                            allContentScenes.push({ chapter: ch.chapter_id, sceneId: sc.scene_id });
                         }
                     }
                     const contentTail = allContentScenes[allContentScenes.length - 1];
@@ -791,25 +769,13 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                             const newScenes = allScenes.slice(-added);
                             const draftTrigger = lazyBook.loadDraftBook(bookId);
                             const buildId = draftTrigger?.manifest?.build_id || 'default';
-                            for (let si = 0; si < newScenes.length; si++) {
-                                const s = newScenes[si];
-                                const chunkId = artifactNaming.sceneChunkAudioName(bookId, chapterId, s.scene_id, 1).replace(/\.mp3$/, '');
-                                try {
-                                    await saveChunk(chunkId, {
-                                        build_id: buildId, book_id: bookId, scene_order: allScenes.indexOf(s),
-                                        chapter_id: chapterId, scene_id: s.scene_id, chunk_index: '0001',
-                                        expected_chunk_count: 1, scene_type: s.type || 'narration',
-                                        audio: true, audio_status: 'placeholder', image: false, video: false,
-                                        video_status: 'pending', padded_text: false,
-                                    });
-                                } catch (chunkErr) {
-                                    console.warn(`[TRIGGER] Chunk creation failed for ${chunkId}: ${chunkErr.message}`);
-                                }
-                            }
+                            // VBook 5 step 4c: no Redis chunk records — the counters follow
+                            // the playback order on disk (scenes + pages)
                             try {
                                 const existingTotal = parseInt(await redis.get(config.BOOK_SCENE_TOTAL(bookId)) || '0', 10);
-                                await redis.set(config.BOOK_SCENE_TOTAL(bookId), existingTotal + newScenes.length);
-                                await redis.set(config.BOOK_SCENE_NEXT(bookId), existingTotal + newScenes.length);
+                                const windowTotal = entriesOf(bookId).length || (existingTotal + newScenes.length);
+                                await redis.set(config.BOOK_SCENE_TOTAL(bookId), windowTotal);
+                                await redis.set(config.BOOK_SCENE_NEXT(bookId), windowTotal);
                             } catch (idxErr) {
                                 console.warn(`[TRIGGER] Failed to update scene counters: ${idxErr.message}`);
                             }

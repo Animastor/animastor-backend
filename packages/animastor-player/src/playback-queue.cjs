@@ -1,267 +1,176 @@
 // ======================================================
-// PLAYER ROUTES — PLAYBACK QUEUE (book chunks + assets-state)
+// PLAYER ROUTES — PLAYBACK QUEUE + ASSETS STATE
 // ======================================================
-// Byte-for-byte relocation from the host routes/book/chunks-routes.cjs
-// (Player route split, then physical move to packages/animastor-player — no
-// behavior change):
-//   - GET /api/v1/book/:bookId/chunks       — the playback queue
-//     (dedup per scene, cover_chunk_id, chunk_positions);
-//   - GET /api/v1/book/:bookId/assets-state — readiness counters.
+//   GET /api/v1/book/:bookId/playback-queue — THE source of the player queue
+//   GET /api/v1/book/:bookId/assets-state   — readiness counters (Generator)
 //
-// assets-state is a SHARED endpoint: the Generate page gates on it as much
-// as the Player does (dirty-unit counters, layer config) — recorded as an
-// intentional mixed responsibility (audit §3.4.5). PG scene-assets repo and
-// Redis chunk reads stay host-side infra (a full playback-projection port is
-// deliberately premature); the pure IU math stays host-side
-// (routes/book/iu-progress-utils.cjs — kept pure, injected as the
-// computeIuReady port). Consumers: web generateStore/playbackStore,
-// Android, tests.
-
-const path = require('path');
-const fs = require('fs');
-const naming = require('./artifact-naming.cjs');
+// 0.3.0 (VBook 5 step 4c, решения 20–22): both answer from the ONE host
+// readiness function (deps.readiness) — ready ⇔ accepted by orchestration +
+// hash of the current content + file on disk; placeholder audio is never
+// ready. No Redis chunk is read (the chunk records are gone).
+//
+// Queue item (one per entry of the book playback order):
+//   state     { audio, image, video } — ready|stale|pending|missing|placeholder|none
+//   playable  решение 21: a scene plays ⇔ its audio is ready; a page plays
+//             with its ready audio, else holds hold_seconds / 5 s when its
+//             picture is ready; otherwise the item is skipped (it stays in
+//             the queue — the navigator shows it as «не сгенерировано»)
+//   duration_sec  exact length of the ready audio / the hold of a page; null
+//             when the item is not playable
+//   media URLs carry ?v=<content version> — clients cache by URL, not build_id.
 
 module.exports = function(app, ctx, deps) {
-    const { getAllChunks, getBookWindowStatus, layerConfig, sceneAssetsRepo, computeIuReady, image } = deps;
+    const { getBookWindowStatus, bookProjections } = deps;
+    const pageHoldDefault = Number(deps.pageHoldSeconds) > 0 ? Number(deps.pageHoldSeconds) : 5;
+    const enc = encodeURIComponent;
 
-    // ── BOOK CHUNKS (playback queue) ─────────────────────────────────────
-    app.get('/api/v1/book/:bookId/chunks', async (req, res) => {
-        const allIds = await getAllChunks(req.params.bookId);
-        const windowStatus = await getBookWindowStatus(req.params.bookId);
+    async function requireView(bookId, res) {
+        const view = await ctx.readinessOf(bookId);
+        if (!view) {
+            res.status(404).json({ error: 'Book not found' });
+            return null;
+        }
+        return view;
+    }
 
-        // Build chunk_positions map + find cover_chunk_id in one pass so the
-        // client never needs N individual getChunkStoryboard calls (F9 audit).
-        let coverChunkId = null;
-        const chunkPositions = {};
-
-        // Deduplicate: the playback queue needs exactly one entry per scene.
-        // TTS pipeline may create multiple chunks per scene (_0001, _0002,
-        // _0003) for long text segments — they all serve the same merged
-        // audio file. Keep only the first chunk (lowest chunk_index) per
-        // (chapter_id, scene_id).
-        const dedupedIds = [];
-        const seenScenes = new Set();
-
-        if (allIds.length > 0) {
-            try {
-                const keys = allIds.map(id => `animastor:chunk:${id}`);
-                const raw = await ctx.redis.mget(keys);
-                for (let i = 0; i < allIds.length; i++) {
-                    if (!raw[i]) {
-                        // Chunk without metadata — keep it (defensive)
-                        if (!seenScenes.has('__unknown__')) {
-                            seenScenes.add('__unknown__');
-                            dedupedIds.push(allIds[i]);
-                        }
-                        continue;
-                    }
-                    try {
-                        const c = JSON.parse(raw[i]);
-                        const sceneKey = `${c.chapter_id || ''}:${c.scene_id || ''}`;
-
-                        chunkPositions[allIds[i]] = {
-                            chapter_id: c.chapter_id || null,
-                            scene_id: c.scene_id || null,
-                        };
-                        if (c.scene_type === 'cover') {
-                            coverChunkId = allIds[i];
-                        }
-
-                        // Only add to deduped list if this scene hasn't been seen yet
-                        if (!seenScenes.has(sceneKey)) {
-                            seenScenes.add(sceneKey);
-                            dedupedIds.push(allIds[i]);
-                        }
-                    } catch (_) {}
-                }
-            } catch (err) {
-                console.warn('[CHUNKS] Failed to load chunk metadata:', err.message);
-                // Fallback: return all IDs (no dedup)
-                dedupedIds.push(...allIds);
+    async function buildItems(bookId, view) {
+        const media = (ch, sc, kind) => `/api/v1/scene/${enc(bookId)}/${enc(ch)}/${enc(sc)}/${kind}`;
+        const order = bookProjections.collectPlaybackOrder(view.loaded);
+        const items = [];
+        for (let i = 0; i < order.length; i++) {
+            const it = order[i];
+            const ch = it.gen_chapter_id;
+            const sc = it.gen_scene_id;
+            const st = await view.item(ch, sc);
+            const state = { audio: st.audio.state, image: st.image.state, video: st.video.state };
+            const audioReady = st.audio.state === 'ready';
+            const base = {
+                index: i,
+                kind: it.kind,
+                label: it.label,
+                chapter_id: it.chapter_id,
+                gen_chapter_id: ch,
+                gen_scene_id: sc,
+                state,
+                audio: audioReady ? { url: ctx.withVersion(media(ch, sc, 'audio'), st.audio.version), version: st.audio.version } : null,
+            };
+            if (it.kind === 'page') {
+                const found = bookProjections.findPage(view.loaded, it.page_id);
+                const page = found ? found.page : {};
+                const imageReady = st.image.state === 'ready';
+                const hold = Number(page.hold_seconds) > 0 ? Number(page.hold_seconds) : pageHoldDefault;
+                const playable = audioReady || imageReady;
+                const duration = audioReady ? await view.duration(ch, sc) : hold;
+                items.push({
+                    ...base,
+                    page_id: it.page_id,
+                    page_kind: it.page_kind,
+                    has_audio: !!page.audio,
+                    image: imageReady ? ctx.withVersion(media(ch, sc, 'image'), st.image.version) : null,
+                    hold_seconds: hold,
+                    playable,
+                    duration_sec: playable ? (duration > 0 ? duration : hold) : null,
+                });
+            } else {
+                const videoReady = st.video.state === 'ready';
+                const sbVersion = `${st.audio.version || '0'}.${st.image.version || '0'}`;
+                items.push({
+                    ...base,
+                    scene_id: it.scene_id,
+                    playable: audioReady,
+                    duration_sec: audioReady ? await view.duration(ch, sc) : null,
+                    storyboard: ctx.withVersion(media(ch, sc, 'storyboard'), sbVersion),
+                    video: videoReady ? { url: ctx.withVersion(media(ch, sc, 'video'), st.video.version), version: st.video.version } : null,
+                });
             }
         }
+        return items;
+    }
 
-        res.json({
-            chunk_ids: dedupedIds,
-            total: dedupedIds.length,
-            cover_chunk_id: coverChunkId,
-            chunk_positions: chunkPositions,
-            ...windowStatus
-        });
+    app.get('/api/v1/book/:bookId/playback-queue', async (req, res) => {
+        try {
+            const { bookId } = req.params;
+            const view = await requireView(bookId, res);
+            if (!view) return undefined;
+            const items = await buildItems(bookId, view);
+            const cover = items.find((x) => x.kind === 'page' && x.page_kind === 'cover');
+            const windowStatus = getBookWindowStatus ? await getBookWindowStatus(bookId) : {};
+            return res.json({
+                book_id: bookId,
+                build_id: view.build_id || null,
+                total: items.length,
+                playable: items.filter((x) => x.playable).length,
+                items,
+                background: { image: cover && cover.image ? cover.image : null },
+                ...windowStatus,
+            });
+        } catch (err) {
+            console.error('[PLAYBACK-QUEUE] Error:', err.message);
+            return res.status(500).json({ error: err.message });
+        }
     });
 
-    // ── ASSETS STATE (readiness — shared with Generator gating) ──────────
+    // ── ASSETS STATE (readiness counters — shared with Generator gating) ──
+    // scope: book (default) | chapter|current_chapter (+chapter_id) |
+    // scene|current_scene (+chapter_id, scene_id; a page: chapter_id '_pages').
+    // A chapter scope holds the pages whose owner chapter it is.
     app.get('/api/v1/book/:bookId/assets-state', async (req, res) => {
         try {
             const { bookId } = req.params;
             const { scope, chapter_id, scene_id } = req.query;
-
-            const allChunkIds = await getAllChunks(bookId);
-            const totalChunks = allChunkIds.length;
-
-            const chunkById = new Map();
-            if (allChunkIds.length > 0) {
-                try {
-                    const raw = await ctx.redis.mget(allChunkIds.map(id => `animastor:chunk:${id}`));
-                    for (let i = 0; i < allChunkIds.length; i++) {
-                        if (!raw[i]) continue;
-                        try {
-                            const c = JSON.parse(raw[i]);
-                            if (!c.audio_status) c.audio_status = 'pending';
-                            if (!c.image_status) c.image_status = c.image ? 'ready' : 'pending';
-                            if (!c.video_status) c.video_status = 'pending';
-                            chunkById.set(allChunkIds[i], c);
-                        } catch (_) {}
-                    }
-                } catch (mgetErr) {
-                    for (const cid of allChunkIds) {
-                        try { const c = await ctx.getChunk(cid); if (c) chunkById.set(cid, c); } catch (_) {}
+            const view = await requireView(bookId, res);
+            if (!view) return undefined;
+            const order = bookProjections.collectPlaybackOrder(view.loaded);
+            const wanted = (it) => {
+                if ((scope === 'current_scene' || scope === 'scene') && chapter_id && scene_id) {
+                    return it.gen_chapter_id === chapter_id && it.gen_scene_id === scene_id;
+                }
+                if ((scope === 'current_chapter' || scope === 'chapter') && chapter_id) return it.chapter_id === chapter_id;
+                return true;
+            };
+            const layers = ['audio', 'image', 'video'];
+            const zero = () => ({ ready: 0, stale: 0, pending: 0, missing: 0, placeholder: 0, none: 0 });
+            const byState = { audio: zero(), image: zero(), video: zero() };
+            const scenes = { total: 0, audio_ready: 0, image_ready: 0, video_ready: 0 };
+            const pages = { total: 0, audio_total: 0, audio_ready: 0, image_ready: 0 };
+            let total = 0, iuTotal = 0, iuReady = 0;
+            for (const it of order) {
+                if (!wanted(it)) continue;
+                total++;
+                const st = await view.item(it.gen_chapter_id, it.gen_scene_id);
+                for (const l of layers) byState[l][st[l].state] = (byState[l][st[l].state] || 0) + 1;
+                if (it.kind === 'page') {
+                    pages.total++;
+                    if (st.audio.state !== 'none') pages.audio_total++;
+                    if (st.audio.state === 'ready') pages.audio_ready++;
+                    if (st.image.state === 'ready') pages.image_ready++;
+                } else {
+                    scenes.total++;
+                    if (st.audio.state === 'ready') scenes.audio_ready++;
+                    if (st.image.state === 'ready') scenes.image_ready++;
+                    if (st.video.state === 'ready') scenes.video_ready++;
+                    for (const u of Object.values(st.image.units || {})) {
+                        iuTotal++;
+                        if (u.state === 'ready') iuReady++;
                     }
                 }
             }
-
-            let filteredIds = allChunkIds;
-            if ((scope === 'current_chapter' || scope === 'chapter') && chapter_id) {
-                filteredIds = allChunkIds.filter(cid => chunkById.get(cid)?.chapter_id === chapter_id);
-            } else if ((scope === 'current_scene' || scope === 'scene') && chapter_id && scene_id) {
-                filteredIds = allChunkIds.filter(cid => {
-                    const c = chunkById.get(cid);
-                    return c?.chapter_id === chapter_id && c?.scene_id === scene_id;
-                });
-            }
-
-            let audioReady = 0, audioReadyReal = 0, imageReady = 0, videoReady = 0;
-            let audioError = 0, imageError = 0, videoError = 0;
-            let hasAudio = false, hasImage = false, hasVideo = false;
-
-            const isErr = (s) => s === 'error' || s === 'failed';
-            for (const cid of filteredIds) {
-                const chunk = chunkById.get(cid);
-                if (!chunk) continue;
-                if (chunk.audio_status === 'ready' || chunk.audio_status === 'placeholder') {
-                    audioReady++; hasAudio = true;
-                    if (chunk.audio_status === 'ready') audioReadyReal++;
-                } else if (isErr(chunk.audio_status)) { audioError++; }
-                if (chunk.image_status === 'ready') { imageReady++; hasImage = true; }
-                else if (isErr(chunk.image_status)) { imageError++; }
-                if (chunk.video_status === 'ready') { videoReady++; hasVideo = true; }
-                else if (isErr(chunk.video_status)) { videoError++; }
-            }
-
-            let scopeIuTotal = 0, scopeIuReady = 0, coverIuTotal = 0, coverIuReady = 0;
-            try {
-                let buildId = chunkById.get(filteredIds[0])?.build_id;
-                if (!buildId) {
-                    for (const cid of allChunkIds) {
-                        const b = chunkById.get(cid)?.build_id;
-                        if (b) { buildId = b; break; }
-                    }
-                }
-
-                if (buildId) {
-                    const uniqueScenes = new Map();
-                    for (const cid of filteredIds) {
-                        const chunk = chunkById.get(cid);
-                        if (chunk?.chapter_id && chunk?.scene_id) {
-                            uniqueScenes.set(`${chunk.chapter_id}:${chunk.scene_id}`, {
-                                chapter_id: chunk.chapter_id, scene_id: chunk.scene_id,
-                            });
-                        }
-                    }
-
-                    for (const { chapter_id: ch, scene_id: sc } of uniqueScenes.values()) {
-                        const rows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, ch, sc);
-                        if (rows.length > 0) {
-                            scopeIuTotal += rows.length;
-                            scopeIuReady += await computeIuReady(ctx.redis, sceneAssetsRepo, bookId, ch, sc, rows.length);
-                        }
-                    }
-
-                    const layerCfg = await layerConfig.get(ctx.redis, bookId);
-                    const imagesEnabled = layerCfg?.image_enabled !== false;
-                    if (imagesEnabled) {
-                        // Cover lookup reads through the Player boundary
-                        // (playerModel → Canonical Book Model).
-                        const coverCh = ctx.playerModel.loadBook(bookId)?.chapters?.find(ch => ch.type === 'cover');
-                        if (coverCh && coverCh.scenes && coverCh.scenes.length > 0) {
-                            const coverScene = coverCh.scenes[0];
-                            // chapter_id for modern lazy-book chapters,
-                            // `chapter` for legacy parse.js chapters.
-                            const coverChapterId = coverCh.chapter_id ?? coverCh.chapter;
-                            const coverSceneId = coverScene.scene_id;
-                            const rows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, coverChapterId, coverSceneId);
-                            if (rows.length > 0) {
-                                coverIuTotal = rows.length;
-                                coverIuReady = await computeIuReady(ctx.redis, sceneAssetsRepo, bookId, coverChapterId, coverSceneId, rows.length);
-                            } else {
-                                const allUnits = [...(coverScene.units || [])];
-                                for (const db of (coverScene.dialogue_blocks || [])) {
-                                    if (db.units) allUnits.push(...db.units);
-                                }
-                                coverIuTotal = allUnits.length;
-                                if (coverIuTotal > 0) {
-                                    coverIuReady = await computeIuReady(ctx.redis, sceneAssetsRepo, bookId, coverChapterId, coverSceneId, allUnits.length);
-                                }
-                            }
-
-                            if (coverIuReady < coverIuTotal && buildId) {
-                                // A versioned-only build keeps its IU images
-                                // under {build}/.versions/**, invisible to the
-                                // legacy scan below. Collect the ready ids from
-                                // BOTH sources, keyed by the canonical iu id, so
-                                // the union (not either source alone) decides.
-                                const readyIds = new Set();
-                                try {
-                                    const buildDir = path.join(ctx.outputRoot, buildId);
-                                    if (fs.existsSync(buildDir)) {
-                                        const iuPrefix = naming.iuImagePrefix(bookId, coverChapterId, coverSceneId);
-                                        for (const f of fs.readdirSync(buildDir)) {
-                                            if (f.startsWith(iuPrefix) && f.endsWith('.png')) {
-                                                readyIds.add(f.slice(iuPrefix.length, -4));
-                                            }
-                                        }
-                                    }
-                                } catch (_) {}
-                                // Stage 143a (phase 2c · N6): published pointers.
-                                // Injected facade with a typeof-guard (old hosts
-                                // simply skip it); flag OFF ⇒ [] with zero PG
-                                // calls; a pointer-store ERROR is "not ready"
-                                // (never a false READY).
-                                if (readyIds.size < coverIuTotal
-                                    && image && typeof image.listPublishedIuIdsForScene === 'function') {
-                                    try {
-                                        const publishedIds = await image.listPublishedIuIdsForScene(
-                                            buildId, bookId, coverChapterId, coverSceneId);
-                                        for (const id of publishedIds || []) readyIds.add(String(id));
-                                    } catch (ptrErr) {
-                                        console.warn('[CHUNKS] cover pointer proof unavailable:', ptrErr.message);
-                                    }
-                                }
-                                if (readyIds.size >= coverIuTotal) coverIuReady = coverIuTotal;
-                            }
-                        }
-                    }
-                }
-            } catch (_) {}
-
+            const need = (l) => total - byState[l].none;
+            const all = (l) => need(l) > 0 && byState[l].ready === need(l);
             res.json({
-                book_id: bookId, scope: scope || 'book', total_chunks: totalChunks,
-                audio_ready: audioReady, audio_ready_real: audioReadyReal,
-                image_ready: imageReady, video_ready: videoReady,
-                has_audio: hasAudio, has_image: hasImage, has_video: hasVideo,
-                all_audio_ready: audioReadyReal === filteredIds.length && filteredIds.length > 0,
-                all_image_ready: imageReady === filteredIds.length && filteredIds.length > 0,
-                all_video_ready: videoReady === filteredIds.length && filteredIds.length > 0,
-                has_assets: audioReady > 0 || imageReady > 0 || videoReady > 0,
-                scope_total: filteredIds.length,
-                scope_audio_ready: audioReady, scope_audio_ready_real: audioReadyReal,
-                scope_image_ready: imageReady, scope_video_ready: videoReady,
-                scope_all_audio_ready: audioReadyReal === filteredIds.length && filteredIds.length > 0,
-                scope_all_image_ready: imageReady === filteredIds.length && filteredIds.length > 0,
-                scope_all_video_ready: videoReady === filteredIds.length && filteredIds.length > 0,
-                scope_iu_total: scopeIuTotal, scope_iu_ready: scopeIuReady,
-                cover_iu_total: coverIuTotal, cover_iu_ready: coverIuReady,
-                audio_error: audioError, image_error: imageError, video_error: videoError,
+                book_id: bookId, scope: scope || 'book',
+                total,
+                audio_ready: byState.audio.ready, image_ready: byState.image.ready, video_ready: byState.video.ready,
+                audio_placeholder: byState.audio.placeholder,
+                has_audio: byState.audio.ready > 0, has_image: byState.image.ready > 0, has_video: byState.video.ready > 0,
+                all_audio_ready: all('audio'), all_image_ready: all('image'), all_video_ready: all('video'),
+                has_assets: byState.audio.ready + byState.image.ready + byState.video.ready > 0,
+                scope_total: total,
+                scope_audio_ready: byState.audio.ready, scope_image_ready: byState.image.ready, scope_video_ready: byState.video.ready,
+                scope_all_audio_ready: all('audio'), scope_all_image_ready: all('image'), scope_all_video_ready: all('video'),
+                scope_iu_total: iuTotal, scope_iu_ready: iuReady,
+                states: byState,
+                scenes, pages,
             });
         } catch (err) {
             console.error('[ASSETS-STATE] Error:', err.message);

@@ -48,13 +48,6 @@ function isPlaceholder(text) {
     return /unspecified|not specified|unknown|tbd|to be determined|as described/i.test(text);
 }
 
-const TYPOGRAPHY_STYLES = new Set(['soviet_book_page', 'book_style', 'typography_only', 'chapter_title', 'cover']);
-
-function isTypographyStyle(style) {
-    if (!style) return false;
-    return TYPOGRAPHY_STYLES.has(style.toLowerCase().replace(/[\s_-]+/g, '_'));
-}
-
 const PREVIEW_WIDTH = 240;
 
 module.exports = {
@@ -62,7 +55,6 @@ module.exports = {
     getOutputPath,
     cleanJoin,
     isPlaceholder,
-    isTypographyStyle,
     escapeRegExp,
     CYR_LATIN_MAP,
     cyrToLatin,

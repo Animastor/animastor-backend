@@ -1,20 +1,20 @@
 // ======================================================
 // vbook-version — the ONE place that decides whether a book can be opened
 // ======================================================
-// VBook 4 is the only supported format; there is no migration from 3.1
-// (VBOOK_FORMAT_V4 §1, §9). The loader, the draft loader, the importer and the
+// VBook 5 is the only supported format; there is no migration from 4 or 3.1
+// (VBOOK_FORMAT_V5 §1 решение 12: every book is generated again). The loader, the draft loader, the importer and the
 // host's restore of a saved book copy all call
 // assertSupportedVbookVersion(manifest) and report the same
 // typed error, which HTTP routes turn into one body:
 //
-//   { error: "unsupported_vbook_version", vbook_version: "3.1", supported: 4, message }
+//   { error: "unsupported_vbook_version", vbook_version: "4", supported: 5, message }
 //
-// Writers emit the integer 4. Readers accept 4, "4" and "4.x".
+// Writers emit the integer 5. Readers accept 5, "5" and "5.x".
 
 'use strict';
 
-const SUPPORTED_VBOOK_VERSION = 4;
-const SUPPORTED_RE = /^4(\.[0-9]+)?$/;
+const SUPPORTED_VBOOK_VERSION = 5;
+const SUPPORTED_RE = /^5(\.[0-9]+)?$/;
 
 class BookModelError extends Error {
     /**
@@ -75,7 +75,7 @@ function unsupportedVersionMessage(version, lang) {
  * @param {object} manifest  parsed manifest.json
  * @returns {object} the manifest
  * @throws {BookModelError} UNSUPPORTED_VBOOK_VERSION with
- *         { vbookVersion: string|null, supported: 4, newer: boolean }
+ *         { vbookVersion: string|null, supported: 5, newer: boolean }
  */
 function assertSupportedVbookVersion(manifest) {
     if (isSupportedVbookVersion(manifest)) return manifest;

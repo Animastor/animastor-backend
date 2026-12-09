@@ -71,10 +71,11 @@ const EDITOR_ROUTES = [
     // core-routes.cjs (11)
     ['get', '/api/v1/book/:bookId'],
     ['get', '/api/v1/book/:bookId/source-coverage'],
-    ['get', '/api/v1/book/:bookId/cover'],
     ['put', '/api/v1/book/:bookId'],
     ['patch', '/api/v1/book/:bookId/scene/:chapterId/:sceneId'],
+    ['delete', '/api/v1/book/:bookId/cover'],           // VBook 5 step 4b: remove the cover page
     ['patch', '/api/v1/book/:bookId/metadata'],
+    ['patch', '/api/v1/book/:bookId/pages/:pageId'],     // VBook 5 step 4: page panel
     ['patch', '/api/v1/book/:bookId/locations/:locationId'],
     ['delete', '/api/v1/book/:bookId'],
     // entity-crud-routes.cjs (15)
@@ -91,6 +92,8 @@ const EDITOR_ROUTES = [
     // /voices, /behaviors (3 PATCH in core, 6 POST/DELETE in entity CRUD) are gone
     ['get', '/api/v1/book/:bookId/heroes'],
     ['get', '/api/v1/book/:bookId/heroes/:heroId'],
+    ['post', '/api/v1/book/:bookId/cover'],             // VBook 5 step 4: «Добавить обложку» (GET /cover removed)
+    ['post', '/api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild'], // VBook 5 step 4b
     ['post', '/api/v1/book/:bookId/heroes'],
     ['patch', '/api/v1/book/:bookId/heroes/:heroId'],
     ['delete', '/api/v1/book/:bookId/heroes/:heroId'],
@@ -114,7 +117,7 @@ const NON_EDITOR_ROUTE_LITERALS = [
     '/api/v1/scene/:bookId/:chapterId/:sceneId/timings',
     '/api/v1/scene/:bookId/:chapterId/:sceneId/waveform',
     '/api/v1/iu-image/', '/api/v1/preview/',
-    '/api/v1/book/:bookId/chunks', '/api/v1/book/:bookId/assets-state',
+    '/api/v1/book/:bookId/playback-queue', '/api/v1/book/:bookId/assets-state',
 ];
 
 /** Strip comments (block, full-line and trailing ` // …`) so doc mentions are not edges. */
@@ -172,7 +175,7 @@ describe('E1: editor registrars register exactly the frozen edit surface', () =>
         return registered;
     }
 
-    it('registers exactly the 32 frozen method+path pairs (nothing more)', () => {
+    it('registers exactly the 35 frozen method+path pairs (nothing more)', () => {
         const got = register().map((r) => [r.method, r.path]).sort();
         expect(got, 'edit route surface changed').to.deep.equal([...EDITOR_ROUTES].sort());
     });

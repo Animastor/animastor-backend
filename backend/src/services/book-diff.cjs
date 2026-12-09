@@ -16,6 +16,8 @@ const { listMediaTypes: _mediaTypes } = require('@animastor/generation').mediaRe
 // VBook 4 (VBOOK_FORMAT_V4 §4a.5): the derived key scene.resolved_looks of the
 // registry needs the book, the chapter and the one look resolver.
 const { resolveHeroLook } = require('@animastor/vbook-runtime/looks.cjs');
+// VBook 5 §6.4: pages (chapter '_pages', scene_id = page_id) — their own field table
+const pageDirty = require('./page-dirty.cjs');
 
 module.exports = function(redis, config, deps) {
     const { book } = deps;
@@ -200,9 +202,16 @@ module.exports = function(redis, config, deps) {
             }
         }
 
+        // ── Step 3: pages (VBook 5 §6.4): text / style / image.prompt → image,
+        //    audio.text / audio.voice → audio
+        const dirtyPages = pageDirty.diffPages(oldBook, newBook);
+        for (const d of dirtyPages) dirtyScenes.push(d);
+        const pageChanges = dirtyPages.length ? { pages: dirtyPages.length } : {};
+
         return {
             dirty_scenes: dirtyScenes,
             changes: {
+                ...pageChanges,
                 added: Object.keys(newMap).filter(k => !oldMap[k]).length,
                 removed: Object.keys(oldMap).filter(k => !newMap[k]).length,
                 modified: dirtyScenes.filter(d => d.reason === 'changed').length,

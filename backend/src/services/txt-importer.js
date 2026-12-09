@@ -16,6 +16,44 @@ const lazyBook = require('../book/lazy-book');
 const aiService = require('./ai-service');
 const encodingDetect = require('@animastor/parser/encoding-detect');
 const bootstrapLock = require('./bootstrap-lock');
+const { chapterDisplayLabels, chapterDisplayLabel } = require('../helpers/chapter-labels.cjs');
+
+// ── book-persist (VBook 5 step 4c §5) ─────────────────
+// Every bootstrap window writes chapters / scenes / pages / heroes of the book
+// JSON; afterwards the derived state (PG scene rows, hashes, versions, purge of
+// the scenes a re-bootstrap dropped) goes through the one save path, like the
+// editor and the assistant. The composition root sets it (backend.cjs).
+let bookPersist = null;
+let loadBookForDiff = null;
+/** @param {object|null} p  book-persist { sync, syncNew }; @param {{loadBook: Function}} [o] the host book loader */
+function setBookPersist(p, o = {}) {
+    bookPersist = p || null;
+    loadBookForDiff = (o && typeof o.loadBook === 'function') ? o.loadBook : null;
+}
+
+function _loadForDiff(bookId) {
+    if (!loadBookForDiff) return null;
+    try { return loadBookForDiff(bookId); } catch (_) { return null; }
+}
+
+/** Run a window write; then sync(before → after). Never fails the window. */
+async function _persisted(bookId, tag, write, preloaded) {
+    if (!bookPersist) return write();
+    const before = preloaded !== undefined ? preloaded : _loadForDiff(bookId);
+    const result = await write();
+    try {
+        const after = _loadForDiff(bookId);
+        if (after) {
+            const r = before && Array.isArray(before.chapters) && before.chapters.length
+                ? await bookPersist.sync(bookId, before, after, { tag })
+                : await bookPersist.syncNew(bookId, after, { tag });
+            if (r.errors && r.errors.length) console.warn(`[${tag}] book-persist ${bookId}: ${r.errors.join('; ')}`);
+        }
+    } catch (err) {
+        console.warn(`[${tag}] book-persist ${bookId} failed: ${err.message}`);
+    }
+    return result;
+}
 
 // ======================================================
 // PROGRESS STAGES
@@ -174,8 +212,10 @@ function _chapterFiles(bookId) {
 
 /** The book as it is now — the no-op answer of a repeated bootstrap. */
 function _currentState(bookId, draft) {
-    const chapters = (draft.chapters || []).filter(ch => ch && ch.type !== 'cover');
+    // VBook 5: chapters are real chapters only (no cover chapter), scenes only scenes.
+    const chapters = (draft.chapters || []).filter(Boolean);
     const scenes = (draft.chapters || []).reduce((sum, ch) => sum + ((ch && ch.scenes) ? ch.scenes.length : 0), 0);
+    const display = chapterDisplayLabels(draft);
     return {
         bookId,
         state: draft.manifest.state,
@@ -188,8 +228,10 @@ function _currentState(bookId, draft) {
         already_bootstrapped: true,
         chapters_summary: chapters.map(ch => ({
             chapter_id: ch.chapter_id,
-            chapter_title: ch.chapter_title || null,
-            chapter_index: ch.chapter_index,
+            // VBook 5 §5: the field set of GET /book chapters
+            title: ch.title ?? null,
+            segment_index: ch.segment_index ?? null,
+            display_label: display.has(ch.chapter_id) ? display.get(ch.chapter_id) : null,
             status: ch.status,
             scene_count: ch.scenes ? ch.scenes.length : 0,
         })),
@@ -216,6 +258,11 @@ async function bootstrapImportedTextUnderLock(bookId, progress, publishProgress,
         }
         console.log(`[BOOTSTRAP] ${bookId} stuck in ${st} with no chapters, re-bootstrapping...`);
     }
+
+    // The book before this run (book-persist): the partial chapters of a failed
+    // attempt are cleaned below — their scenes are `removed` in the diff and
+    // purged (files, PG rows), not left behind.
+    const beforeRun = _loadForDiff(bookId);
 
     // Clean up partial bootstrap artifacts from previous failed attempts.
     // Safe only under the lock: no other run of this book is alive.
@@ -246,7 +293,8 @@ async function bootstrapImportedTextUnderLock(bookId, progress, publishProgress,
 
     // Use the new agent pipeline (pass publishProgress for SSE)
     const agentService = require('./agent-service');
-    const result = await agentService.bootstrapWithAgent(bookId, progress, publishProgress, redis);
+    const result = await _persisted(bookId, 'BOOTSTRAP',
+        () => agentService.bootstrapWithAgent(bookId, progress, publishProgress, redis), beforeRun);
 
     return {
         ...result,
@@ -278,7 +326,8 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
     }
 
     const agentService = require('./agent-service');
-    const result = await agentService.bootstrapNextWindow(bookId, _progress, publishProgress, redis);
+    const result = await _persisted(bookId, 'NEXT-WINDOW',
+        () => agentService.bootstrapNextWindow(bookId, _progress, publishProgress, redis));
 
     return {
         book_id: result.bookId,
@@ -293,42 +342,14 @@ async function bootstrapNextWindowUnderLock(bookId, progress, publishProgress, r
         cached: result.cached || false,
         chapters: result.chapter ? [{
             chapter_id: result.chapter.chapter_id,
-            chapter_title: result.chapter.chapter_title,
-            chapter_index: result.chapter.chapter_index,
+            // VBOOK_FORMAT_V5 §5: the field set of GET /book chapters
+            title: result.chapter.title ?? null,
+            segment_index: result.chapter.segment_index ?? null,
+            display_label: chapterDisplayLabel(lazyBook.loadDraftBook, bookId, result.chapter.chapter_id),
             status: result.chapter.status,
             scene_count: result.chapter.scenes ? result.chapter.scenes.length : 0,
         }] : [],
     };
-}
-
-// ======================================================
-// LAZY PARSE WRAPPERS
-// ======================================================
-
-function lazyParseNext(bookId, windowSize) {
-    return lazyBook.lazyParseNextWindow(bookId, windowSize || lazyBook.DEFAULT_WINDOW_SIZE);
-}
-
-function lazyParseToPosition(bookId, chapterIndex, windowSize) {
-    const ws = windowSize || lazyBook.DEFAULT_WINDOW_SIZE;
-    const result = lazyBook.lazyParseChapter(bookId, chapterIndex);
-
-    if (!result.wasExisting) {
-        const draft = lazyBook.loadDraftBook(bookId);
-        const parsedIndices = new Set(
-            draft.chapters.filter(c => c.chapter_index !== undefined).map(c => c.chapter_index)
-        );
-        let parsed = 1;
-        for (let i = chapterIndex + 1; i < chapterIndex + ws && i < (draft.sourceText ? lazyBook.splitIntoChapters(draft.sourceText).length : 0); i++) {
-            if (!parsedIndices.has(i)) {
-                lazyBook.lazyParseChapter(bookId, i);
-                parsed++;
-            }
-        }
-        return { chapter: result.chapter, wasExisting: false, preParsedAhead: parsed - 1 };
-    }
-
-    return result;
 }
 
 function getParsedChaptersSummary(bookId) {
@@ -349,7 +370,6 @@ module.exports = {
     bootstrapImportedTextUnderLock,
     bootstrapNextWindow,
     bootstrapNextWindowUnderLock,
-    lazyParseNext,
-    lazyParseToPosition,
     getParsedChaptersSummary,
+    setBookPersist,
 };

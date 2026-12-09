@@ -14,7 +14,7 @@
 // animastor-web frontends/app/src/api/client.ts, and Android PollRequests.kt).
 
 const NO_STORE_PATHS = [
-    // GET /book/:id — the book structure (manifest + chapters + scene_list).
+    // GET /book/:id — the book structure (manifest + chapters + playback_order).
     // It changes under the client (bootstrap / next window / AI patch) while
     // the URL stays the same; a cached pre-bootstrap copy (0 chapters) left
     // the Navigator empty after bootstrap (reports/2026-12-02/

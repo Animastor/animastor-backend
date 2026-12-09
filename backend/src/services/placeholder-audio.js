@@ -58,6 +58,21 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
 // SCENE ESTIMATED DURATION
 // ======================================================
 
+// VBook 5 (§6.2): the duration of a page without audio — its hold_seconds,
+// else the PAGE_HOLD_SECONDS default (5 s). The same rule as the book merge
+// (services/book-timeline.pageHoldSeconds).
+const PAGES_CHAPTER = '_pages';
+function pageHoldFor(bookId, pageId) {
+    const { pageHoldSeconds } = require('./book-timeline');
+    let page = null;
+    try {
+        const loaded = require('../book').loadBook(bookId);
+        const found = loaded ? require('../book').findPage(loaded, pageId) : null;
+        page = found ? found.page : null;
+    } catch (_) { page = null; }
+    return pageHoldSeconds(page);
+}
+
 /**
  * Calculate Scene Estimated Duration from existing unit data.
  * Sum of all unit estimated_duration_sec values in the scene.
@@ -70,6 +85,7 @@ const artifactNaming = require('@animastor/generation').artifactNaming;
  * @returns {Promise<number>} Total estimated duration in seconds
  */
 async function getSceneEstimatedDurationSec(buildId, bookId, chapterId, sceneId) {
+    if (chapterId === PAGES_CHAPTER) return pageHoldFor(bookId, sceneId);
     try {
         const units = await iuRepo.getImageUnitsForScene(buildId, bookId, chapterId, sceneId);
         if (!units || units.length === 0) {
@@ -95,6 +111,8 @@ async function getSceneEstimatedDurationSec(buildId, bookId, chapterId, sceneId)
  * @returns {Promise<number>}
  */
 async function estimateDurationFromSceneText(bookId, chapterId, sceneId) {
+    // VBook 5: a page has no text to estimate — it holds hold_seconds / PAGE_HOLD_SECONDS
+    if (chapterId === PAGES_CHAPTER) return pageHoldFor(bookId, sceneId);
     try {
         const bookSource = require('./book-source');
         const scene = bookSource.getCanonicalScene(bookId, chapterId, sceneId);
@@ -466,6 +484,7 @@ async function replacePlaceholderWithRealAudio(bookId, chapterId, sceneId, build
 // ======================================================
 
 module.exports = {
+    pageHoldFor,
     estimateSpeechDurationSec,
     getSceneEstimatedDurationSec,
     estimateDurationFromSceneText,

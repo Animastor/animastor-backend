@@ -1,248 +1,159 @@
 // ======================================================
 // PLAYER ROUTES — SCENE DATA (status / storyboard / timings / waveform)
 // ======================================================
-// Byte-for-byte relocation of the scene-data handlers from the host
-// routes/generation-routes.cjs (Player route split, then physical move to
-// packages/animastor-player — no behavior change). Ports: computeVideoStartMs
-// and computeWaveform arrive via
-// playerPorts (host keeps ffprobe/ffmpeg + workflows knowledge); image
-// .getSceneDuration / .getOrCreatePreview stay injected deps on the shared
-// context (host image-pipeline internals the player must not import);
-// bookProjections are the two pure VBook-runtime read projections injected by
-// the registrar (the book module itself never reaches this file).
-// Consumers: web playbackStore/EditPage/Navigate, Android Repository,
-// test/scene-timings.test.js.
+// 0.3.0 (VBook 5 step 4c, решения 20 и 22):
+//   - readiness comes from the ONE host function (deps.readiness): ready ⇔
+//     accepted by orchestration + hash of the current content + file on disk;
+//     placeholder audio is never ready;
+//   - units, their text and their order come from the book JSON ONLY; PG
+//     image_units gives nothing but the timings of a unit_id (derived data);
+//     a PG row whose unit is not in the JSON is ignored;
+//   - GET never writes (the storyboard / timings self-heal upserts are gone —
+//     image_units are written by the audio acceptance and by PUT /timings);
+//   - durations: ready audio → its exact length (readiness), otherwise the
+//     text estimate (editor timeline; the player does not play such a scene).
+// Ports: computeVideoStartMs and computeWaveform arrive via playerPorts.
 
 const fs = require('fs');
-const path = require('path');
-const naming = require('./artifact-naming.cjs');
 
 module.exports = function(app, ctx, deps) {
-    const { image, bookProjections } = deps;
+    const { bookProjections } = deps;
 
-    // ── Scene status ────────────────────────────────────────────────────
+    /** JSON units of an element in order: [{unit_id, text}] ([] for a page / unknown scene). */
+    function jsonUnits(book, chapterId, sceneId) {
+        if (!book) return [];
+        const sceneData = bookProjections.findSceneRuntimeData(book, chapterId, sceneId);
+        if (!sceneData || !sceneData.payload) return [];
+        const seen = new Set();
+        const out = [];
+        for (const u of bookProjections.collectSceneUnits(sceneData.payload) || []) {
+            if (!u || u.id == null) continue;
+            const id = String(u.id);
+            if (seen.has(id)) continue;
+            seen.add(id);
+            out.push({ unit_id: id, text: u.text == null ? '' : String(u.text) });
+        }
+        return out;
+    }
+
+    /** PG timings by unit_id (only rows of units the JSON has; end > start). */
+    async function pgTimings(buildId, bookId, chapterId, sceneId, wanted) {
+        const map = new Map();
+        try {
+            const rows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, chapterId, sceneId);
+            for (const r of rows || []) {
+                const id = String(r.unit_id);
+                if (!wanted.has(id)) continue;
+                const s = r.start_ms == null ? null : Number(r.start_ms);
+                const e = r.end_ms == null ? null : Number(r.end_ms);
+                if (s != null && e != null && e > s) map.set(id, { start_ms: s, end_ms: e });
+            }
+        } catch (err) {
+            ctx.log(`[SCENE DATA] PG timings unreadable for ${bookId}/${chapterId}/${sceneId}: ${err.message}`);
+        }
+        return map;
+    }
+
+    /** Duration of the element: ready audio, else the text estimate. */
+    async function durationOf(view, chapterId, sceneId) {
+        if (!view) return { sec: 0, source: 'none', audio: null };
+        const audio = await view.get(chapterId, sceneId, 'audio');
+        if (audio.state === 'ready') {
+            const sec = await view.duration(chapterId, sceneId);
+            if (sec > 0) return { sec, source: 'audio', audio };
+        }
+        return { sec: await view.estimate(chapterId, sceneId), source: 'estimate', audio };
+    }
+
+    /** Cursor timings from text proportions (not persisted). */
+    function proportional(units, sceneSec) {
+        const total = units.reduce((s, u) => s + u.text.length, 0);
+        const sceneMs = Math.round(sceneSec * 1000);
+        let cursor = 0;
+        return units.map((u) => {
+            const prop = total > 0 ? u.text.length / total : 1 / Math.max(1, units.length);
+            const est = sceneSec > 0 ? parseFloat((sceneSec * prop).toFixed(3)) : 0;
+            const dur = Math.max(200, Math.round((est || 1) * 1000));
+            const start = cursor;
+            let end = cursor + dur;
+            if (sceneMs > 0 && end > sceneMs) end = sceneMs;
+            cursor = end;
+            return { text_proportion: prop, estimated_duration_sec: est, start_ms: start, end_ms: end };
+        });
+    }
+
+    // ── Scene status (editor; the player builds its queue from /playback-queue) ──
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/status', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-            const buildDir = ctx.buildDir(buildId);
-            const audioPath = path.join(buildDir, naming.sceneAudioName(bookId, chapterId, sceneId));
-            const videoPath = path.join(buildDir, naming.sceneVideoName(bookId, chapterId, sceneId));
-            const imagePath = path.join(buildDir, naming.sceneImageName(bookId, chapterId, sceneId));
-
-            const audioReady = fs.existsSync(audioPath);
-            const videoReady = fs.existsSync(videoPath);
-
-            // Content version of the scene video: the file mtime (same source
-            // as the ETag in streamFileWithRange). build_id is immutable per
-            // book and regeneration replaces files IN PLACE (same URL, new
-            // bytes), so a client-side video cache keyed by URL alone would
-            // serve STALE video after a regeneration. The Android player
-            // appends this as ?v= to the video URL → the cache key changes
-            // exactly when the content changes (no wholesale cache wipe).
-            // 0 = no video file.
-            let videoVersion = 0;
-            if (videoReady) {
-                try {
-                    videoVersion = Math.floor(fs.statSync(videoPath).mtimeMs);
-                } catch {}
-            }
-
-            // Image readiness: check for either the scene .png file or IU images
-            let imageReady = fs.existsSync(imagePath);
-            if (!imageReady && fs.existsSync(buildDir)) {
-                const iuPrefix = naming.iuImagePrefix(bookId, chapterId, sceneId);
-                try {
-                    const dirFiles = fs.readdirSync(buildDir);
-                    imageReady = dirFiles.some(f => f.startsWith(iuPrefix) && f.endsWith('.png'));
-                } catch {}
-            }
-
-            // Stage 143a (phase 2c · N7) — a versioned-only build keeps its IU
-            // images under {build}/.versions/**, invisible to the scan above.
-            // Only when that scan came up empty do we ask the injected image
-            // facade for a published pointer; the facade is flag-gated (flag OFF
-            // ⇒ null, zero PG calls) and reached through a typeof-guard so an
-            // older host without the seam is unaffected. A pointer-store ERROR
-            // stays NOT ready — never a false READY.
-            if (!imageReady && image && typeof image.resolveVersionedSceneProof === 'function') {
-                try {
-                    const proof = await image.resolveVersionedSceneProof(
-                        ctx.outputRoot, buildId, bookId, chapterId, sceneId);
-                    if (proof) imageReady = true;
-                } catch (pgErr) {
-                    ctx.log(`versioned image proof unavailable for ${bookId}/${chapterId}/${sceneId}: ${pgErr.message} — image not ready`);
-                    imageReady = false;
-                }
-            }
-
-            // Scene type from book JSON
+            const view = await ctx.readinessOf(bookId);
+            const none = { state: 'none', version: null };
+            const st = view ? await view.item(chapterId, sceneId) : { audio: none, image: none, video: none };
             let sceneType = 'narration';
             try {
-                const b = ctx.playerModel.loadBook(bookId);
-                if (b) {
-                    for (const ch of b.chapters || []) {
-                        if (ch.chapter_id !== chapterId) continue;
-                        for (const sc of ch.scenes || []) {
-                            if (sc.scene_id === sceneId) {
-                                sceneType = sc.type || sc.scene_type || 'narration';
-                                break;
-                            }
-                        }
-                    }
-                }
-            } catch {}
-
+                const b = view ? view.loaded : ctx.playerModel.loadBook(bookId);
+                const sd = b ? bookProjections.findSceneRuntimeData(b, chapterId, sceneId) : null;
+                if (sd) sceneType = sd.scene_type || (sd.payload && (sd.payload.type || sd.payload.scene_type)) || 'narration';
+            } catch (_) { /* default */ }
             res.json({
                 book_id: bookId, chapter_id: chapterId, scene_id: sceneId,
                 build_id: buildId, scene_type: sceneType,
-                audio_ready: audioReady, video_ready: videoReady, image_ready: imageReady,
-                video_version: videoVersion,
+                audio_ready: st.audio.state === 'ready',
+                image_ready: st.image.state === 'ready',
+                video_ready: st.video.state === 'ready',
+                state: { audio: st.audio.state, image: st.image.state, video: st.video.state },
+                version: { audio: st.audio.version || null, image: st.image.version || null, video: st.video.version || null },
             });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
     });
 
-    // ── Scene storyboard (PG-first, book-JSON fallback, timing merge) ────
+    // ── Scene storyboard (JSON units + PG timings, read only) ────────────
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/storyboard', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-
-            let ius = [];
-            try {
-                const pgRows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, chapterId, sceneId);
-                // Only use PG rows if they have text — stale rows with null/empty
-                // text (e.g. after DELETE /cache) should fall back to book JSON
-                // which has the real text.
-                if (pgRows && pgRows.length > 0 && pgRows.some(r => r.text != null && r.text !== '')) {
-                    ius = pgRows.map(r => ({
-                        unit_id: r.unit_id, scene_id: r.scene_id, text: r.text,
-                        text_proportion: r.text_proportion, estimated_duration_sec: r.estimated_duration_sec,
-                        audio_file: r.scene_audio_file,
-                        // Note: start_ms=0 maps to null here, but unlike the
-                        // timings GET route this is self-corrected by the pgMap
-                        // merge below (rows with end_ms>0 override the nulls).
-                        start_ms: r.start_ms != null && (Number(r.start_ms) || 0) > 0 ? Number(r.start_ms) : null,
-                        end_ms: r.end_ms != null && (Number(r.end_ms) || 0) > 0 ? Number(r.end_ms) : null,
-                    }));
-                }
-            } catch (dbErr) {
-                console.warn('[SCENE STORYBOARD] PG read failed, falling back to book data:', dbErr.message);
-            }
-
-            if (ius.length === 0) {
-                try {
-                    const b = ctx.playerModel.loadBook(bookId);
-                    if (b) {
-                        const sceneData = bookProjections.findSceneRuntimeData(b, chapterId, sceneId);
-                        if (sceneData && sceneData.payload) {
-                            const sceneUnits = bookProjections.collectSceneUnits(sceneData.payload);
-                            let order = 0;
-                            for (const u of sceneUnits) {
-                                ius.push({ unit_id: u.id, scene_id: sceneId, text: u.text, text_proportion: 0, estimated_duration_sec: 0, audio_file: null, start_ms: null, end_ms: null, _order: order });
-                                order++;
-                            }
-                            const totalTextLen = ius.reduce((s, i) => s + (i.text || '').length, 0);
-                            ius.sort((a, b) => a._order - b._order);
-                            for (const iu of ius) {
-                                iu.text_proportion = totalTextLen > 0 ? (iu.text || '').length / totalTextLen : 1;
-                                delete iu._order;
-                            }
-                        }
-                    }
-                } catch (bookErr) {
-                    console.warn('[SCENE STORYBOARD] Book data fallback failed:', bookErr.message);
-                }
-            }
-
-            const needsDuration = ius.every(iu => !iu.estimated_duration_sec || iu.estimated_duration_sec === 0);
-            if (needsDuration && ius.length > 0) {
-                const sceneDuration = await image.getSceneDuration(buildId, bookId, chapterId, sceneId);
-                if (sceneDuration > 0) {
-                    for (const iu of ius) {
-                        iu.estimated_duration_sec = parseFloat((sceneDuration * (iu.text_proportion || 0)).toFixed(3));
-                    }
-                }
-                const sceneDurationMs = Math.round(sceneDuration * 1000);
-                let cursorMs = 0;
-                for (const iu of ius) {
-                    const durMs = Math.max(200, Math.round((iu.estimated_duration_sec || 1) * 1000));
-                    iu._start_ms = cursorMs;
-                    let endMs = cursorMs + durMs;
-                    if (sceneDurationMs > 0 && endMs > sceneDurationMs) endMs = sceneDurationMs;
-                    iu._end_ms = endMs;
-                    cursorMs = endMs;
-                }
-                // Registration gate: only persist the duration self-heal for a
-                // book that is still in the registry. A deleted book whose disk
-                // book.json remains would otherwise get its image_units rows
-                // re-created here every time a client polls the scene storyboard.
-                // The in-memory durations are still computed and returned; only
-                // the PG write is suppressed.
-                const registered = typeof ctx.isBookRegistered !== 'function'
-                    ? true : await ctx.isBookRegistered(bookId);
-                if (registered) {
-                    for (const [idx, iu] of ius.entries()) {
-                        try {
-                            await ctx.iuRepo.upsertImageUnit(buildId, bookId, chapterId, sceneId, iu.unit_id, {
-                                scene_order: idx, text: iu.text, text_length: (iu.text || '').length,
-                                text_proportion: iu.text_proportion || 0, scene_duration_sec: sceneDuration || 0,
-                                estimated_duration_sec: iu.estimated_duration_sec || 0,
-                                scene_audio_file: naming.sceneAudioName(bookId, chapterId, sceneId),
-                                start_ms: iu._start_ms != null ? iu._start_ms : null,
-                                end_ms: iu._end_ms != null ? iu._end_ms : null,
-                            });
-                        } catch (pgErr) {
-                            console.warn('[SCENE STORYBOARD] Failed to persist IU to PG:', pgErr.message);
-                        }
-                    }
-                }
-            }
-
-            try {
-                const pgRows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, chapterId, sceneId);
-                if (pgRows && pgRows.length > 0) {
-                    const pgMap = {};
-                    for (const r of pgRows) {
-                        if ((r.start_ms || 0) > 0 || (r.end_ms || 0) > 0) pgMap[r.unit_id] = r;
-                    }
-                    for (const iu of ius) {
-                        const pg = pgMap[iu.unit_id];
-                        if (pg) { iu.start_ms = pg.start_ms; iu.end_ms = pg.end_ms; }
-                    }
-                }
-            } catch (dbErr) {
-                console.warn('[SCENE STORYBOARD] DB timing merge failed:', dbErr.message);
-            }
-
-            for (const iu of ius) {
-                const real = (iu.start_ms != null && iu.end_ms != null) ? (iu.end_ms - iu.start_ms) : 0;
-                if (real > 0) {
-                    iu.duration_ms = real;
-                } else if (iu.estimated_duration_sec && iu.estimated_duration_sec > 0) {
-                    iu.duration_ms = Math.round(iu.estimated_duration_sec * 1000);
-                } else {
-                    iu.duration_ms = 2000;
-                }
-            }
-
-            // Per-unit positions on the WHOLE-SCENE VIDEO timeline. Players
-            // seek the scene video by video_start_ms (its real timeline,
-            // measured from the merged/group files) instead of start_ms (the
-            // audio timeline) — on LTX builds the video drifts ahead of
-            // audio, and seeking to start_ms lands in the previous unit.
-            // Model-agnostic: on exact-timed builds (e.g. Minimax H3) the
-            // measurement equals start_ms and is a no-op. Best-effort:
-            // failures leave video_start_ms absent.
+            const view = await ctx.readinessOf(bookId);
+            const book = view ? view.loaded : ctx.playerModel.loadBook(bookId);
+            const units = jsonUnits(book, chapterId, sceneId);
+            const dur = await durationOf(view, chapterId, sceneId);
+            const image = view ? await view.get(chapterId, sceneId, 'image') : { state: 'none', units: {} };
+            const timed = dur.source === 'audio'
+                ? await pgTimings(buildId, bookId, chapterId, sceneId, new Set(units.map((u) => u.unit_id)))
+                : new Map();
+            const est = proportional(units, dur.sec);
+            const enc = encodeURIComponent;
+            const ius = units.map((u, i) => {
+                const t = timed.size ? timed.get(u.unit_id) : null;
+                const start = timed.size ? (t ? t.start_ms : null) : est[i].start_ms;
+                const end = timed.size ? (t ? t.end_ms : null) : est[i].end_ms;
+                const real = start != null && end != null ? end - start : 0;
+                const img = (image.units && image.units[u.unit_id]) || { state: 'pending', version: null };
+                return {
+                    unit_id: u.unit_id, scene_id: sceneId, text: u.text,
+                    text_proportion: est[i].text_proportion,
+                    estimated_duration_sec: est[i].estimated_duration_sec,
+                    start_ms: start, end_ms: end,
+                    duration_ms: real > 0 ? real : (est[i].estimated_duration_sec > 0 ? Math.round(est[i].estimated_duration_sec * 1000) : 2000),
+                    image: {
+                        url: ctx.withVersion(`/api/v1/iu-image/${enc(bookId)}/${enc(chapterId)}/${enc(sceneId)}/${enc(u.unit_id)}`, img.version),
+                        state: img.state,
+                    },
+                };
+            });
             try {
                 await ctx.playerPorts.computeVideoStartMs(ius, buildId, bookId, chapterId, sceneId, ctx.outputRoot);
             } catch (tlErr) {
                 console.warn(`[SCENE STORYBOARD] video_start_ms failed for ${bookId}/${chapterId}/${sceneId}: ${tlErr.message}`);
             }
-
-            res.json({ book_id: bookId, chapter_id: chapterId, scene_id: sceneId, build_id: buildId, ius });
+            res.json({
+                book_id: bookId, chapter_id: chapterId, scene_id: sceneId, build_id: buildId,
+                duration_sec: dur.sec > 0 ? Math.round(dur.sec * 1000) / 1000 : null,
+                duration_source: dur.source,
+                ius,
+            });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
@@ -256,129 +167,40 @@ module.exports = function(app, ctx, deps) {
             const audioPath = ctx.sceneAudioPath(buildId, bookId, chapterId, sceneId);
             if (!fs.existsSync(audioPath)) return res.status(404).json({ error: 'audio not ready' });
             const peaks = await ctx.playerPorts.computeWaveform(audioPath);
-            const duration = await image.getSceneDuration(buildId, bookId, chapterId, sceneId);
+            const view = await ctx.readinessOf(bookId);
+            const duration = view ? await view.duration(chapterId, sceneId) : 0;
             res.json({ peaks, duration_sec: Math.round(duration * 1000) / 1000, peak_count: peaks.length });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
     });
 
-    // ── Scene timings (GET + PUT) ────────────────────────────────────────
+    // ── Scene timings (GET read only + PUT) ──────────────────────────────
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/timings', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
-
-            let ius = [];
-            try {
-                const pgRows = await ctx.iuRepo.getImageUnitsForScene(buildId, bookId, chapterId, sceneId);
-                if (pgRows && pgRows.length > 0) {
-                    ius = pgRows.map(r => ({
-                        unit_id: r.unit_id, scene_order: r.scene_order || 0,
-                        // start_ms=0 is VALID — the first unit of every scene
-                        // starts at 0. Treating it as null made needsCompute
-                        // true on every GET, and the recompute-all path
-                        // (5a401fb) then wiped the user-saved timings right
-                        // after PUT. Rows that were never timed are 0/0 and
-                        // still fail the end>start check below.
-                        start_ms: r.start_ms != null ? Number(r.start_ms) : null,
-                        end_ms: r.end_ms != null ? Number(r.end_ms) : null,
-                        estimated_duration_sec: r.estimated_duration_sec || 0,
-                        text_proportion: r.text_proportion || 0,
-                    }));
-                }
-            } catch (dbErr) {
-                console.warn('[TIMINGS] PG read failed, falling back to book data:', dbErr.message);
-            }
-
-            if (ius.length === 0) {
-                try {
-                    const b = ctx.playerModel.loadBook(bookId);
-                    if (b) {
-                        for (const ch of b.chapters || []) {
-                            if (ch.chapter_id !== chapterId) continue;
-                            for (const sc of ch.scenes || []) {
-                                if (sc.scene_id !== sceneId) continue;
-                                let order = 0;
-                                for (const u of sc.units || []) {
-                                    ius.push({ unit_id: u.id, scene_order: order, start_ms: null, end_ms: null, estimated_duration_sec: 0, text_proportion: 0, _text: u.text || '' });
-                                    order++;
-                                }
-                                for (const db of sc.dialogue_blocks || []) {
-                                    for (const u of db.units || []) {
-                                        ius.push({ unit_id: u.id, scene_order: order, start_ms: null, end_ms: null, estimated_duration_sec: 0, text_proportion: 0, _text: u.text || '' });
-                                        order++;
-                                    }
-                                }
-                                const totalTextLen = ius.reduce((s, i) => s + i._text.length, 0);
-                                for (const iu of ius) {
-                                    iu.text_proportion = totalTextLen > 0 ? iu._text.length / totalTextLen : 1;
-                                    delete iu._order;
-                                    delete iu._text;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                } catch (bookErr) {
-                    console.warn('[TIMINGS] Book data fallback failed:', bookErr.message);
-                }
-            }
-
-            if (ius.length === 0) return res.json({ units: [], total_duration_ms: 0 });
-
-            const sceneDuration = await image.getSceneDuration(buildId, bookId, chapterId, sceneId);
-            const sceneDurationMs = Math.round(sceneDuration * 1000);
-
-            const needsDuration = ius.every(iu => !iu.estimated_duration_sec || iu.estimated_duration_sec === 0);
-            if (needsDuration && ius.length > 0) {
-                if (sceneDuration > 0) {
-                    for (const iu of ius) {
-                        iu.estimated_duration_sec = parseFloat((sceneDuration * (iu.text_proportion || 0)).toFixed(3));
-                    }
-                }
-            }
-
-            ius.sort((a, b) => a.scene_order - b.scene_order);
-
-            let cursorMs = 0;
-            const needsCompute = ius.some(iu => iu.start_ms == null || iu.end_ms == null || (Number(iu.end_ms) - Number(iu.start_ms)) <= 0);
-            // When needsCompute is true, always recompute ALL units from
-            // scratch using cumulative cursorMs. Trusting existing
-            // start_ms/end_ms values when some units are being recomputed
-            // creates inconsistent gaps: unit0 may be recomputed with the
-            // current scene_duration_sec, but unit1's "valid" timings from a
-            // different audio duration are kept unchanged, causing overlaps
-            // or gaps.
-            const units = ius.map(iu => {
-                if (!needsCompute && iu.start_ms != null && iu.end_ms != null && (Number(iu.end_ms) - Number(iu.start_ms)) > 0) {
-                    cursorMs = iu.end_ms;
-                    const clampedEndMs = sceneDurationMs > 0 ? Math.min(iu.end_ms, sceneDurationMs) : iu.end_ms;
-                    return { unit_id: iu.unit_id, scene_order: iu.scene_order, start_ms: iu.start_ms, end_ms: clampedEndMs, estimated_duration_sec: iu.estimated_duration_sec, text_proportion: iu.text_proportion };
-                }
-                const durMs = Math.max(200, Math.round((iu.estimated_duration_sec || 1) * 1000));
-                const start = cursorMs;
-                let end = cursorMs + durMs;
-                if (sceneDurationMs > 0 && end > sceneDurationMs) end = sceneDurationMs;
-                cursorMs = end;
-                return { unit_id: iu.unit_id, scene_order: iu.scene_order, start_ms: start, end_ms: end, estimated_duration_sec: iu.estimated_duration_sec || 0, text_proportion: iu.text_proportion || 0 };
+            const view = await ctx.readinessOf(bookId);
+            const book = view ? view.loaded : ctx.playerModel.loadBook(bookId);
+            const units = jsonUnits(book, chapterId, sceneId);
+            if (units.length === 0) return res.json({ units: [], total_duration_ms: 0 });
+            const dur = await durationOf(view, chapterId, sceneId);
+            const sceneMs = Math.round(dur.sec * 1000);
+            const timed = dur.source === 'audio'
+                ? await pgTimings(buildId, bookId, chapterId, sceneId, new Set(units.map((u) => u.unit_id)))
+                : new Map();
+            const est = proportional(units, dur.sec);
+            const allTimed = units.every((u) => timed.has(u.unit_id));
+            const out = units.map((u, i) => {
+                const t = allTimed ? timed.get(u.unit_id) : est[i];
+                const end = sceneMs > 0 ? Math.min(t.end_ms, sceneMs) : t.end_ms;
+                return {
+                    unit_id: u.unit_id, scene_order: i, start_ms: t.start_ms, end_ms: end,
+                    estimated_duration_sec: est[i].estimated_duration_sec, text_proportion: est[i].text_proportion,
+                };
             });
-
-            // Persist computed start_ms/end_ms back to PG so subsequent calls
-            // don't recompute from scratch.
-            if (needsCompute && units.length > 0) {
-                for (const u of units) {
-                    try {
-                        await ctx.iuRepo.upsertIuTiming(buildId, bookId, chapterId, sceneId, u.unit_id, u.start_ms, u.end_ms);
-                    } catch (persistErr) {
-                        console.warn('[TIMINGS] Failed to persist timing:', persistErr.message);
-                    }
-                }
-                ctx.log(`[TIMINGS] Persisted ${units.length} timing boundaries for ${bookId}/${chapterId}/${sceneId}`);
-            }
-
-            const totalMs = units.reduce((sum, u) => sum + (u.end_ms - u.start_ms), 0);
-            res.json({ units, total_duration_ms: totalMs });
+            const totalMs = out.reduce((s, u) => s + (u.end_ms - u.start_ms), 0);
+            res.json({ units: out, total_duration_ms: totalMs, duration_source: dur.source });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }
@@ -397,48 +219,28 @@ module.exports = function(app, ctx, deps) {
 
             const sorted = [...units].sort((a, b) => (existingMap[a.unit_id]?.scene_order ?? 0) - (existingMap[b.unit_id]?.scene_order ?? 0));
 
-            const sceneDuration = await image.getSceneDuration(build_id, bookId, chapterId, sceneId);
+            const view = await ctx.readinessOf(bookId);
+            const sceneDuration = view ? await view.duration(chapterId, sceneId) : 0;
             const sceneDurationMs = Math.round(sceneDuration * 1000);
 
             const recalculated = [];
             let cursorMs = 0;
-
             for (const unit of sorted) {
                 const preferredStart = unit.start_ms ?? 0;
                 const preferredEnd = unit.end_ms ?? 0;
                 let endMs = Math.max(preferredStart + 50, preferredEnd);
                 if (sceneDurationMs > 0 && endMs > sceneDurationMs) endMs = sceneDurationMs;
-                // Gapless boundary model: the handles are SHARED boundaries —
-                // the right handle of a unit is the left handle of the next
-                // one. When a unit would start AFTER the previous unit ended
-                // (a gap — e.g. the user dragged the shared boundary earlier
-                // and the next unit's start didn't follow), pull the start
-                // back to the previous unit's end so the timeline stays
-                // gapless and the next unit's left handle tracks the drag.
-                // Net effect: every non-first unit starts exactly where the
-                // previous one ends, so a client that reports a later start
-                // for a non-first unit (didn't cascade a shared boundary) is
-                // corrected server-side. cursorMs === 0 marks the FIRST unit
-                // — its left edge may intentionally sit after 0 (lead-in
-                // silence), so its preferred start is kept.
+                // Gapless boundary model: a non-first unit starts where the previous one ends.
                 let startMs = Math.max(preferredStart, cursorMs);
-                if (cursorMs > 0 && preferredStart > cursorMs) {
-                    startMs = cursorMs;
-                }
-                // Clamp the start so the interval is never zero-width or
-                // inverted (e.g. a handle dragged to the very end of the
-                // audio). A saved row with start >= end would make the next
-                // GET treat the whole scene as needsCompute and recompute ALL
-                // timings from text proportions — discarding the user's edits.
+                if (cursorMs > 0 && preferredStart > cursorMs) startMs = cursorMs;
+                // never zero-width or inverted
                 startMs = Math.min(startMs, Math.max(0, endMs - 50));
                 recalculated.push({ unit_id: unit.unit_id, start_ms: startMs, end_ms: endMs });
                 cursorMs = endMs;
             }
-
             for (const u of recalculated) {
                 await ctx.iuRepo.upsertIuTiming(build_id, bookId, chapterId, sceneId, u.unit_id, u.start_ms, u.end_ms);
             }
-
             res.json({ units: recalculated, recalculated: true });
         } catch (err) {
             res.status(500).json({ error: err.message });

@@ -906,9 +906,7 @@ async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters
     let namedCount = 0;
     const sceneParticipantIds = new Set(scene.participants || []);
 
-    if (scene.type === 'chapter_intro') {
-        // no character section for title cards
-    } else if (sceneParticipantIds.size > 0) {
+    if (sceneParticipantIds.size > 0) {
         const visualChars = [];
         const facelessChars = [];
         for (const pId of sceneParticipantIds) {

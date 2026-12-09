@@ -52,7 +52,7 @@ describe('AI Patch Validation — bundle contract guard (VBook 4 heroes)', () =>
         config.BOOKS_DIR = tmpDir;
 
         fs.writeFileSync(path.join(bookDir, 'manifest.json'), JSON.stringify({
-            book_id: bookId, vbook_version: 4, state: 'BOOTSTRAPPED', created_at: new Date().toISOString(),
+            book_id: bookId, vbook_version: 5, state: 'BOOTSTRAPPED', created_at: new Date().toISOString(),
         }, null, 2));
         fs.writeFileSync(path.join(bookDir, 'book.json'), JSON.stringify({
             book_id: bookId, title: 'Patch Validation Book', structure: { chapters_order: [] },

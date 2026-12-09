@@ -16,8 +16,8 @@ const SourceType = {
     AI_IMPORT: 'AI_IMPORT',
 };
 
+// VBook 5: no `typography` unit — typography lives in pages (../pages.cjs).
 const UnitType = {
-    TYPOGRAPHY: 'typography',
     TALKING_HEAD: 'talking_head',
     TRANSITION: 'transition',
     PERCEPTION: 'perception',

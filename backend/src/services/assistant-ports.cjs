@@ -41,6 +41,7 @@ function createAssistantPorts({
     bookModel, book, lazyBook, bundleValidator,
     providerGateway, chatEngine, sessionRepo,
     urlSafety, sharedPool, log,
+    bookPersist = null,
 }) {
     if (!bookModel?.loadBook) throw new Error('assistantPorts: bookModel.loadBook is required');
     if (typeof book?.saveBookBundle !== 'function') throw new Error('assistantPorts: book.saveBookBundle is required');
@@ -85,7 +86,18 @@ function createAssistantPorts({
         ['behaviour.json', 'behaviour'],
     ];
 
-    function persistBook(bookId, bundle) {
+    // VBook 5 step 4c (решение 22): an assistant edit goes through the host's
+    // book-persist — save, diff, dirty scenes, purge of removed scenes / pages —
+    // exactly like an editor save. Async (@animastor/assistant ≥ 0.5.0 awaits it).
+    async function persistBook(bookId, bundle) {
+        if (bookPersist && typeof bookPersist.save === 'function') {
+            const r = await bookPersist.save(bookId, bundle, { tag: 'ASSISTANT', write: (b) => writeBundle(bookId, b) });
+            return { ...r.write, dirty_scenes: r.dirty_scenes.length, removed: r.removed.length, purged: r.purged.length };
+        }
+        return writeBundle(bookId, bundle);
+    }
+
+    function writeBundle(bookId, bundle) {
         if (bundle.chapters?.length > 0) {
             book.saveBookBundle(bundle);
             return { mode: 'bundle' };

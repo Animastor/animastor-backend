@@ -22,7 +22,7 @@
 //
 // Previously extracted sub-registrars:
 //   status-routes.cjs    - status endpoints
-//   parse-routes.cjs     - parse/source/snapshot endpoints
+//   source-routes.cjs    - source/snapshot endpoints (lazy-parse removed, VBook 5)
 //   cache-routes.cjs     - cache inspection + teardown
 //   versions-routes.cjs  - version endpoints
 //   chunks-routes.cjs    - GET chunks, GET assets-state → moved to the
@@ -77,7 +77,7 @@ module.exports = function(app, redis, deps) {
 
     // Already-extracted sub-registrars (kept as-is)
     const registerStatusRoutes = require('./book/status-routes.cjs');
-    const registerParseRoutes = require('./book/parse-routes.cjs');
+    const registerSourceRoutes = require('./book/source-routes.cjs');
     const registerCacheRoutes = require('./book/cache-routes.cjs');
 
     const { log } = deps.utils;
@@ -90,12 +90,9 @@ module.exports = function(app, redis, deps) {
         log,
     });
 
-    // Parse / source / snapshot routes
-    registerParseRoutes(app, {
-        config: deps.config,
-        txtImporter: deps.txtImporter,
+    // Source / snapshot routes
+    registerSourceRoutes(app, {
         lazyBook: deps.lazyBook,
-        placeholderAudio: deps.placeholderAudio,
         bookSnapshot: deps.bookSnapshot,
         log,
     });
@@ -105,11 +102,9 @@ module.exports = function(app, redis, deps) {
         redis,
         config: deps.config,
         storage: deps.storage,
-        path: require('path'),
-        fs: require('fs'),
-        getAllChunks: deps.getAllChunks,
-        getChunk: deps.getChunk,
         cleanBookRedisKeys: deps.cleanBookRedisKeys,
+        // §8 (VBook 5 step 4c): gen_* rows go with the cache (purge of the book deletion)
+        purgeGenV2: deps.purgeGenV2,
         // manifest.build_id names the v2 build dir (Book Model facade, injected)
         getBookManifest: deps.getBookManifest,
         // Assistant-data purge port (extraction preparation — the cache

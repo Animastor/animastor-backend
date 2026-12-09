@@ -1,6 +1,80 @@
 # Changelog
 
-## 0.9.0 (2026-12-06, unpublished)
+## 0.10.3 (2026-12-07, unpublished)
+
+VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решение 22: `layer_config` lives in PostgreSQL only).
+
+- `book.json` never carries `layer_config`: `saveBookBundle` no longer keeps the copy found on disk, and
+  `bundleFilesFromBook` drops the field — nothing on disk, nothing in an exported `.vbook`.
+- A `layer_config` left in an older `book.json` is not read (`loadBook` / the book head drop it).
+- `extractBookBundle` + `buildBookFromBundle` still hand the value of an imported archive to the host
+  (`book.layer_config`), which seeds its PostgreSQL row before the first save.
+
+## 0.10.2 (2026-12-07, unpublished)
+
+VBook 5 step 4b (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §10.4).
+
+- The detector chapter map is an analysis cache: `book.json.analysis.structure_map` (`chapters`, `parts`,
+  `segments`, `detected_at`) instead of `book.json.structure.chapters` (dropped on the next write). New
+  `lazyBook.readStructureMap(bookMeta)` (reads the old field too). Schema: `bookMeta.analysis`.
+- A part title on its own line («ЧАСТЬ ПЕРВАЯ\nДОРОГА»): the title page `source_start/end` covers both lines
+  (`pages.headingSourceEnd`), so the coverage audit no longer reports the title as a gap.
+
+## 0.10.1 (2026-12-07)
+
+Narration of pages (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 18–19, owner 07.12). The picture
+(`text`) and the labels keep the book's layout and case; only `audio.text` changes.
+
+- `audio.text` is one line: indents, line breaks and repeated spaces collapse; lines join with a space, or with a
+  full stop when a line does not end with a punctuation mark; a final full stop when missing (the epigraph
+  «Не всё то золото, что блестит.\n            Пословица» → «Не всё то золото, что блестит. Пословица.»).
+- A line set in capitals is read in ordinary case: «ЧАСТЬ ПЕРВАЯ. ДОРОГА» → «Часть первая. Дорога.»; Roman numerals
+  stay («ГЛАВА III» → «Глава III.»); a line with lowercase letters is unchanged. The author of the cover in capitals
+  becomes a name («ЛЕВ ТОЛСТОЙ» → «Лев Толстой»).
+- New exports of `./pages`: `speechText`, `speechCase`, `nameCase`.
+
+## 0.10.0 (2026-12-07)
+
+**Breaking — VBook 5** (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, step 2: the format core). No
+compatibility with VBook 4 and no migration (решение 12): every book is generated again. A minor bump on 0.x —
+consumers on `^0.9.0` / `^0.5.0` do not pick it up by themselves; the backend pins one copy through its
+`overrides`.
+
+- **Version:** writers emit `manifest.vbook_version = 5`; readers accept `5`, `"5"`, `"5.x"`; 4 and older →
+  `UNSUPPORTED_VBOOK_VERSION` (as 3.1 in v4), the body says `supported: 5`.
+- **Pages** (`./pages`, §4.1): `{ page_id: pg-XXXXXXXX, kind: cover | part_title | epigraph | chapter_title,
+  text, audio: { voice, text } | null, style, image.prompt, hold_seconds, source_start/end }`;
+  `PAGE_HOLD_SECONDS_DEFAULT = 5`, `PAGES_CHAPTER = '_pages'`. `book.json.cover` — only when the detector found a
+  title; narration by language (ru «Автор. «Название».», en and others «Title, written by Author.»).
+  `structure.parts[] = { part_id: pt-XXXXXXXX, label, number_text, title, header_line, title_page,
+  epigraph_page }` (+ `first_segment_index`, `start_offset` for bootstrap); the epigraph page is the detected
+  text range verbatim (решение 17).
+- **Chapters:** only real sections; `type` as in ADR §2 (`preface` too, `body` stays `body`, `poem` → `body`),
+  `segment_index` (was `chapter_index`), `number_text`, `label`, `title`, `header_line`, `part_id`,
+  `title_page` (every type except body; the heading as written in the book — no `SEGMENT_LABELS` dictionary).
+  Order = `chapters_order` only: a new chapter goes after the last listed chapter with a smaller
+  `segment_index`, nothing is re-sorted (an editor chapter stays in place). `DuplicateSegmentIndexError`
+  (`duplicate_segment_index`) replaces `DuplicateChapterIndexError`; `findChapterBySegmentIndex`,
+  `assertUniqueSegmentIndex`, `insertIntoChaptersOrder` replace `findChapterByIndex`,
+  `assertUniqueChapterIndex`, `buildChaptersOrder`. Window option `segmentIndex` replaces `chapterIndex`.
+- **Reading:** `collectScenes` — scenes only; `collectPages` — `{ page, owner: { kind, id } }`;
+  `collectPlaybackOrder(book, { lang })` — cover → [part title → part epigraph at the first chapter of the part]
+  → chapter title → scenes, elements with `gen_chapter_id` / `gen_scene_id` (`_pages` / page_id for pages) and
+  `label`; `findPage`. Labels (`./labels`): chapters as in the book, part prefix when a «Глава 1» repeats in
+  different parts, «Сцена N» over scenes only, page captions; ru/en.
+- **Schemas:** `schemas/vbook-bundle-5.schema.json` + `schemas/vbook-page-5.schema.json` (replace
+  `vbook-bundle-4`); the validator mirrors them. An unknown page kind and `video.action` are kept and reported
+  in the new `warnings` of `validateBundleObject` / `validateBundleFile`. Refused: `chapter.chapter_index`,
+  `chapter.intro`, scene types `chapter_intro` / `cover`, unit type `typography`, chapter type `cover`.
+  `validateBundleFile('book.json')` now checks the cover and the parts.
+- **Removed (ADR §9):** `createChapterIntroScene`, `createCoverChapter`, `saveCoverChapter`, `buildSegmentIntro`
+  and `SEGMENT_LABELS`, the migration `chapter_intro → chapter.intro`, the lazy-parse path
+  (`lazy-book/parse.js`, `buildLazyChapterIntro`, `lazyParseNextWindow`, `lazyParseChapter`, export
+  `./lazy-book/parse`), `collectSceneList`, `chapter_intro_style`, `has_prologue` / `has_epilogue` (not written,
+  not read), the `ch.chapter_id ?? ch.chapter` fallbacks, `UnitType.TYPOGRAPHY`, `getCoverPath`, the typography
+  style branch for AI scenes. A repeated first window keeps nothing from the old scenes.
+
+## 0.9.0 (2026-12-06)
 
 Auto voice reference (animastor-docs `architecture/AUTO_VOICE_REFERENCE.md`,
 owner's decisions 06.12): an audio command that finds no reference makes one

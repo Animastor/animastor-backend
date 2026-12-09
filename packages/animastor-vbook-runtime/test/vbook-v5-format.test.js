@@ -1,5 +1,5 @@
 // ======================================================
-// VBook 4 on disk — приёмка шага 1 на уровне пакета (VBOOK_FORMAT_V4 §12)
+// VBook 5 on disk (layout of VBOOK_FORMAT_V4 §12 step 1, version 5 — VBOOK_FORMAT_V5)
 // ======================================================
 // 1.1 layout of a new book, 1.2 export → import → export, 1.3 a 3.1 book on
 // disk, 1.4 archive root, 1.6 a broken hero file. The route-level halves of the
@@ -74,7 +74,7 @@ function analysisWindow() {
     };
 }
 
-describe('VBook 4 format — acceptance of step 1 (package level)', () => {
+describe('VBook 5 format — on-disk layout and version gate (package level)', () => {
     let sandbox, books, previousRoot = null;
     before(() => { previousRoot = isBooksRootConfigured() ? getBooksRoot() : null; });
     after(() => { if (previousRoot) configureBooksRoot(previousRoot); });
@@ -93,13 +93,13 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
     }
 
     describe('1.1 a book created from TXT has the §3 layout', () => {
-        it('1.1 a fresh draft is born with manifest v4, the narrator file and behaviour.json; no 3.1 files', () => {
+        it('1.1 a fresh draft is born with manifest v5, the narrator file and behaviour.json; no 3.1 files', () => {
             const { bookId, manifest } = lazyBook.createDraftBook(SOURCE, lazyBook.SourceType.TXT, 'zima.txt');
             const dir = path.join(books, bookId);
             expect(tree(dir)).to.deep.equal(['behaviour.json', 'book.json', 'characters/', 'characters/narrator.json', 'manifest.json', 'source.txt']);
-            expect(manifest.vbook_version).to.equal(4);
+            expect(manifest.vbook_version).to.equal(5);
             const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
-            expect(onDisk.vbook_version).to.be.a('number').and.equal(4);
+            expect(onDisk.vbook_version).to.be.a('number').and.equal(5);
             const narrator = JSON.parse(fs.readFileSync(path.join(dir, 'characters', 'narrator.json'), 'utf8'));
             expect(narrator).to.include({ schema: 'animastor.character/1', id: 'narrator', role: 'narrator' });
             expect(narrator.voice.timbre).to.be.a('string').and.not.equal('');
@@ -125,7 +125,7 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
             expect(files.filter((f) => f.startsWith('chapters/') && f !== 'chapters/')).to.deep.equal(chapterFiles);
 
             const book = vbook.loadBook(bookId);
-            expect(book.manifest.vbook_version).to.equal(4);
+            expect(book.manifest.vbook_version).to.equal(5);
             expect(Object.keys(book).sort()).to.deep.equal(['behaviour', 'bible', 'book', 'chapters', 'hero_issues', 'heroes', 'locations', 'manifest']);
             expect(book.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'yura', 'anna']);
             expect(book.book.structure.characters_order).to.deep.equal(['narrator', 'yura', 'anna']);
@@ -173,7 +173,7 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
                 { id: 'yura', name: 'Юра', appearance: 'man', clothes: 'jacket', voice: 'A completely different voice.' },
                 { id: 'boris', name: 'Борис', appearance: 'old man, grey beard', clothes: 'fur coat', video_tokens: ['old man'] },
             ];
-            lazyBook.appendToBook(bookId, second, { chapterIndex: 1, chapterTitle: 'Вторая' });
+            lazyBook.appendToBook(bookId, second, { segmentIndex: 1, chapterTitle: 'Вторая' });
             const book = vbook.loadBook(bookId);
             expect(book.heroes.map((h) => h.id)).to.deep.equal(['narrator', 'yura', 'anna', 'boris']);
             expect(vbook.heroes.findHero(book, 'yura').voice).to.deep.equal({ timbre: 'Edited by hand.', manner: 'Slow.', timbre_source: 'user', reference });
@@ -209,6 +209,29 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
             expect(zipContents(second.buffer)).to.deep.equal(firstFiles);
             // and what is on disk is exactly what the archive holds — nothing more
             expect(contents(dir)).to.deep.equal(firstFiles);
+        });
+
+        it('0.10.3 (решение 22): layer_config is never in book.json, never read from it, never exported; an imported bundle hands it over', async () => {
+            const bookId = newBook();
+            const dir = path.join(books, bookId);
+            const metaPath = path.join(dir, 'book.json');
+            // an older book.json with a copy: not read, dropped by the next save
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+            fs.writeFileSync(metaPath, JSON.stringify({ ...meta, layer_config: { image_enabled: false } }));
+            const loaded = vbook.loadBook(bookId);
+            expect(loaded.book).to.not.have.property('layer_config');
+            const exported = vbook.exportBookBundle(bookId);
+            expect(JSON.parse(zipContents(exported.buffer)['book.json'])).to.not.have.property('layer_config');
+            vbook.saveBookBundle({ ...loaded, book: { ...loaded.book, layer_config: { video_enabled: true } } });
+            expect(JSON.parse(fs.readFileSync(metaPath, 'utf8'))).to.not.have.property('layer_config');
+            // a .vbook made elsewhere with layer_config: the import sees it (the host seeds PG), the save drops it
+            const zip = new AdmZip(exported.buffer);
+            zip.updateFile('book.json', Buffer.from(JSON.stringify({ ...JSON.parse(zipContents(exported.buffer)['book.json']), layer_config: { image_enabled: false } })));
+            const imported = vbook.buildBookFromBundle(vbook.extractBookBundle(zip.toBuffer(), { log: () => {} }));
+            expect(imported.book.layer_config).to.deep.equal({ image_enabled: false });
+            await vbook.resetBook(bookId);
+            vbook.saveBookBundle(imported);
+            expect(JSON.parse(fs.readFileSync(metaPath, 'utf8'))).to.not.have.property('layer_config');
         });
 
         it('1.2 the archive is flat: manifest.json in the root, no top-level folder', () => {
@@ -255,7 +278,7 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
             return dir;
         }
 
-        for (const [label, version, stated] of [['3.1', '3.1', '3.1'], ['no version', undefined, null], ['a newer version', 5, '5']]) {
+        for (const [label, version, stated] of [['4 (v4 book)', 4, '4'], ['"4.2"', '4.2', '4.2'], ['3.1', '3.1', '3.1'], ['no version', undefined, null], ['a newer version', 6, '6']]) {
             it(`1.3 ${label}: every loader throws UNSUPPORTED_VBOOK_VERSION and not one file changes`, () => {
                 const dir = plant31(version);
                 const before = contents(dir);
@@ -276,7 +299,7 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
                     expect(err, attempt.toString()).to.be.instanceOf(bookModel.BookModelError);
                     expect(err.code).to.equal('UNSUPPORTED_VBOOK_VERSION');
                     expect(err.vbookVersion).to.equal(stated);
-                    expect(err.supported).to.equal(4);
+                    expect(err.supported).to.equal(5);
                 }
                 expect(contents(dir)).to.deep.equal(before);
                 expect(mtimes()).to.deep.equal(stamps);
@@ -288,11 +311,11 @@ describe('VBook 4 format — acceptance of step 1 (package level)', () => {
             const err = refusal(() => vbook.loadBook('old_book'));
             const ru = vbook.vbookVersion.unsupportedVersionBody(err, 'ru');
             expect(ru).to.deep.equal({
-                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 4,
-                message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 4.',
+                error: 'unsupported_vbook_version', vbook_version: '3.1', supported: 5,
+                message: 'Книга сохранена в формате VBook 3.1, который больше не поддерживается. Импортируйте исходный текст заново — книга будет создана в формате 5.',
             });
             expect(vbook.vbookVersion.unsupportedVersionBody(err, 'en-US').message).to.match(/^This book is saved in VBook 3\.1/);
-            plant31(5);
+            plant31(6);
             expect(vbook.vbookVersion.unsupportedVersionBody(refusal(() => vbook.loadBook('old_book')), 'ru').message)
                 .to.equal('Книга создана более новой версией Animastor.');
         });

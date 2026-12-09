@@ -2,10 +2,22 @@
   "book_id": "evening_city_demo",
   "title": "Вечер в городе",
   "author": "М. Демин",
+  "cover": {
+    "page_id": "pg-9f05d952",
+    "kind": "cover",
+    "text": "Вечер в городе\n\nМ. Демин",
+    "audio": {
+      "voice": "narrator",
+      "text": "М. Демин. «Вечер в городе»."
+    },
+    "style": "soviet_book_page",
+    "image": {
+      "prompt": "book cover typography, soviet book style, vertical full-page composition, centered text layout, prominent title, image quality: high detail, crisp lettering, sharp focus. text on the page: \"Вечер в городе\n\nМ. Демин\""
+    },
+    "hold_seconds": null
+  },
   "structure": {
-    "has_prologue": true,
     "chapters_order": [
-      "ch-2a7fee78.json",
       "ch-ce87fec4.json",
       "ch-319c798a.json"
     ],
@@ -28,7 +40,6 @@
     }
   },
   "transitions": {
-    "chapter_intro_style": "soviet_book_page",
     "default_transition": "cut",
     "soft_transition": "fade"
   }

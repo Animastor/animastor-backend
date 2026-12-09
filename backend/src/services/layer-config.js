@@ -12,11 +12,10 @@
 //   Redis is not used: the former per-book Redis key (layer-config family) is
 //   neither read nor written, a FLUSHDB does not touch the config.
 //
-//   book.json `layer_config` stays a best-effort copy (export / portability):
-//     - set() writes it after the PG upsert (an fs failure never fails set);
-//     - get() reads it ONCE when the book has no PG row yet and seeds the row
-//       from it (lazy migration of books created before the table); with no
-//       row and no copy get() returns DEFAULTS and writes nothing.
+//   VBook 5 step 4c (решение 22): PostgreSQL is the ONLY store. book.json does
+//   not carry layer_config (runtime 0.10.3 neither writes nor reads it, a .vbook
+//   export has none); an imported .vbook with layer_config seeds the PG row once
+//   (seed(), after the book is registered). No row → DEFAULTS, nothing written.
 //
 // Signatures: get(bookId), set(bookId, partial), getChunkSize(bookId). The
 // former (redis, bookId[, partial]) form is still accepted — the redis
@@ -29,9 +28,6 @@
 //   - VBook agent (chunk_size, analysis_*, imagined_passports), player playback queue
 //   - legacy runtime through the O-10 LayerConfigPort (storage/layer-config-adapter)
 
-const fs = require('fs');
-const path = require('path');
-const config = require('../config/runtime-config');
 
 const SCOPES = Object.freeze({
     CURRENT_SCENE:      'current_scene',
@@ -122,87 +118,38 @@ function _clampInt(value, min, max, fallback) {
 }
 
 /**
- * Per-book layer config. PG row → normalize; no row → the durable book.json
- * copy, inserted into PG (ON CONFLICT DO NOTHING — a concurrent writer wins
- * and its row is returned); no copy either → DEFAULTS, nothing written.
- * A book without a books row (not registered in PG) gets its durable copy
- * or DEFAULTS and no row. PG errors propagate (fail loud, as Redis did).
+ * Per-book layer config: the PG row (normalized), else DEFAULTS (nothing
+ * written). PG errors propagate (fail loud).
  */
 async function get(a, b) {
     const bookId = _bookIdArg(a, b);
     if (!bookId) return { ...DEFAULTS };
     const stored = await repo().getConfig(bookId);
-    if (stored) return normalize(stored);
+    return stored ? normalize(stored) : { ...DEFAULTS };
+}
 
-    const durable = _readDurable(bookId);
-    if (!durable) return { ...DEFAULTS };
+/**
+ * Initial value of an imported .vbook (book.layer_config of the archive): the
+ * PG row is created when the book has none (ON CONFLICT DO NOTHING — an
+ * existing row wins). @returns {Promise<object|null>} the stored config, null
+ * when the book is not registered in PG (no books row) or there is no value.
+ */
+async function seed(bookId, raw) {
+    if (!bookId || !raw || typeof raw !== 'object') return null;
     try {
-        const seeded = await repo().insertIfMissing(bookId, durable);
-        if (seeded) return normalize(seeded);
+        const stored = await repo().insertIfMissing(bookId, normalize(raw));
+        return stored ? normalize(stored) : normalize(await repo().getConfig(bookId));
     } catch (err) {
-        if (err.code !== repo().FOREIGN_KEY_VIOLATION) throw err;
-    }
-    return durable;
-}
-
-/**
- * Внутренний helper: нормализованная durable layer_config из book.json или null.
- * Форматы: multi-file <BOOKS_DIR>/<bookId>/book.json и legacy <BOOKS_DIR>/<bookId>.json.
- * Используется get() (засев отсутствующей PG-строки) и set() (база для merge,
- * когда строки ещё нет).
- * Best-effort: сбой чтения/парсинга → null.
- */
-function _readDurable(bookId) {
-    if (!bookId) return null;
-    try {
-        const booksDir = config.BOOKS_DIR;
-        if (!booksDir) return null;
-        const dirMeta = path.join(booksDir, bookId, 'book.json');
-        const legacyMeta = path.join(booksDir, `${bookId}.json`);
-        const metaPath = fs.existsSync(dirMeta) ? dirMeta : (fs.existsSync(legacyMeta) ? legacyMeta : null);
-        if (!metaPath) return null;
-        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        if (!meta.layer_config || typeof meta.layer_config !== 'object') return null;
-        return normalize(meta.layer_config);
-    } catch (_) {
-        return null;
+        if (err.code === repo().FOREIGN_KEY_VIOLATION) return null;
+        throw err;
     }
 }
 
-/**
- * Durable-копия конфига в book.json (best-effort; экспорт / переносимость).
- *
- * Читает book.json на диске (multi-file: <BOOKS_DIR>/<bookId>/book.json,
- * legacy: <BOOKS_DIR>/<bookId>.json), кладёт туда layer_config и перезаписывает.
- * Если книга ещё не записана на диск — просто пропускает (PG остаётся
- * единственным источником; копия появится при следующем set()).
- *
- * @returns {boolean} true если durable-копия записана
- */
-function persistToBook(bookId, cfg) {
-    if (!bookId || !cfg) return false;
-    try {
-        const booksDir = config.BOOKS_DIR;
-        if (!booksDir) return false;
-
-        const dirPath = path.join(booksDir, bookId);
-        const metaPath = path.join(dirPath, 'book.json');
-        if (!fs.existsSync(metaPath)) {
-            // Legacy single-file format
-            const legacyPath = path.join(booksDir, `${bookId}.json`);
-            if (!fs.existsSync(legacyPath)) return false;
-            const meta = JSON.parse(fs.readFileSync(legacyPath, 'utf8'));
-            meta.layer_config = { ...cfg, updated_at: Date.now() };
-            fs.writeFileSync(legacyPath, JSON.stringify(meta, null, 2));
-            return true;
-        }
-        const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        meta.layer_config = { ...cfg, updated_at: Date.now() };
-        fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2));
-        return true;
-    } catch (_) {
-        // Best-effort: сбой диска не должен ломать живой set()
-        return false;
+/** A book without a books row cannot keep a layer config (PG only, решение 22). */
+class BookNotRegisteredError extends Error {
+    constructor(bookId) {
+        super(`book ${bookId} is not registered — its layer config cannot be stored`);
+        this.code = 'book_not_registered';
     }
 }
 
@@ -244,14 +191,8 @@ function _merge(current, partial) {
 /**
  * Atomic partial update: one transaction, serialized per book by an advisory
  * lock (two concurrent set() on different fields both survive). Base for the
- * merge = the PG row, else the durable book.json copy, else DEFAULTS. The
- * book.json copy is written while the lock is held, so copies land in the
- * same order as the PG writes (best-effort: an fs failure is ignored).
- * A book without a books row (not registered in PG — e.g. an import whose
- * workspace could not be resolved): no PG row can exist, so the merged config
- * goes to the book.json copy only (best-effort, not serialized) and is
- * returned as before; get() seeds the PG row from it once the book is
- * registered. The API answer does not change.
+ * merge = the PG row, else DEFAULTS. A book without a books row → throws
+ * BookNotRegisteredError (code book_not_registered): PG is the only store.
  */
 async function set(a, b, c) {
     const [bookId, partial] = typeof a === 'string' ? [a, b] : [b, c];
@@ -259,17 +200,11 @@ async function set(a, b, c) {
     try {
         return await repo().update(
             bookId,
-            (stored) => _merge(
-                stored ? normalize(stored) : (_readDurable(bookId) || { ...DEFAULTS }),
-                partial || {}),
-            (next) => { persistToBook(bookId, next); }
-        );
+            (stored) => _merge(stored ? normalize(stored) : { ...DEFAULTS }, partial || {}),
+            () => {});
     } catch (err) {
-        if (err.code !== repo().FOREIGN_KEY_VIOLATION) throw err;
-        const next = _merge(_readDurable(bookId) || { ...DEFAULTS }, partial || {});
-        persistToBook(bookId, next);
-        console.warn(`[LAYER-CONFIG] ${bookId}: no books row — config kept in book.json only until the book is registered`);
-        return next;
+        if (err.code === repo().FOREIGN_KEY_VIOLATION) throw new BookNotRegisteredError(bookId);
+        throw err;
     }
 }
 
@@ -308,5 +243,6 @@ module.exports = {
     normalize,
     isValidScope,
     getChunkSize,
-    persistToBook,
+    seed,
+    BookNotRegisteredError,
 };

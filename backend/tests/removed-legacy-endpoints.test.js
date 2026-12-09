@@ -39,6 +39,9 @@ const REMOVED = [
     ['POST', '/api/v1/debug/audio/recover'],
     ['GET', '/api/v1/debug/runtime/status'],
     ['GET', '/api/v1/book/b1/source-chapters'],
+    // 2026-12-07, VBook 5 шаг 2 (VBOOK_FORMAT_V5 §9): the lazy-parse path
+    ['POST', '/api/v1/book/b1/lazy-parse'],
+    ['POST', '/api/v1/book/b1/lazy-parse-to'],
 ];
 
 // Kept until task H (VBook as a generate layer).
@@ -83,7 +86,7 @@ function buildApp() {
     require('../src/routes/book/generation-routes.cjs')(app, redis, deps);
     require('../src/routes/book/import-routes.cjs')(app, redis, deps);
     require('../src/routes/book/status-routes.cjs')(app, deps);
-    require('../src/routes/book/parse-routes.cjs')(app, deps);
+    require('../src/routes/book/source-routes.cjs')(app, deps);
     require('../src/routes/debug-routes.cjs')(app, redis, deps);
     const { createV2Routes } = require('../src/orchestration-v2/routes');
     const v2 = createV2Routes({
@@ -132,7 +135,7 @@ describe('removed legacy endpoints (ORCHESTRATION_V2 §11.3, 2026-11-28)', () =>
     });
 
     it('no source registers a removed path; the deleted route files stay deleted', () => {
-        const ROUTE_RE = /app\.(?:get|post|put|delete|patch)\(\s*['"`](\/api\/v1\/(?:generate|book\/:bookId\/(?:generate-next|recover-placeholders|generation-state|regenerate|cancel-generation|progress-panel)|book\/(?:load-vbook|import-txt|import-text)|worker\/status))['"`]/;
+        const ROUTE_RE = /app\.(?:get|post|put|delete|patch)\(\s*['"`](\/api\/v1\/(?:generate|book\/:bookId\/(?:generate-next|lazy-parse|lazy-parse-to|recover-placeholders|generation-state|regenerate|cancel-generation|progress-panel)|book\/(?:load-vbook|import-txt|import-text)|worker\/status))['"`]/;
         const roots = [path.join(BACKEND, 'src'), ...fs.readdirSync(path.join(REPO, 'packages')).map((p) => path.join(REPO, 'packages', p, 'src'))];
         const hits = [];
         const walk = (d) => {
@@ -147,7 +150,7 @@ describe('removed legacy endpoints (ORCHESTRATION_V2 §11.3, 2026-11-28)', () =>
         };
         roots.forEach(walk);
         expect(hits).to.deep.equal([]);
-        for (const f of ['routes/book/progress-panel.cjs', 'routes/book/recovery-routes.cjs', 'services/regenerate-hub-sweep.cjs']) {
+        for (const f of ['routes/book/progress-panel.cjs', 'routes/book/recovery-routes.cjs', 'services/regenerate-hub-sweep.cjs', 'routes/book/parse-routes.cjs', 'book/lazy-book/parse.js']) {
             expect(fs.existsSync(path.join(BACKEND, 'src', f)), f).to.equal(false);
         }
     });

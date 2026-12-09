@@ -1,8 +1,9 @@
 // ======================================================
-// VBOOK BUNDLE 4 — validator ↔ schema contract sync (audit A1)
+// VBOOK BUNDLE 5 — validator ↔ schema contract sync (audit A1)
 // ======================================================
 // The schemas at packages/animastor-vbook-runtime/schemas/ —
-// vbook-bundle-4.schema.json (the in-memory book) and
+// vbook-bundle-5.schema.json (the in-memory book), vbook-page-5.schema.json
+// (a page of VBOOK_FORMAT_V5 §4.1) and
 // character-1.schema.json (a hero file, normative copy from animastor-docs,
 // architecture/VBOOK_FORMAT_V4.md) — are pinned to bundle-validator.cjs rule
 // by rule. What the validator rejects, the schema rejects, and vice versa —
@@ -17,9 +18,10 @@
 //       recorded as a conscious validator gap, NOT silently drifted;
 //   D3  JSON-serializability (NaN/circular) — validator-side pre-write
 //       hardening; unexpressable in a schema of parsed JSON;
-//   D4  uniqueness (hero ids in heroes[], rule ids in behaviour.rules) and the
-//       beyond-schema rules of a hero file — validator-only.
-// The 3.1 schema is gone together with the format: VBook 3.1 is not readable.
+//   D4  uniqueness (hero ids in heroes[], rule ids in behaviour.rules, part_id in
+//       structure.parts) and the beyond-schema rules of a hero file —
+//       validator-only; page warnings (unknown kind, video.action) — both accept.
+// The 3.1 and 4 schemas are gone together with the formats (VBOOK_FORMAT_V5, решение 12).
 
 const { expect } = require('chai');
 const fs = require('fs');
@@ -28,7 +30,8 @@ const Ajv2020 = require('ajv/dist/2020');
 const { REPO_ROOT } = require('./helpers');
 
 const SCHEMAS_DIR = path.join(REPO_ROOT, 'packages', 'animastor-vbook-runtime', 'schemas');
-const SCHEMA_PATH = path.join(SCHEMAS_DIR, 'vbook-bundle-4.schema.json');
+const SCHEMA_PATH = path.join(SCHEMAS_DIR, 'vbook-bundle-5.schema.json');
+const PAGE_SCHEMA_PATH = path.join(SCHEMAS_DIR, 'vbook-page-5.schema.json');
 const CHARACTER_SCHEMA_PATH = path.join(SCHEMAS_DIR, 'character-1.schema.json');
 const schema = JSON.parse(fs.readFileSync(SCHEMA_PATH, 'utf8'));
 const characterSchema = JSON.parse(fs.readFileSync(CHARACTER_SCHEMA_PATH, 'utf8'));
@@ -37,6 +40,7 @@ const validator = require('@animastor/vbook-runtime/bundle-validator.cjs');
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 ajv.addSchema(characterSchema);
+ajv.addSchema(JSON.parse(fs.readFileSync(PAGE_SCHEMA_PATH, 'utf8')));
 const schemaAccepts = ajv.compile(schema);
 
 function schemaRejects(value) {
@@ -59,13 +63,14 @@ function validatorVerdict(bundle) {
 }
 
 const HERO = (extra = {}) => ({ schema: 'animastor.character/1', id: 'v1', ...extra });
+const PAGE = (extra = {}) => ({ page_id: 'pg-0000000a', kind: 'chapter_title', text: 'Глава 1', audio: { voice: 'narrator', text: 'Глава 1.' }, style: 'soviet_book_page', image: { prompt: 'p' }, hold_seconds: null, ...extra });
 const REF = (extra = {}) => ({ file: 'voices/v1/c1.wav', ref_text: 'Фраза.', source: 'designed', model: 'm', seed: 3, sha256: 'a'.repeat(64), verification: 'passed', locked: true, ...extra });
 
-describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', () => {
-    it('the canonical schema files are present in the package; the 3.1 schema is gone', () => {
-        expect(schema.$id).to.include('vbook-bundle-4');
+describe('vbook-bundle-5: schema exists and mirrors the validator (audit A1)', () => {
+    it('the canonical schema files are present in the package; the 3.1 and 4 schemas are gone', () => {
+        expect(schema.$id).to.include('vbook-bundle-5');
         expect(characterSchema.title).to.equal('animastor.character/1');
-        expect(fs.readdirSync(SCHEMAS_DIR).sort()).to.deep.equal(['character-1.schema.json', 'vbook-bundle-4.schema.json']);
+        expect(fs.readdirSync(SCHEMAS_DIR).sort()).to.deep.equal(['character-1.schema.json', 'vbook-bundle-5.schema.json', 'vbook-page-5.schema.json']);
     });
 
     // Two-way equivalence battery: every probe mutates one rule family.
@@ -121,6 +126,18 @@ describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', (
         ['scene_id bad grammar', (b) => { b.chapters = [{ scenes: [{ scene_id: 'sc-zz' }] }]; }],
         ['participants is a string', (b) => { b.chapters = [{ scenes: [{ participants: 'a' }] }]; }],
         ['participants has an empty string', (b) => { b.chapters = [{ scenes: [{ participants: ['ok', ''] }] }]; }],
+        // VBook 5 (VBOOK_FORMAT_V5 §4): pages, parts, real chapters
+        ['v5 cover page', (b) => { b.book = { cover: PAGE({ kind: 'cover' }) }; }],
+        ['cover page with a bad page_id', (b) => { b.book = { cover: PAGE({ page_id: 'pg-1' }) }; }],
+        ['part with title and epigraph pages', (b) => { b.book = { structure: { parts: [{ part_id: 'pt-0000000a', title_page: PAGE({ kind: 'part_title' }), epigraph_page: PAGE({ kind: 'epigraph' }) }] } }; }],
+        ['part_id bad grammar', (b) => { b.book = { structure: { parts: [{ part_id: 'part-1' }] } }; }],
+        ['chapter with type, segment_index and title_page', (b) => { b.chapters = [{ chapter_id: 'ch-000001', type: 'preface', segment_index: 0, title_page: PAGE(), scenes: [] }]; }],
+        ['chapter type unknown', (b) => { b.chapters = [{ type: 'interlude', scenes: [] }]; }],
+        ['chapter.chapter_index (v4)', (b) => { b.chapters = [{ chapter_index: 0, scenes: [] }]; }],
+        ['chapter.intro (v4)', (b) => { b.chapters = [{ intro: { text: 'x' }, scenes: [] }]; }],
+        ['scene chapter_intro (v4)', (b) => { b.chapters = [{ scenes: [{ type: 'chapter_intro' }] }]; }],
+        ['typography unit (v4)', (b) => { b.chapters = [{ scenes: [{ units: [{ id: 'iu-000001', type: 'typography' }] }] }]; }],
+        ['page title text missing', (b) => { b.chapters = [{ title_page: { page_id: 'pg-00000001', kind: 'chapter_title', image: { prompt: 'p' } }, scenes: [] }]; }],
     ];
 
     PROBES.forEach(([name, mutate]) => {
@@ -135,10 +152,10 @@ describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', (
 
     it('the canonical bundle passes both sides', () => {
         const bundle = baseBundle();
-        bundle.manifest.vbook_version = 4;
-        bundle.book = { book_id: 'b1', structure: { chapters_order: ['ch-000001.json'], characters_order: ['narrator'] } };
+        bundle.manifest.vbook_version = 5;
+        bundle.book = { book_id: 'b1', cover: PAGE({ kind: 'cover' }), structure: { chapters_order: ['ch-000001.json'], characters_order: ['narrator'], parts: [] } };
         bundle.chapters = [{
-            chapter_id: 'ch-000001',
+            chapter_id: 'ch-000001', type: 'chapter', segment_index: 0, title_page: PAGE(),
             scenes: [{ scene_id: 'sc-000001', participants: ['c1', 'c2'], units: [{ id: 'iu-000001' }] }],
         }];
         expect(validatorVerdict(bundle)).to.equal(true);
@@ -149,12 +166,12 @@ describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', (
     describe('documented delta D1: manifest production fields (schema-strict, producer-pinned)', () => {
         it('schema rejects a wrong vbook_version / state / source value the validator tolerates', () => {
             const bundle = baseBundle();
-            for (const version of ['3.1', '3.0', 3, '5', 4.5]) {
+            for (const version of ['3.1', '3.0', 3, 4, '4', '4.1', '6', 5.5]) {
                 bundle.manifest.vbook_version = version;
                 expect(validatorVerdict(bundle), 'the validator leaves the version to assertSupportedVbookVersion').to.equal(true);
                 expect(schemaRejects(bundle), `schema freezes the production contract (${version})`).to.equal(true);
             }
-            for (const version of [4, '4', '4.1']) {
+            for (const version of [5, '5', '5.1']) {
                 bundle.manifest.vbook_version = version;
                 expect(schemaRejects(bundle), `readable version ${version}`).to.equal(false);
             }
@@ -162,22 +179,23 @@ describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', (
 
         it('the version gate itself refuses what the schema refuses', () => {
             const { isSupportedVbookVersion } = require('@animastor/vbook-runtime/vbook-version.cjs');
-            for (const version of ['3.1', '3.0', 3, '5', 4.5, undefined, null, '']) {
+            for (const version of ['3.1', '3.0', 3, 4, '4', '4.1', '6', 5.5, undefined, null, '']) {
                 expect(isSupportedVbookVersion({ vbook_version: version }), String(version)).to.equal(false);
             }
-            for (const version of [4, '4', '4.1']) expect(isSupportedVbookVersion({ vbook_version: version })).to.equal(true);
+            for (const version of [5, '5', '5.1']) expect(isSupportedVbookVersion({ vbook_version: version })).to.equal(true);
         });
 
-        it('producers emit the integer vbook_version 4 with enum-conforming state/source', () => {
+        it('producers emit the integer vbook_version 5 with enum-conforming state/source', () => {
             const draftSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages', 'animastor-vbook-runtime', 'src', 'lazy-book', 'draft.js'), 'utf8');
             expect(draftSrc).to.match(/vbook_version:\s*SUPPORTED_VBOOK_VERSION/);
-            expect(require('@animastor/vbook-runtime/vbook-version.cjs').SUPPORTED_VBOOK_VERSION).to.equal(4);
+            expect(require('@animastor/vbook-runtime/vbook-version.cjs').SUPPORTED_VBOOK_VERSION).to.equal(5);
             expect(draftSrc).to.match(/source:\s*sourceType/);
             expect(draftSrc).to.match(/state:\s*BookState\.RAW_IMPORTED/);
             // The blank-book producer lives in the @animastor/editor package
             // since the Phase 4 move (docs/architecture/editor-module-extraction-audit.md).
             const crudSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages', 'animastor-editor', 'src', 'entity-crud-routes.cjs'), 'utf8');
-            expect(crudSrc).to.match(/vbook_version:\s*4,/);
+            // The editor writes the version of the installed runtime (no literal).
+            expect(crudSrc).to.match(/vbook_version:\s*SUPPORTED_VBOOK_VERSION,/);
             for (const src of [draftSrc, crudSrc]) expect(src).to.not.match(/vbook_version:\s*'3/);
         });
 
@@ -199,6 +217,19 @@ describe('vbook-bundle-4: schema exists and mirrors the validator (audit A1)', (
             dupRule.behaviour.rules = [{ id: 'r' }, { id: 'r' }];
             expect(schemaRejects(dupRule)).to.equal(false);
             expect(validatorVerdict(dupRule)).to.equal(false);
+            const dupPart = baseBundle();
+            dupPart.book = { structure: { parts: [{ part_id: 'pt-0000000a' }, { part_id: 'pt-0000000a' }] } };
+            expect(schemaRejects(dupPart)).to.equal(false);
+            expect(validatorVerdict(dupPart)).to.equal(false);
+        });
+
+        it('an unknown page kind and a page video.action pass both sides (validator warnings)', () => {
+            const bundle = baseBundle();
+            bundle.book = { cover: PAGE({ kind: 'dedication', video: { action: 'pages flutter' } }) };
+            expect(schemaRejects(bundle)).to.equal(false);
+            const verdict = validator.validateBundleObject(bundle);
+            expect(verdict.valid).to.equal(true);
+            expect(verdict.warnings).to.have.length(2);
         });
     });
 

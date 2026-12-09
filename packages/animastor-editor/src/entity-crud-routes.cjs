@@ -27,6 +27,8 @@
 // ======================================================
 
 const crypto = require('crypto');
+// 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
+const { createAfterCommit } = require('./after-commit.cjs');
 const { toEntityId, isCanonicalEntityId } = require('./entity-id.js');
 const { rebuildFullText } = require('./scene-patch-utils.cjs');
 // The project's single hex-id generator (lazy-book paths): ch-<hex8> / sc-<hex8>
@@ -36,12 +38,29 @@ const { chapterId, sceneId, unitId, generateBookId } = require('@animastor/vbook
 // created and deleted through ./hero-routes.cjs.
 const { emptyBehaviourGlobals } = require('@animastor/vbook-runtime/character-validator.cjs');
 const { defaultNarrator } = require('@animastor/vbook-runtime/lazy-book/draft');
+// The format version the installed runtime writes and reads (4 on vbook-runtime
+// ≤0.9, 5 from 0.10.0 — VBOOK_FORMAT_V5): a blank book is never born unreadable.
+const { SUPPORTED_VBOOK_VERSION } = require('@animastor/vbook-runtime/vbook-version.cjs');
 
 // (redis is not destructured: purge/ownership legs arrive via editorPorts)
 module.exports = function (app, redis, deps) {
-    const { editorModel, editorPorts, utils } = deps;
+    const { editorModel, editorPorts, utils, bookDiff, storage } = deps;
     const { log } = utils;
     const cleanup = editorPorts.purge;
+    // 0.9.0 (VBook 5 step 4c): every CRUD write ends with the host book-persist
+    // step (diff → reconcile → versions → dirty units). The deletes purge and
+    // report the removed scene / unit themselves (purgeRemoved: false).
+    const afterCommit = createAfterCommit({
+        editorPorts, bookDiff, storage, sceneAssetsRepo: editorPorts.sceneAssetsRepo,
+    });
+    async function commitAndSync(bookId, next, tag, opts = {}) {
+        let before = null;
+        try { before = editorModel.read(bookId); } catch (_) { before = null; }   // the disk still holds the old book
+        editorModel.commit(next);
+        let after = null;
+        try { after = editorModel.read(bookId); } catch (_) { after = null; }
+        return afterCommit(bookId, before, after || next, { tag: `CRUD ${tag}`, ...opts });
+    }
 
     // Phase 6: Editor boundary — model reads go through editorModel.read
     // (Canonical Book Model), never through a raw backend loader.
@@ -95,7 +114,7 @@ module.exports = function (app, redis, deps) {
     // ======================================================
     // LOCATIONS — add / delete
     // ======================================================
-    app.post('/api/v1/book/:bookId/locations', (req, res) => {
+    app.post('/api/v1/book/:bookId/locations', async (req, res) => {
         try {
             const { bookId } = req.params;
             const body = req.body || {};
@@ -117,7 +136,7 @@ module.exports = function (app, redis, deps) {
             locations[entityId] = buildLocation(body);
             oldBook.locations = locations;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'POST /locations');
             log(`[ADD LOCATION] ${bookId}/${entityId} (name=${String(name).trim().slice(0, 40)})`);
             return res.json({ saved: true, book_id: bookId, location_id: entityId });
         } catch (err) {
@@ -126,7 +145,7 @@ module.exports = function (app, redis, deps) {
         }
     });
 
-    app.delete('/api/v1/book/:bookId/locations/:locationId', (req, res) => {
+    app.delete('/api/v1/book/:bookId/locations/:locationId', async (req, res) => {
         try {
             const { bookId, locationId } = req.params;
             const oldBook = loadBook(bookId);
@@ -138,7 +157,7 @@ module.exports = function (app, redis, deps) {
             delete locations[locationId];
             oldBook.locations = locations;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'DELETE /locations/:locationId');
             log(`[DELETE LOCATION] ${bookId}/${locationId}`);
             return res.json({ saved: true, book_id: bookId, location_id: locationId });
         } catch (err) {
@@ -160,7 +179,7 @@ module.exports = function (app, redis, deps) {
             c && (c.chapter_id === chapterIdLike || c.chapter === chapterIdLike));
     }
 
-    app.post('/api/v1/book/:bookId/chapters', (req, res) => {
+    app.post('/api/v1/book/:bookId/chapters', async (req, res) => {
         try {
             const { bookId } = req.params;
             const { title, after_chapter_id, id } = req.body || {};
@@ -181,7 +200,10 @@ module.exports = function (app, redis, deps) {
             const seedUnitId = unitId();
             const newChapter = {
                 chapter_id: newId,
-                chapter_title: title && String(title).trim() ? String(title).trim() : null,
+                // VBook 5: `title`; a chapter added in the editor has no
+                // title page (the person adds the scenes; §8 — only
+                // chapters_order is written).
+                title: title && String(title).trim() ? String(title).trim() : null,
                 type: 'chapter',
                 scenes: [{
                     scene_id: seedScId,
@@ -198,7 +220,7 @@ module.exports = function (app, redis, deps) {
             else chapters.push(newChapter);
             oldBook.chapters = chapters;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'POST /chapters');
             log(`[ADD CHAPTER] ${bookId}/${newId} (after=${after_chapter_id || 'end'})`);
             return res.json({
                 saved: true, book_id: bookId, chapter_id: newId,
@@ -233,7 +255,7 @@ module.exports = function (app, redis, deps) {
             const after = chapters.filter((c) => !(c && (c.chapter_id === chapterId || c.chapter === chapterId)));
             oldBook.chapters = after;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'DELETE /chapters/:chapterId', { purgeRemoved: false });
 
             // Deep cleanup: for each scene in the deleted chapter, purge PG + Redis
             // + filesystem + in-flight dispatch (reuses the canonical purgeScene from
@@ -272,7 +294,7 @@ module.exports = function (app, redis, deps) {
     // ======================================================
     // SCENES — add / delete inside a chapter
     // ======================================================
-    app.post('/api/v1/book/:bookId/chapters/:chapterId/scenes', (req, res) => {
+    app.post('/api/v1/book/:bookId/chapters/:chapterId/scenes', async (req, res) => {
         try {
             const { bookId, chapterId } = req.params;
             const { title, after_scene_id, id } = req.body || {};
@@ -306,7 +328,7 @@ module.exports = function (app, redis, deps) {
             else scenes.push(newScene);
             ch.scenes = scenes;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'POST /chapters/:chapterId/scenes');
             log(`[ADD SCENE] ${bookId}/${chapterId}/${newId} (after=${after_scene_id || 'end'})`);
             return res.json({
                 saved: true, book_id: bookId, chapter_id: chapterId,
@@ -339,7 +361,7 @@ module.exports = function (app, redis, deps) {
             }
             ch.scenes = after;
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'DELETE /chapters/:chapterId/scenes/:sceneId', { purgeRemoved: false });
             // Deep cleanup: PostgreSQL + Redis + filesystem + in-flight dispatch
             // (reuses bookSync.purgeRemovedSceneRows / dispatch-engine / scheduler).
             // Cleanup is best-effort and surfaced in the response — a partial
@@ -368,7 +390,7 @@ module.exports = function (app, redis, deps) {
     // ======================================================
     // UNITS (modules) — add / delete inside a scene
     // ======================================================
-    app.post('/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units', (req, res) => {
+    app.post('/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const { after_unit_id, id } = req.body || {};
@@ -393,7 +415,7 @@ module.exports = function (app, redis, deps) {
             sc.units = units;
             rebuildFullText(sc);
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'POST /chapters/:chapterId/scenes/:sceneId/units');
             log(`[ADD UNIT] ${bookId}/${chapterId}/${sceneId}/${newId} (after=${after_unit_id || 'end'})`);
             return res.json({
                 saved: true, book_id: bookId, chapter_id: chapterId,
@@ -427,7 +449,7 @@ module.exports = function (app, redis, deps) {
             // generation does not use stale text that included the deleted unit.
             rebuildFullText(sc);
 
-            editorModel.commit(oldBook);
+            await commitAndSync(bookId, oldBook, 'DELETE /chapters/:chapterId/scenes/:sceneId/units/:unitId', { purgeRemoved: false });
             // Deep cleanup: PostgreSQL (image_units) + Redis (iu registry, in-flight,
             // GPU dedup) + filesystem (IU/preview PNG) + cancel in-flight + mark the
             // parent scene dirty for regeneration. Partial failures are surfaced in
@@ -500,7 +522,7 @@ module.exports = function (app, redis, deps) {
 
             const blankBook = {
                 manifest: {
-                    vbook_version: 4,
+                    vbook_version: SUPPORTED_VBOOK_VERSION,
                     book_id: bookId,
                     // One build id per book (post171): `manual_<ms>` repeated
                     // for two blank books created in the same millisecond, and
@@ -526,7 +548,7 @@ module.exports = function (app, redis, deps) {
                 locations: {},
                 chapters: [{
                     chapter_id: chFile.replace('.json', ''),
-                    chapter_title: labels.chapter,
+                    title: labels.chapter,
                     type: 'chapter',
                     scenes: [{
                         scene_id: scId,

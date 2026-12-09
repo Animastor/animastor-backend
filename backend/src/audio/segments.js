@@ -180,8 +180,33 @@ function extractNarrationFromDialogueUnit(unit) {
     return { pre, post };
 }
 
+/**
+ * VBook 5 §6.2: the narration of a page (cover, part title, epigraph, chapter
+ * title) — page.audio.text in the voice page.audio.voice; a page without
+ * audio (audio: null) has no segments (it is held hold_seconds in the merge).
+ * Same short-text rule as a scene: < 40 characters → padded, the duplicate is
+ * trimmed by trimPaddedSceneAudio after generation.
+ */
+function buildPageSegments(page) {
+    const rawText = (page && page.audio && typeof page.audio.text === 'string') ? page.audio.text.trim() : '';
+    if (!rawText) return [];
+    const isPadded = rawText.length < 40;
+    const fullText = isPadded ? padShortText(rawText) : rawText;
+    if (isPadded) {
+        helpers.log(`📐 buildSegments (page ${page.page_id}): short text (${rawText.length} chars) → padded mode ON for "${rawText}"`);
+    }
+    return splitTextIntoChunks(fullText).map((text, i) => ({
+        segment_id: String(i + 1).padStart(4, "0"),
+        segment_type: "narration",
+        text,
+        padded: isPadded,
+        original_text_length: isPadded ? rawText.length : undefined,
+    }));
+}
+
 function buildSegments(runtimeEntry) {
-    if (runtimeEntry.runtime_type === "scene" && (runtimeEntry.scene_type === "narration" || runtimeEntry.scene_type === "chapter_intro" || runtimeEntry.scene_type === "cover")) {
+    if (runtimeEntry.runtime_type === "page") return buildPageSegments(runtimeEntry.payload || runtimeEntry.page);
+    if (runtimeEntry.runtime_type === "scene" && runtimeEntry.scene_type === "narration") {
         const rawText = runtimeEntry.payload?.audio?.full_text || "";
         const isPadded = rawText.length < 40;
         const fullText = isPadded ? padShortText(rawText) : rawText;
@@ -205,15 +230,12 @@ function buildSegments(runtimeEntry) {
         // Build TTS segments from ALL units in order, preserving interleaving.
         //   dialogue units → dialogue TTS (character voice)
         //   narration/perception/description/action/transition units → narration TTS (narrator voice)
-        //   typography units → skipped (chapter intro screens, no spoken audio)
         // units[].audio.speaker is the character_id, units[].audio.text is the dialogue line.
         const units = runtimeEntry.payload?.units || [];
         const segments = [];
         let segmentIdx = 0;
 
         for (const unit of units) {
-            if (unit.type === 'typography') continue;
-
             if (unit.type === 'dialogue') {
                 const speaker = unit.audio?.speaker;
                 const text = unit.audio?.text;
@@ -340,6 +362,7 @@ module.exports = {
     splitDialogueIntoChunks,
     padShortText,
     buildSegments,
+    buildPageSegments,
     extractNarrationFromDialogueUnit,
     assignNarrationUnitIds,
 };

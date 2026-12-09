@@ -54,14 +54,15 @@ function bookJson(bookId, buildId) {
     const long = (n) => `Сцена ${n}: достаточно длинный текст повествования, чтобы обойтись без режима добивки коротких фраз.`;
     return {
         manifest: { book_id: bookId, build_id: buildId },
+        book: { language: 'ru' },
         heroes: [{ schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: { timbre: 'calm male narrator', manner: '' } }],
         chapters: [
-            { chapter_id: 'ch-1', chapter_title: 'Первая', display_number: 1, scenes: [
-                { scene_id: 'sc-1', type: 'narration', display_index: 1, scene_title: 'Начало', audio: { full_text: long(1) } },
-                { scene_id: 'sc-2', type: 'narration', display_index: 2, audio: { full_text: long(2) } },
+            { chapter_id: 'ch-1', type: 'chapter', label: 'Глава', number_text: '1', title: 'Первая', scenes: [
+                { scene_id: 'sc-1', type: 'narration', scene_title: 'Начало', audio: { full_text: long(1) } },
+                { scene_id: 'sc-2', type: 'narration', audio: { full_text: long(2) } },
             ] },
-            { chapter_id: 'ch-2', chapter_title: 'Вторая', display_number: 2, scenes: [
-                { scene_id: 'sc-3', type: 'narration', display_index: 1, audio: { full_text: long(3) } },
+            { chapter_id: 'ch-2', type: 'chapter', label: 'Глава', number_text: '2', title: 'Вторая', scenes: [
+                { scene_id: 'sc-3', type: 'narration', audio: { full_text: long(3) } },
             ] },
         ],
     };
@@ -418,11 +419,11 @@ describe('generate API v2 — /generate, /generate/stop, /generate/progress, /ge
             expect(on.body.cancelled_stages).to.deep.equal([]);
         });
 
-        it('PUT layer-config книги без строки books → 200 как раньше (API не меняется), строки PG нет', async () => {
+        it('PUT layer-config книги без строки books → 409 book_not_registered (v5 шаг 4c, решение 22: хранилище только PG), строки PG нет', async () => {
             const ghost = `${stamp}-ghost`;
             const r = await api('PUT', `/api/v1/book/${ghost}/layer-config`, { audio_enabled: false });
-            expect(r.status).to.equal(200);
-            expect(r.body).to.include({ book_id: ghost, audio_enabled: false });
+            expect(r.status).to.equal(409);
+            expect(r.body).to.include({ error: 'book_not_registered' });
             expect(await rowOf(ghost)).to.equal(undefined);
         });
     });
@@ -490,9 +491,10 @@ describe('generate API v2 — /generate, /generate/stop, /generate/progress, /ge
         const c = p.body.commands[0];
         expect(c).to.include({ command_id: a.body.command_id, status: 'active', mode: 'missing', kind: 'regenerate' });
         expect(c.layers).to.deep.equal(['audio']);
-        expect(c.labels).to.include({ chapter_label: 'Chapter 1 — Первая', scene_label: 'Scene 1 — Начало' });
+        // VBook 5 §5: the server helper `labels`, in the book language (ru by default)
+        expect(c.labels).to.include({ chapter_label: 'Глава 1 — Первая', scene_label: 'Сцена 1' });
         expect(c.by_layer.audio).to.include({ queued: 1, running: 0, done: 0, ready: 0, total: 2, percent: 0 });
-        expect(c.scenes).to.deep.equal([{ chapter_id: 'ch-1', scene_id: 'sc-1', layer: 'audio', queued: 1, running: 0, done: 0, failed: 0, cancelled: 0, retrying: 0, joined_queued: 0, joined_running: 0 }]);
+        expect(c.scenes).to.deep.equal([{ chapter_id: 'ch-1', scene_id: 'sc-1', layer: 'audio', label: 'Сцена 1', queued: 1, running: 0, done: 0, failed: 0, cancelled: 0, retrying: 0, joined_queued: 0, joined_running: 0 }]);
         expect(c.summary).to.deep.equal({ jobs_created: 1, joined: 0, skipped_ready: 0 });
         await finishAll();
         const done = (await api('GET', `/api/v1/book/${bookId}/generate/progress`)).body;

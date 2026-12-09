@@ -1,7 +1,7 @@
 {
     "name": "@animastor/vbook-runtime",
-    "version": "0.9.0",
-    "description": "VBook Runtime — canonical VBook 4 book model: one file per hero (characters/<id>.json), atomic hero store, bundle import/export by whitelist, draft/import lifecycle, lazy parse windows, validation, canonical id grammar and path layout. Owns bundle/book canonical state; the host owns the filesystem root (booksRoot), snapshots, deletion orchestration and Redis/PG/GPU Hub.",
+    "version": "0.10.3",
+    "description": "VBook Runtime — canonical VBook 5 book model: pages (cover, part title and epigraph, chapter title), real chapters and scenes, playback order and labels; one file per hero (characters/<id>.json), atomic hero store, bundle import/export by whitelist, draft/import lifecycle, bootstrap windows by segment_index, validation, canonical id grammar and path layout. Owns bundle/book canonical state; the host owns the filesystem root (booksRoot), snapshots, deletion orchestration and Redis/PG/GPU Hub.",
     "main": "src/index.js",
     "exports": {
         ".": "./src/index.js",
@@ -23,11 +23,12 @@
         "./character-identity": "./src/character-identity.js",
         "./snake-guard": "./src/snake-guard.js",
         "./scene-title-utils": "./src/scene-title-utils.js",
+        "./pages": "./src/pages.cjs",
+        "./labels": "./src/labels.cjs",
         "./lazy-book": "./src/lazy-book/index.js",
         "./lazy-book/paths": "./src/lazy-book/paths.js",
         "./lazy-book/constants": "./src/lazy-book/constants.js",
         "./lazy-book/draft": "./src/lazy-book/draft.js",
-        "./lazy-book/parse": "./src/lazy-book/parse.js",
         "./lazy-book/create": "./src/lazy-book/create.js",
         "./lazy-book/status": "./src/lazy-book/status.js",
         "./lazy-book/metadata": "./src/lazy-book/metadata.js",

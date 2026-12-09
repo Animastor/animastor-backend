@@ -131,7 +131,7 @@ function bookV4() {
         return hero;
     });
     return {
-        manifest: { book_id: 'step3_fixture', vbook_version: 4, render: { mode: 'standard' } },
+        manifest: { book_id: 'step3_fixture', vbook_version: 5, render: { mode: 'standard' } },
         book: { title: 'Мастер и Маргарита (фикстура шага 3)' },
         bible: clone(SPEC.bible),
         locations: clone(SPEC.locations),

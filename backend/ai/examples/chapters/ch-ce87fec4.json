@@ -1,29 +1,23 @@
 {
   "chapter_id": "ch-ce87fec4",
-  "chapter_title": "Пролог",
   "type": "prologue",
-  "scenes": [
-    {
-      "scene_id": "sc-85fda2f1",
-      "scene_title": "Пролог",
-      "type": "chapter_intro",
-      "style": "title_page",
-      "audio": {
-        "voice": "narrator",
-        "full_text": "Пролог."
-      },
-      "units": [
-        {
-          "id": "iu-6ab2e1e0",
-          "type": "typography",
-          "text": "Пролог.",
-          "image": {
-            "prompt": "full frame cinematic title page, vertical composition, dark minimalist literary aesthetic, elegant typography",
-            "quality": "highly detailed, sharp typography, clean composition"
-          }
-        }
-      ]
+  "label": "Пролог",
+  "header_line": "Пролог",
+  "title_page": {
+    "page_id": "pg-800c95b2",
+    "kind": "chapter_title",
+    "text": "Пролог",
+    "audio": {
+      "voice": "narrator",
+      "text": "Пролог."
     },
+    "style": "soviet_book_page",
+    "image": {
+      "prompt": "title page typography, soviet book style, vertical full-page composition, centered text layout, image quality: high detail, crisp lettering, sharp focus. text on the page: \"Пролог\""
+    },
+    "hold_seconds": null
+  },
+  "scenes": [
     {
       "scene_id": "sc-6c4ea9f6",
       "scene_title": "Город вечером",

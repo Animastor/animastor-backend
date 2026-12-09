@@ -5,7 +5,7 @@ const TEST_BOOK_ID = 'test-book-phaseB-source';
 
 function buildBook({ bookId, chapters }) {
     return {
-        manifest: { book_id: bookId, vbook_version: 4 },
+        manifest: { book_id: bookId, vbook_version: 5 },
         book: { book_id: bookId, title: bookId, structure: { chapters_order: [] } },
         bible: { version: '3.0' },
         heroes: [],
@@ -29,7 +29,7 @@ describe('Book Source (Phase B.1)', () => {
                     { scene_id: 'sc-222', type: 'narration', text: 'two' },
                 ]},
                 { chapter_id: 'ch-bbb', scenes: [
-                    { scene_id: 'sc-333', type: 'chapter_intro', text: 'three' },
+                    { scene_id: 'sc-333', type: 'dialogue', text: 'three' },
                 ]},
             ],
         }), null);
@@ -157,7 +157,7 @@ describe('Book Source (Phase B.1)', () => {
                     { scene_id: 'sc-222', type: 'narration', text: 'two' },
                 ]},
                 { chapter_id: 'ch-bbb', scenes: [
-                    { scene_id: 'sc-333', type: 'chapter_intro', text: 'three' },
+                    { scene_id: 'sc-333', type: 'dialogue', text: 'three' },
                 ]},
             ],
         }), null);
@@ -175,7 +175,7 @@ describe('Book Source (Phase B.1)', () => {
                     { scene_id: 'sc-222', type: 'narration', text: 'two' },
                 ]},
                 { chapter_id: 'ch-bbb', scenes: [
-                    { scene_id: 'sc-333', type: 'chapter_intro', text: 'three' },
+                    { scene_id: 'sc-333', type: 'dialogue', text: 'three' },
                 ]},
             ],
         }), null);

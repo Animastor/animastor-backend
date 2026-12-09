@@ -37,7 +37,7 @@ function makeDiff() {
 // anna has the look "coat" (clothes) and "hat" (appearance, assigned nowhere)
 function book() {
     return {
-        manifest: { book_id: 'reg', vbook_version: 4 },
+        manifest: { book_id: 'reg', vbook_version: 5 },
         heroes: [
             {
                 id: 'narrator', name: 'Рассказчик',

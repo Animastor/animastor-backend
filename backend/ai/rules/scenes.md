@@ -122,8 +122,13 @@ artifact of the input — NOT narrative:
 - Skip it — never copy a heading line into any scene's text.
 - Never make a heading the subject of a scene.
 - Scenes always start with the actual narrative content.
-Chapter openings and typography are produced by the system itself — you never need
-to describe them. Never create bridge/transition scenes either.
+
+## You return scenes of the text only
+The cover, the title pages of parts and chapters and the epigraphs of parts are
+separate pages that the system builds from the book's headings by itself. You never
+create them: no cover scene, no title scene, no scene that only announces a
+chapter, part or book, no typography units. Every scene you return is a piece of
+the narrative text. Never create bridge/transition scenes either.
 
 ## Known Characters
 %EXISTING_CHARACTERS%

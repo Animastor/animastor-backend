@@ -209,7 +209,9 @@ describe('T5: Editor/Player contours load through the facades', () => {
             const psrc = readSource(path.join(PLAYER_DIR, f));
             expect(psrc, `${f} must not call book.loadBook directly`).to.not.match(/\bbook\.loadBook\s*\(/);
         }
-        expect(readSource(path.join(PLAYER_DIR, 'iu-media.cjs'))).to.match(/playerModel\.loadBook\(book_id\)/);
+        // 0.3.0: the readiness view is built from the book read through the
+        // Player boundary (player-shared readinessOf); scene-data falls back to it too.
+        expect(readSource(path.join(PLAYER_DIR, 'player-shared.cjs'))).to.match(/const loaded = playerModel\.loadBook\(bookId\);\s*\n\s*if \(!loaded\) return null;\s*\n\s*return readiness\.forBook\(bookId, \{ loaded \}\)/);
         expect(readSource(path.join(PLAYER_DIR, 'scene-data.cjs'))).to.match(/playerModel\.loadBook\(bookId\)/);
     });
 
@@ -221,7 +223,10 @@ describe('T5: Editor/Player contours load through the facades', () => {
         expect(fs.existsSync(path.join(BACKEND_SRC, 'routes', 'book', 'chunks-routes.cjs'))).to.equal(false);
         const src = readSource(path.join(PLAYER_DIR, 'playback-queue.cjs'));
         expect(src).to.not.match(/\bbook\.loadBook\s*\(/);
-        expect(src).to.match(/playerModel\.loadBook\(bookId\)/);
+        // 0.3.0: the queue reads the book of the readiness view (player-shared
+        // readinessOf → playerModel.loadBook)
+        expect(src).to.match(/ctx\.readinessOf\(bookId\)/);
+        expect(src).to.not.match(/playerModel/);
     });
 
     it('generation-control routes keep their pinned loader calls (layer-config / cancel-worker leg)', () => {
@@ -279,10 +284,17 @@ describe('T6: contour routes do not gain new implementation-detail deps', () => 
             // VBook 4 step 4: pure hero helpers of the package (computed hero
             // fields of GET /book, legacy body keys of PUT /book).
             './hero-api.cjs',
+            // VBook 5 step 4: the GET /book view (playback_order, display_label)
+            // and the page routes («Добавить обложку», page panel).
+            './book-view.cjs',
+            './page-routes.cjs',
+            // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist port)
+            './after-commit.cjs',
         ],
         'packages/animastor-editor/src/entity-crud-routes.cjs': [
             './entity-id.js',
             './scene-patch-utils.cjs',
+            './after-commit.cjs',   // 0.9.0 (VBook 5 step 4c)
             // The id grammar is the VBook runtime package export (bare
             // specifier — not a relative edge, not scanned here).
         ],

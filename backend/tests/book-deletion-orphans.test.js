@@ -76,8 +76,6 @@ describe('Book deletion — gen_command_skips, agent_* children, image_units', f
             redis,
             storage,
             config: { BOOKS_DIR: '/tmp/del-orphans-books', OUTPUT_DIR: '/tmp/del-orphans-output' },
-            getAllChunks: async () => [],
-            getChunk: async () => null,
             cleanBookRedisKeys: async () => ({}),
             log: () => {},
             agentSessionControl: { cancelSessions: async () => {} },
