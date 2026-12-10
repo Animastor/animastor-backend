@@ -44,19 +44,54 @@ function buildCharacterPassport(p) {
     return { appearance: (appearance || "").trim(), clothing: (clothing || "").trim() };
 }
 
-function resolveState(c, chapter, scene) {
+/** unit.state as a { hero id: emotion } map, or null (absent / not a plain object). */
+function unitStateMap(unit) {
+    const st = unit && unit.state;
+    return st && typeof st === 'object' && !Array.isArray(st) ? st : null;
+}
+
+// State of a hero in THIS frame: unit → scene → chapter (the most specific wins).
+function resolveState(c, chapter, scene, unit) {
+    const own = unitStateMap(unit)?.[c.id];
     return (
-        scene.state?.[c.id] ||
+        (typeof own === 'string' && own.trim() ? own.trim() : "") ||
+        scene?.state?.[c.id] ||
         chapter?.state?.[c.id] ||
         ""
     );
 }
 
+/**
+ * The heroes of THIS frame (an image unit), not of the whole scene.
+ *
+ * VBook 5 has no unit.participants: the only structured per-unit hero list is
+ * unit.state = { hero id: emotion }, which the visuals step writes for every
+ * hero «actually present in the unit» (ai/rules/visuals.md «Character emotions
+ * (unit.state)», animastor-docs architecture/VBOOK_BEHAVIOUR.md §3). So:
+ *   - unit.state has keys → exactly those heroes (in scene.participants order,
+ *     a key outside the scene list after them, in state order);
+ *   - no / empty unit.state (books before behaviour, the fallback visuals, a
+ *     unit nobody is in — indistinguishable on disk) → scene.participants, as before.
+ * Never guessed from the prompt text.
+ */
+function resolveFrameParticipants(scenePayload, unit) {
+    const sceneIds = Array.isArray(scenePayload?.participants) ? scenePayload.participants : [];
+    const st = unitStateMap(unit);
+    const unitIds = st ? Object.keys(st).filter((id) => typeof id === 'string' && id) : [];
+    if (!unitIds.length) return sceneIds;
+    const inUnit = new Set(unitIds);
+    const inScene = new Set(sceneIds);
+    return [
+        ...sceneIds.filter((id) => inUnit.has(id)),
+        ...unitIds.filter((id) => !inScene.has(id)),
+    ];
+}
+
 function buildCharacters(scenePayload, unit, chapter, book) {
-    // Participants come DIRECTLY from scene.participants (set during scene creation).
-    // The visual prompt text contains character_ids from the AI, but those IDs were
-    // also sourced from scene.participants — so we use the authoritative source directly.
-    const participantIds = scenePayload?.participants || [];
+    // The heroes of the frame (unit.state keys) or, without them, the scene
+    // participants — see resolveFrameParticipants. A hero of the scene who is
+    // not in this frame must not bring its passport into the frame's prompt.
+    const participantIds = resolveFrameParticipants(scenePayload, unit);
     if (!participantIds.length) {
         return [];
     }
@@ -79,7 +114,7 @@ function buildCharacters(scenePayload, unit, chapter, book) {
     for (const c of chars) {
         const look = resolveHeroLook(book, chapter, scenePayload, c.id);
         const { appearance, clothing } = buildCharacterPassport(look);
-        const state = resolveState(c, chapter, scenePayload);
+        const state = resolveState(c, chapter, scenePayload, unit);
         let desc;
         if (appearance) {
             // appearance is a full description that may end with '.', so strip the
@@ -378,6 +413,7 @@ module.exports = {
     resolveSceneLocation,
     buildCharacterPassport,
     resolveState,
+    resolveFrameParticipants,
     buildCharacters,
     buildShotPrompt,
     resolveNegativePrompt,
