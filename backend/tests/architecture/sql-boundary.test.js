@@ -37,7 +37,6 @@ const DIRECT_SQL_WHITELIST = [
     'backend/src/services/agent/ai-caller.js',
     'backend/src/services/agent/bootstrap.js',
     'backend/src/services/book-sync.js',
-    'backend/src/services/placeholder-audio.js',
     'backend/src/services/system-ai.js',
     'backend/src/services/workspace-ai-provider.js',
     'backend/src/workflows/video/video-workflows.js',

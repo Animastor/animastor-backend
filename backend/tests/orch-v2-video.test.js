@@ -383,7 +383,7 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         const audioFile = path.join(config.OUTPUT_DIR, buildId, `${bookId}_ch-1_sc-2.mp3`);
         fs.mkdirSync(path.dirname(audioFile), { recursive: true });
         fs.writeFileSync(audioFile, fixture('silence.mp3'));
-        require('../src/audio/placeholder-marker').writePlaceholderMarker(audioFile, { reason: 'test' });
+        require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(audioFile, { reason: 'test' });
         await query(`INSERT INTO scene_assets (book_id, chapter_id, scene_id, asset_type, path, build_id, status) VALUES ($1, 'ch-1', 'sc-2', 'audio', $2, $3, 'ready')`, [bookId, audioFile, buildId]);
         const r = await scene('ch-1', 'sc-2', ['video']);
         expect(r.status).to.equal(200);

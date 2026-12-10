@@ -165,8 +165,10 @@ describe('P7-T4: VBook internals are not reached by new direct consumers', () =>
         // physical extraction: the engine moved to @animastor/assistant and
         // receives the bundle validator through composition-root injection —
         // no backend/src/book path at all.)
-        'backend/src/services/placeholder-audio.js: ../book',
         'backend/src/services/source-coverage-audit.js: ../book/lazy-book',
+        // (решение 23, 10.12.2026: services/placeholder-audio.js is gone; its
+        // text estimate — the page lookup — lives in services/text-duration.js)
+        'backend/src/services/text-duration.js: ../book',
         'backend/src/services/txt-importer.js: ../book/lazy-book',
         // (S-6: video-workflows.js left this baseline — its two raw-book edges
         // were the frozen R4 violation; they now go through the Generation-

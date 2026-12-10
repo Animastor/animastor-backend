@@ -145,7 +145,9 @@ async function main() {
         await deletion.deleteBook(bookId);
         const after = { bundle: bundleInfo(bookId).exists, pg: await pgCounts(bookId), redis: await redisKeys(redis, bookId) };
         const leftPg = Object.entries(after.pg).filter(([, n]) => typeof n === 'number' && n > 0);
-        // the cancel signal is re-armed on purpose (TTL 1 h) — not a leftover
+        // Every key that names the book must be gone (the scan above is `*<id>*`),
+        // incl. animastor:vbook-scene-idx:<id> (in bookKeyPatterns since 10.12.2026).
+        // Only the cancel signal is re-armed on purpose (TTL 1 h) — not a leftover.
         const leftRedis = after.redis.filter((k) => k !== `animastor:cancelled-workers:${bookId}`);
         const ok = !after.bundle && leftPg.length === 0 && leftRedis.length === 0;
         if (!ok) failed += 1;

@@ -1,5 +1,5 @@
 const { expect } = require('chai');
-const { estimateSpeechDurationSec } = require('../src/services/placeholder-audio');
+const { estimateSpeechDurationSec } = require('../src/services/text-duration');
 const {
     splitIntoSentences,
     buildFallbackScenes,

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 (2026-12-10, черновой просмотр — не опубликован)
+
+animastor-docs `VBOOK_FORMAT_V5.md` решения 21 (поправка 10.12) и 23.
+
+- `GET /playback-queue`: every item gets `mode` (`ready` | `preview` | `none`) and
+  `preview_duration_sec`; a page in preview also `preview_text` (= `page.text`, the text of
+  its picture). Scene: `ready` ⇔ audio ready; else `preview` when the text estimate
+  (`readiness.estimate`, the same number that times the storyboard units) is > 0; else
+  `none`. Page: `ready` ⇔ `playable` as before; else `preview` when `page.text` is not
+  empty, `preview_duration_sec` = max(estimate, `hold_seconds` / default); else `none`.
+  Top-level counter `preview`. `playable`, `total`, `duration_sec` are unchanged (the
+  navigator and the generator gates read them).
+- No `placeholder` state any more (silent placeholder files are not produced, решение 23):
+  `GET /assets-state` drops `audio_placeholder` and `states.*.placeholder`.
+
 ## 0.3.0 (2026-12-07, VBook 5 step 4c — не опубликован)
 
 One readiness for the whole system (animastor-docs `VBOOK_FORMAT_V5.md` решения 20–22).

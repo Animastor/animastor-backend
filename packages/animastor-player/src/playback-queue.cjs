@@ -6,23 +6,38 @@
 //
 // 0.3.0 (VBook 5 step 4c, решения 20–22): both answer from the ONE host
 // readiness function (deps.readiness) — ready ⇔ accepted by orchestration +
-// hash of the current content + file on disk; placeholder audio is never
-// ready. No Redis chunk is read (the chunk records are gone).
+// hash of the current content + file on disk. No Redis chunk is read (the
+// chunk records are gone).
+// 0.4.0 (решение 21, поправка 10.12; решение 23): «готово» и «можно показать»
+// — разные вещи. `playable` (readiness) is unchanged — the navigator and the
+// generator gates read it. `mode` says how the player SHOWS the element:
+// ready → as before; preview → draft mode (silence on a client timer,
+// subtitles / frames by the storyboard; a page — its text over the curtains);
+// none → skipped. No placeholder files and no `placeholder` state any more.
 //
 // Queue item (one per entry of the book playback order):
-//   state     { audio, image, video } — ready|stale|pending|missing|placeholder|none
-//   playable  решение 21: a scene plays ⇔ its audio is ready; a page plays
+//   state     { audio, image, video } — ready|stale|pending|missing|none
+//   playable  решение 20/21: a scene plays ⇔ its audio is ready; a page plays
 //             with its ready audio, else holds hold_seconds / 5 s when its
-//             picture is ready; otherwise the item is skipped (it stays in
-//             the queue — the navigator shows it as «не сгенерировано»)
+//             picture is ready (the navigator shows the rest «не сгенерировано»)
 //   duration_sec  exact length of the ready audio / the hold of a page; null
 //             when the item is not playable
+//   mode      ready (= playable) | preview | none
+//             scene: preview ⇔ not ready and the text estimate > 0 (the SAME
+//             readiness.estimate that times the storyboard units — one number);
+//             page: preview ⇔ not ready and page.text is not empty
+//   preview_duration_sec  the draft length (null unless mode = preview);
+//             scene — the text estimate; page — max(reading estimate of its
+//             text, hold_seconds / PAGE_HOLD_SECONDS)
+//   preview_text  a page in preview: page.text (the text of its picture);
+//             scenes carry no text — subtitles come from /storyboard
 //   media URLs carry ?v=<content version> — clients cache by URL, not build_id.
 
 module.exports = function(app, ctx, deps) {
     const { getBookWindowStatus, bookProjections } = deps;
     const pageHoldDefault = Number(deps.pageHoldSeconds) > 0 ? Number(deps.pageHoldSeconds) : 5;
     const enc = encodeURIComponent;
+    const round3 = (x) => Math.round(Number(x) * 1000) / 1000;
 
     async function requireView(bookId, res) {
         const view = await ctx.readinessOf(bookId);
@@ -61,6 +76,14 @@ module.exports = function(app, ctx, deps) {
                 const hold = Number(page.hold_seconds) > 0 ? Number(page.hold_seconds) : pageHoldDefault;
                 const playable = audioReady || imageReady;
                 const duration = audioReady ? await view.duration(ch, sc) : hold;
+                const text = typeof page.text === 'string' ? page.text.trim() : '';
+                let mode = 'none';
+                let previewSec = null;
+                if (playable) mode = 'ready';
+                else if (text) {
+                    mode = 'preview';
+                    previewSec = round3(Math.max(await view.estimate(ch, sc), hold));
+                }
                 items.push({
                     ...base,
                     page_id: it.page_id,
@@ -70,15 +93,26 @@ module.exports = function(app, ctx, deps) {
                     hold_seconds: hold,
                     playable,
                     duration_sec: playable ? (duration > 0 ? duration : hold) : null,
+                    mode,
+                    preview_duration_sec: previewSec,
+                    preview_text: mode === 'preview' ? text : null,
                 });
             } else {
                 const videoReady = st.video.state === 'ready';
                 const sbVersion = `${st.audio.version || '0'}.${st.image.version || '0'}`;
+                let mode = audioReady ? 'ready' : 'none';
+                let previewSec = null;
+                if (!audioReady) {
+                    const est = await view.estimate(ch, sc);
+                    if (est > 0) { mode = 'preview'; previewSec = round3(est); }
+                }
                 items.push({
                     ...base,
                     scene_id: it.scene_id,
                     playable: audioReady,
                     duration_sec: audioReady ? await view.duration(ch, sc) : null,
+                    mode,
+                    preview_duration_sec: previewSec,
                     storyboard: ctx.withVersion(media(ch, sc, 'storyboard'), sbVersion),
                     video: videoReady ? { url: ctx.withVersion(media(ch, sc, 'video'), st.video.version), version: st.video.version } : null,
                 });
@@ -100,6 +134,7 @@ module.exports = function(app, ctx, deps) {
                 build_id: view.build_id || null,
                 total: items.length,
                 playable: items.filter((x) => x.playable).length,
+                preview: items.filter((x) => x.mode === 'preview').length,
                 items,
                 background: { image: cover && cover.image ? cover.image : null },
                 ...windowStatus,
@@ -129,7 +164,7 @@ module.exports = function(app, ctx, deps) {
                 return true;
             };
             const layers = ['audio', 'image', 'video'];
-            const zero = () => ({ ready: 0, stale: 0, pending: 0, missing: 0, placeholder: 0, none: 0 });
+            const zero = () => ({ ready: 0, stale: 0, pending: 0, missing: 0, none: 0 });
             const byState = { audio: zero(), image: zero(), video: zero() };
             const scenes = { total: 0, audio_ready: 0, image_ready: 0, video_ready: 0 };
             const pages = { total: 0, audio_total: 0, audio_ready: 0, image_ready: 0 };
@@ -161,7 +196,6 @@ module.exports = function(app, ctx, deps) {
                 book_id: bookId, scope: scope || 'book',
                 total,
                 audio_ready: byState.audio.ready, image_ready: byState.image.ready, video_ready: byState.video.ready,
-                audio_placeholder: byState.audio.placeholder,
                 has_audio: byState.audio.ready > 0, has_image: byState.image.ready > 0, has_video: byState.video.ready > 0,
                 all_audio_ready: all('audio'), all_image_ready: all('image'), all_video_ready: all('video'),
                 has_assets: byState.audio.ready + byState.image.ready + byState.video.ready > 0,

@@ -2,8 +2,8 @@
 // ANIMASTOR BACKEND — WINDOW GENERATOR
 // ======================================================
 // Background window generation — processes the next window
-// of scenes from the source text, creates chunks + placeholder
-// audio, and reports progress.
+// of scenes from the source text and reports progress (no placeholder
+// audio since решение 23, 10.12.2026).
 //
 // Command-only generation (2026-10-31, animastor-docs
 // architecture/COMMAND_ONLY_GENERATION.md):
@@ -15,14 +15,13 @@
 const { log } = require('../helpers/utils.cjs');
 const { isBookCancelled } = require('./agent-session');
 
-module.exports = function({ redis, txtImporter, genSessionRepo, placeholderAudio, config }) {
+module.exports = function({ redis, txtImporter, genSessionRepo, config }) {
     /**
      * Run background generation for the next text window.
-     * Creates chunks + placeholder audio + registers scenes for GPU scheduler.
+     * Adds the scenes of the window to the book; nothing is registered for GPU.
      * Reports progress via genSessionRepo.progress_msg (visible via /agent-status).
      */
     async function runBackgroundWindowGeneration(bookId, sessionId, options = {}) {
-        const { buildId = 'default' } = options;
         const bgLog = (msg) => log(`[BG-GEN][${bookId}:${sessionId}] ${msg}`);
         bgLog(`🚀 === BACKGROUND WINDOW GENERATION START ===`);
 
@@ -69,29 +68,13 @@ module.exports = function({ redis, txtImporter, genSessionRepo, placeholderAudio
                     console.warn(`[BG-GEN] window result for ${bookId} has no chapter.chapter_id — chunks skipped`);
                 } else if (result.chapter && result.chapter.scenes) {
                     // Orchestration v2 (1b/E; since 2026-11-28 every book): no legacy
-                    // Redis chunk records / scene counters — only the placeholder (ADR §4.3).
-                    // The chapter object of lazy-book carries chapter_id (there is no
-                    // `chapter` field — `.chapter.chapter` gave "undefined" in chunk
-                    // and audio names, ba_1795695606197).
-                    const chapterId = result.chapter.chapter_id;
-                    const phScenes = result.chapter.scenes.map((scene) => ({ chapter_id: chapterId, scene_id: scene.scene_id }));
-
-                    // — 4. Generate placeholder audio —
-                    if (phScenes.length > 0) {
-                        bgLog(`🔊 Generating placeholder audio for ${phScenes.length} scenes...`);
-                        try {
-                            const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
-                            bgLog(`🔊 Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
-                        } catch (phErr) {
-                            console.warn(`[BG-GEN] Placeholder audio failed: ${phErr.message}`);
-                        }
-
-                    // — 5. No GPU registration (command-only generation): the
-                    //   new scenes wait for an explicit audio/image/video command.
-                    bgLog(`⏭️ ${phScenes.length} scene(s) NOT registered for GPU — generation starts only by an explicit command`);
-                    }
+                    // Redis chunk records / scene counters. Решение 23 (10.12): no
+                    // placeholder audio either — the player previews the new scenes
+                    // by a client timer. No GPU registration (command-only generation):
+                    // the new scenes wait for an explicit audio/image/video command.
+                    const n = result.chapter.scenes.length;
+                    if (n > 0) bgLog(`⏭️ ${n} scene(s) NOT registered for GPU — generation starts only by an explicit command`);
                 }
-
                 const finalMsg = `✓ Added ${result.added_scenes || 0} scenes (${chunkCount} chunks created)`;
                 bgLog(`✅ ${finalMsg}`);
                 await genSessionRepo.updateSession(sessionId, {

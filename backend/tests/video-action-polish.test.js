@@ -7,7 +7,7 @@ const { expect } = require('chai');
 // to plausibly fill the available time — and the prompt must carry the
 // timing-realism guidance.
 
-const { estimateSpeechDurationSec } = require('../src/services/placeholder-audio');
+const { estimateSpeechDurationSec } = require('../src/services/text-duration');
 
 function unit(overrides = {}) {
     return {

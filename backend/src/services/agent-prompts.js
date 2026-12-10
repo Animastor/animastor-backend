@@ -25,7 +25,7 @@ const STEP_RETRIES = 3;
 // (coherent episodes), NOT timed fragments.
 // Duration limits are soft guidance — the scene agent focuses on narrative
 // coherence, and video chunking splits long scenes into ~20s chunks.
-// At ~0.3s/word (see placeholder-audio.estimateSpeechDurationSec):
+// At ~0.3s/word (see text-duration.estimateSpeechDurationSec):
 //   SCENE_TARGET_SEC 60s ≈ ~200 words, SCENE_MAX_SEC 120s ≈ ~400 words.
 const SCENE_TARGET_SEC = 60;
 const SCENE_MAX_SEC = 120;

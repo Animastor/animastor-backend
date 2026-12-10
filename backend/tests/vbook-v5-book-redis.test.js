@@ -53,9 +53,10 @@ describe('VBook 5 step 4c — book Redis keys (no chunk records)', () => {
         const mine = [
             `animastor:book-scenes:${bookId}:total`, `animastor:cancelled-workers:${bookId}`,
             `animastor:video-book-merge-lock:${bookId}`,
+            `animastor:vbook-scene-idx:${bookId}`,
             `animastor:chunk:${bookId}_ch-1_sc-1_0001`, `animastor:chunks:${bookId}`,
         ];
-        const other = [`animastor:book-scenes:other:total`, `animastor:video-book-merge-lock:other`, 'animastor:chunk:other_ch_sc_0001'];
+        const other = [`animastor:book-scenes:other:total`, `animastor:video-book-merge-lock:other`, 'animastor:vbook-scene-idx:other', 'animastor:chunk:other_ch_sc_0001'];
         for (const k of [...mine, ...other]) await redis.set(k, '1');
         const r = await store.cleanBookRedisKeys(redis, bookId);
         expect(r.deleted).to.equal(mine.length);
@@ -67,5 +68,6 @@ describe('VBook 5 step 4c — book Redis keys (no chunk records)', () => {
         const pats = createBookRedis.bookKeyPatterns('b');
         expect(pats.some((p) => /audio-merge-lock|video-merge-lock/.test(p))).to.equal(false);
         expect(pats).to.include('animastor:video-book-merge-lock:b');
+        expect(pats, 'v5-release §5.1: the TXT window cursor goes with the book').to.include('animastor:vbook-scene-idx:b');
     });
 });

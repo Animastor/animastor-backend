@@ -45,7 +45,22 @@ function archive() {
 
 describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, writes no chunks', function () {
     this.timeout(20000);
-    let sandbox, savedBooks, server, base, redis, authContext, savedAllowed;
+    let sandbox, savedBooks, savedOut, server, base, redis, authContext, savedAllowed;
+    const placeholderCalls = [];
+    // решение 23 (10.12): an import leaves no silent placeholder in the output tree
+    const placeholderFiles = () => {
+        const out = [];
+        const walk = (d) => {
+            if (!fs.existsSync(d)) return;
+            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+                const f = path.join(d, e.name);
+                if (e.isDirectory()) walk(f);
+                else if (/\.(mp3|placeholder\.json)$/.test(e.name)) out.push(f);
+            }
+        };
+        walk(config.OUTPUT_DIR);
+        return out;
+    };
     const chunkKeys = async () => (await redis.scan('0', 'MATCH', `animastor:chunk*${BOOK}*`, 'COUNT', 1000))[1];
     const seeds = [];
     const persisted = [];
@@ -55,6 +70,9 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
         savedBooks = config.BOOKS_DIR;
         config.BOOKS_DIR = path.join(sandbox, 'books');
         fs.mkdirSync(config.BOOKS_DIR, { recursive: true });
+        savedOut = config.OUTPUT_DIR;
+        config.OUTPUT_DIR = path.join(sandbox, 'output');
+        fs.mkdirSync(config.OUTPUT_DIR, { recursive: true });
         configureBooksRoot(() => config.BOOKS_DIR);
         redis = createMockRedis();
         // the ownership of a re-imported book is PG's question (books row);
@@ -70,7 +88,8 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
             txtImporter: null, lazyBook, genSessionRepo: { markFirstWindowCompleted: async () => {} },
             bookSourceRepo: { findOwnedByHash: async () => [], findByBookId: async () => null, deleteByBookId: async () => {}, registerSource: async () => {} },
             workspaceOwnership: { defaultWorkspace: async () => null, resolveWorkspaceForBook: async () => {} },
-            placeholderAudio: { ensureAllPlaceholderAudio: async () => ({ created: 0, skipped: 0 }) },
+            // a spy: решение 23 — the import must not call it even when handed in
+            placeholderAudio: { ensureAllPlaceholderAudio: async (...a) => { placeholderCalls.push(a); return { created: 0, skipped: 0 }; } },
             layerConfig: { seed: async (bookId, raw) => { seeds.push({ bookId, raw }); return raw; } },
             // §5: a NEW book goes through book-persist (every scene / page added)
             bookPersist: { syncNew: async (bookId, after, opts) => { persisted.push({ bookId, scenes: after.chapters.flatMap((c) => c.scenes.map((x) => x.scene_id)), opts }); return { dirty_scenes: [{}], errors: [] }; } },
@@ -86,6 +105,7 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
     after(async () => {
         if (server) await new Promise((r) => server.close(r));
         config.BOOKS_DIR = savedBooks;
+        config.OUTPUT_DIR = savedOut;
         configureBooksRoot(() => config.BOOKS_DIR);
         fs.rmSync(sandbox, { recursive: true, force: true });
     });
@@ -107,6 +127,8 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
         expect(onDisk).to.not.have.property('layer_config');
         expect(await chunkKeys()).to.deep.equal([]);
         expect(String(await redis.get(config.BOOK_SCENE_TOTAL(BOOK)))).to.equal('1');
+        expect(placeholderCalls, 'решение 23: no placeholder audio').to.deep.equal([]);
+        expect(placeholderFiles()).to.deep.equal([]);
     });
 
     it('re-import of the same book: the PG row is kept (no second seed); still no chunk records', async () => {
@@ -117,5 +139,8 @@ describe('VBook 5 step 4c §7 / E.5 — .vbook import seeds layer_config once, w
         expect(persisted, 'a re-import keeps the book: nothing to sync').to.have.length(1);
         expect(await chunkKeys()).to.deep.equal([]);
         expect(String(await redis.get(config.BOOK_SCENE_TOTAL(BOOK)))).to.equal('1');
+        await new Promise((r) => setTimeout(r, 50));   // the old re-import placeholders ran in setImmediate
+        expect(placeholderCalls, 'решение 23: no placeholder audio').to.deep.equal([]);
+        expect(placeholderFiles()).to.deep.equal([]);
     });
 });

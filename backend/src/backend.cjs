@@ -113,7 +113,6 @@ const { createChatEngine, createAssistantRoutes, buildChatRequestExtras } = requ
 // The provider connection test sends the chat's own body extras (incl.
 // provider-gated enable_thinking) — bound here, the only package consumer.
 require('./services/workspace-ai-provider').setChatRequestExtras(buildChatRequestExtras);
-const placeholderAudio = require('./services/placeholder-audio');
 const utils = require('./helpers/utils.cjs');
 
 const filesystem = storage.filesystem;
@@ -330,7 +329,7 @@ const chatEngine = createChatEngine(config, {
     pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
 });
 const windowGenerator = require('./services/window-generator.cjs')({
-    redis, txtImporter, genSessionRepo, placeholderAudio, config,
+    redis, txtImporter, genSessionRepo, config,
 });
 
 const iuRepo = require('./storage/postgres/repositories/iu-repo');
@@ -450,7 +449,7 @@ const assistantPorts = createAssistantPorts({
 // ======================================================
 const routeDeps = {
     config, audio, image, video, book, storage,
-    layerConfig, genScope, placeholderAudio,
+    layerConfig, genScope,
     txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
     // VBook 5 step 4c: a NEW .vbook import → book-persist (PG rows of every scene / page)
     bookPersist,
@@ -540,7 +539,6 @@ const routeDeps = {
     // this seam (the playerPorts analog — no hidden host requires inside
     // the contour, guarded by editor-route-split.test.js E2/E3):
     //   sceneAssetsRepo   — PG scene-assets (bumpSceneVersions/setDirtyUnitIds)
-    //   placeholderAudio  — read-time placeholder recovery (GET /book/:id)
     //   auditCoverage     — POST source-coverage audit service
     //   promptLimit       — IMAGE_PROMPT_MAX_CHARS (agent-domain constant)
     //   purge             — entity-cleanup purgeScene/purgeUnit (structure deletes)
@@ -554,7 +552,6 @@ const routeDeps = {
     editorPorts: createEditorPorts({
         deps: {
             sceneAssetsRepo,
-            placeholderAudio,
             // Host implementations — already created/resolved above or below;
             // editor-ports.cjs must not require them itself.
             auditCoverage: require('./services/source-coverage-audit'),

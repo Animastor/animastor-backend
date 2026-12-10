@@ -9,7 +9,7 @@
 //   (г) the deterministic detector on the book's source → one prologue
 //       (the real copy via ANIMASTOR_BA_SOURCE_TXT; the user's text is not
 //       committed — the suite skips that case without it);
-//   (д) chunk / placeholder names carry chapter_id, never "undefined".
+//   (д) the answer carries chapter_id, never "undefined" (no placeholders since решение 23).
 // (в) — two createFromAnalysis on one book → one chapter-0 file — lives in the
 // package suite (packages/animastor-vbook-runtime/test/bootstrap-idempotency.test.js).
 // Redis: the TEST instance (REDIS_PORT of .env.test), real SET NX / Lua.
@@ -175,7 +175,7 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
     const post = (base, p) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         .then(async (r) => ({ status: r.status, body: await r.json() }));
 
-    it('(а)+(д) two concurrent POST /bootstrap → one run, second 409 bootstrap_in_progress; chapter_id in the answer and placeholders; no chunk records (v5 step 4c)', async () => {
+    it('(а)+(д) two concurrent POST /bootstrap → one run, second 409 bootstrap_in_progress; chapter_id in the answer; no chunk records (v5 step 4c), no placeholder audio (решение 23)', async () => {
         const bookId = uniq('par');
         const gate = deferred();
         const started = deferred();
@@ -221,11 +221,11 @@ describe('bootstrap idempotency (per-book lock, 409, no-op)', function () {
             expect(r1.body.chapters[0]).to.include({ chapter_id: 'ch-0000abcd' });
             expect(r1.body.chapters[0]).to.not.have.any.keys('chapter', 'chapter_title', 'chapter_index');
 
-            // (д) placeholders carry the chapter_id (VBook 5 step 4c: no Redis chunk
-            // records any more); the window counters are set
+            // (д) VBook 5 step 4c: no Redis chunk records; решение 23 (10.12): no
+            // silent placeholder audio either; the window counters are set
             expect(await redis.keys('animastor:chunk*')).to.satisfy((ks) => ks.every((k) => !k.includes(bookId)));
             expect(await redis.get(`test:scene-total:${bookId}`)).to.equal('2');
-            expect(calls.placeholders.map((p) => p.chapter_id)).to.deep.equal(['ch-0000abcd', 'ch-0000abcd']);
+            expect(calls.placeholders, 'решение 23: no placeholder audio').to.deep.equal([]);
             // window 0 row gets its source range
             expect(calls.firstWindow[0][2]).to.deep.equal({ start: 56, end: 788 });
             // the lock is released after the run

@@ -157,18 +157,14 @@ describe('Stage 76: ensureSyntheticStaleAsset не ре-создаёт NULL-ст
     // ─────────────────────────────────────────────────────
     // 2. Legacy-сцена без build-контекста сохраняет прежнее поведение
     // ─────────────────────────────────────────────────────
-    describe('legacy без build-контекста: прежнее поведение сохранено', () => {
-        it('сцена с нуля строк: ensure создаёт один синтетический NULL-маркер', async () => {
+    describe('элемент без строк ассетов: синтетическая строка не создаётся (10.12.2026)', () => {
+        it('сцена с нуля строк: ensure — no-op, NULL-маркер не создаётся (v5-check-algorithms-book §3.1)', async () => {
             await seedScene(SC_LEGACY, { content: 1, audio: 1 });
 
             const n = await repo.ensureSyntheticStaleAsset(BOOK, CHAPTER, SC_LEGACY);
 
-            expect(n).to.equal(1);
-            const rows = await rowsFor();
-            expect(rows).to.have.length(1);
-            expect(rows[0].build_id).to.equal(null);
-            expect(rows[0].asset_type).to.equal('audio');
-            expect(rows[0].status).to.equal('stale');
+            expect(n).to.equal(0);
+            expect(await rowsFor()).to.have.length(0);
         });
 
         it('без строки в scenes — no-op (контракт Stage 66)', async () => {
@@ -176,14 +172,12 @@ describe('Stage 76: ensureSyntheticStaleAsset не ре-создаёт NULL-ст
             expect(await rowsFor()).to.have.length(0);
         });
 
-        it('повторный ensure на legacy-сцене идемпотентен (одна строка)', async () => {
+        it('повторный ensure на сцене без строк — по-прежнему ни одной строки', async () => {
             await seedScene(SC_LEGACY);
             await repo.ensureSyntheticStaleAsset(BOOK, CHAPTER, SC_LEGACY);
             await repo.ensureSyntheticStaleAsset(BOOK, CHAPTER, SC_LEGACY);
 
-            const rows = await rowsFor();
-            expect(rows).to.have.length(1);
-            expect(rows[0].build_id).to.equal(null);
+            expect(await rowsFor()).to.have.length(0);
         });
     });
 

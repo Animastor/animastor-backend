@@ -127,7 +127,7 @@ describe('audio ready semantics: a placeholder is never "ready"', function () {
     it('rejects a marked placeholder even when a chunk file exists', async () => {
         const p = paths(root);
         writeSilentFile(p.chunk(1), 2048);
-        marker.writePlaceholderMarker(p.canonical, { durationSec: 10.848 });
+        require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(p.canonical, { durationSec: 10.848 });
 
         const { validation } = harness(root, {});
         const probe = await validation.isSceneAudioCommitted(BUILD, BOOK, CHAPTER, SCENE, 1);
@@ -159,7 +159,7 @@ describe('audio ready semantics: a placeholder is never "ready"', function () {
     });
 
     it('isSceneAudioReady (legacy probe) also refuses a marked placeholder', async () => {
-        marker.writePlaceholderMarker(paths(root).canonical, { durationSec: 10.848 });
+        require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(paths(root).canonical, { durationSec: 10.848 });
         const { validation } = harness(root, {});
 
         expect(await validation.isSceneAudioReady(BUILD, BOOK, CHAPTER, SCENE)).to.equal(false);
@@ -177,124 +177,9 @@ describe('audio ready semantics: a placeholder is never "ready"', function () {
     });
 });
 
-describe('placeholder service: no ready without a fenced commit', function () {
-    this.timeout(15000);
-    let root;
-
-    beforeEach(() => { root = tmpRoot(); });
-    afterEach(() => { try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) {} });
-
-    function loadService(asset, recorder = []) {
-        return proxyquire('../src/services/placeholder-audio', {
-            '../config/runtime-config': { OUTPUT_DIR: root },
-            '../storage/postgres/repositories/scene-assets-repo': {
-                getAsset: async () => asset,
-                upsertAsset: async (row) => { recorder.push(row); return row; },
-            },
-            '../storage/postgres/repositories/iu-repo': { getImageUnitsForScene: async () => [{ estimated_duration_sec: '10.8' }] },
-            '@animastor/generation': {
-                artifactNaming,
-                dirtyGrammar: { estimateSpeechDurationSec: () => 10.8 },
-            },
-            '../audio': {
-                generateSilentAudio: async (p) => { writeSilentFile(p, 87021); },
-            },
-            '../audio/placeholder-marker': marker,
-            '../audio/validation': harness(root).validation,
-        });
-    }
-
-    it('does not register an existing 87 KB file as ready (safety branch removed)', async () => {
-        const canonical = paths(root).canonical;
-        writeSilentFile(canonical, 87021);
-        const recorder = [];
-        const service = loadService(null, recorder);
-
-        const res = await service.ensurePlaceholderAudio(BUILD, BOOK, CHAPTER, SCENE);
-
-        expect(res.reason).to.equal('existing_file_untouched');
-        expect(recorder.filter((r) => r.status === 'ready')).to.deep.equal([]);
-    });
-
-    it('refuses to upgrade a marked placeholder to ready', async () => {
-        const canonical = paths(root).canonical;
-        writeSilentFile(canonical, 87021);
-        marker.writePlaceholderMarker(canonical, { durationSec: 10.848 });
-        const recorder = [];
-        const service = loadService({ status: 'stale', path: canonical }, recorder);
-
-        const res = await service.replacePlaceholderWithRealAudio(BOOK, CHAPTER, SCENE, BUILD, canonical, 10.848, { committed: true });
-
-        expect(res.replaced).to.equal(false);
-        expect(res.reason).to.equal('placeholder_not_ready');
-        expect(recorder.map((r) => r.status)).to.deep.equal(['placeholder']);
-    });
-
-    it('does not upgrade a stale record without a commit proof', async () => {
-        const canonical = paths(root).canonical;
-        writeSilentFile(canonical, 87021);
-        const recorder = [];
-        const service = loadService({ status: 'stale', path: canonical }, recorder);
-
-        const res = await service.replacePlaceholderWithRealAudio(BOOK, CHAPTER, SCENE, BUILD, canonical, 10.848, {});
-
-        expect(res.replaced).to.equal(false);
-        expect(res.reason).to.equal('not_committed_from_stale');
-        expect(recorder).to.deep.equal([]);
-    });
-
-    it('upgrades a stale record only with a verified commit', async () => {
-        const canonical = paths(root).canonical;
-        writeSilentFile(canonical, 87021);
-        const recorder = [];
-        const service = loadService({ status: 'stale', path: canonical }, recorder);
-
-        const res = await service.replacePlaceholderWithRealAudio(BOOK, CHAPTER, SCENE, BUILD, canonical, 10.848, { committed: true });
-
-        expect(res.replaced).to.equal(true);
-        expect(recorder.map((r) => r.status)).to.deep.equal(['ready']);
-    });
-
-    // Integration A+B: hasRealAudio = the same predicate as
-    // isSceneAudioCommitted (reconcile / scene-window restore facts with it).
-    it('hasRealAudio: an old placeholder WITHOUT a sidecar, status=ready, no chunks → not real', async () => {
-        const canonical = paths(root).canonical;
-        writeSilentFile(canonical, 87021); // pre-marker placeholder: no .placeholder.json
-        expect(marker.isPlaceholderAudioFile(canonical)).to.equal(false);
-        const service = loadService({ status: 'ready', path: canonical });
-
-        expect(await service.hasRealAudio(BOOK, CHAPTER, SCENE, BUILD)).to.equal(false);
-    });
-
-    it('hasRealAudio: a marked placeholder with status=ready and a chunk → not real', async () => {
-        const { canonical, chunk } = paths(root);
-        writeSilentFile(canonical, 87021);
-        marker.writePlaceholderMarker(canonical, { durationSec: 10.848 });
-        writeSilentFile(chunk(1), 4096);
-        const service = loadService({ status: 'ready', path: canonical });
-
-        expect(await service.hasRealAudio(BOOK, CHAPTER, SCENE, BUILD)).to.equal(false);
-    });
-
-    it('hasRealAudio: canonical without marker + chunks on disk + status=ready → real', async () => {
-        const { canonical, chunk } = paths(root);
-        writeSilentFile(canonical, 87021);
-        writeSilentFile(chunk(1), 4096);
-        writeSilentFile(chunk(2), 4096);
-        const service = loadService({ status: 'ready', path: null }); // NULL path → canonical
-
-        expect(await service.hasRealAudio(BOOK, CHAPTER, SCENE, BUILD)).to.equal(true);
-    });
-
-    it('hasRealAudio: committed files but status != ready → not real', async () => {
-        const { canonical, chunk } = paths(root);
-        writeSilentFile(canonical, 87021);
-        writeSilentFile(chunk(1), 4096);
-        const service = loadService({ status: 'stale', path: canonical });
-
-        expect(await service.hasRealAudio(BOOK, CHAPTER, SCENE, BUILD)).to.equal(false);
-    });
-});
+// (решение 23, 10.12.2026: services/placeholder-audio.js is gone — no producer of
+//  silent placeholders, so its «no ready without a fenced commit» suite went with it;
+//  the read-side guards below stay for legacy files.)
 
 // Integration A+B+C (reports/2026-11-04/integration-A-B-C.md): real audio
 // published over a silent placeholder at the SAME canonical path must drop the
@@ -340,7 +225,7 @@ describe('publishing real audio over a placeholder clears its marker', function 
         it(`${count} chunk(s) merged over a marked placeholder → marker gone, scene committed`, async () => {
             const { canonical, chunk } = paths(root);
             writeSilentFile(canonical, 87021);
-            marker.writePlaceholderMarker(canonical, { durationSec: 10.848 });
+            require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(canonical, { durationSec: 10.848 });
             const chunkPaths = [];
             for (let i = 1; i <= count; i++) { writeSilentFile(chunk(i), 4096); chunkPaths.push(chunk(i)); }
             const { pipeline, validation } = loadPipeline();

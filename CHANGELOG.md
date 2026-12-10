@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-10 — черновой просмотр в плеере без mp3-заглушек (VBook 5, решения 21-поправка и 23; ветка `feat/player-preview`)
+
+Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V5.md` (решения 21, 23), `05-frontend/VBOOK_V5_API.md` §4;
+разведка `reports/2026-12-10/player-preview-recon.md`, отчёт `reports/2026-12-10/player-preview.md`.
+
+- `@animastor/player` 0.4.0 (не опубликован; backend берёт `file:` до публикации): `GET /playback-queue` — у элемента
+  `mode` (`ready` | `preview` | `none`), `preview_duration_sec`, у страницы в preview — `preview_text` (= `page.text`);
+  счётчик `preview`. `playable`, `total`, `duration_sec` не менялись (их читают навигатор и гейты генератора).
+  Сцена: ready ⇔ аудио ready; иначе preview при оценке по тексту > 0 (`readiness.estimate` — то же число, что
+  раскладывает тайминги `/storyboard`); иначе none. Страница: ready ⇔ `playable`; иначе preview при непустом
+  `page.text`, длительность max(оценка чтения, `hold_seconds` / `PAGE_HOLD_SECONDS`); иначе none.
+- mp3-заглушки тишины больше не создаются: удалены `services/placeholder-audio.js` и `audio/silence.js`
+  (склейка книги делает тишину страниц своей `makeSilenceMp3`), вызовы при импорте `.vbook`/TXT, бутстрапе,
+  следующем окне и в `window-generator`, `placeholderAudio` в точке сборки. Писатель маркера
+  (`writePlaceholderMarker`) удалён; чтение маркера оставлено как защита от старых файлов
+  (validation, видео-планировщик, снятие маркера при публикации аудио).
+- readiness: состояния `placeholder` больше нет; старый файл-тишина (маркер или строка `placeholder`) → `stale`
+  (`reason: legacy_placeholder`), без файла → `pending`; никогда не ready. `GET /assets-state`: убраны
+  `audio_placeholder` и `states.*.placeholder`.
+- Оценка длительности по тексту — `services/text-duration.js` (`estimateDurationFromSceneText`: сцена — 0,3 с/слово,
+  минимум 2 с, без текста **0** (было 5 с); страница — max(оценка `page.text`, hold)).
+- `scene-assets-repo.ensureSyntheticStaleAsset`: у элемента без строк ассетов синтетическая NULL-строка `stale`
+  больше не создаётся (отчёт `v5-check-algorithms-book.md` §3.1); readiness её не читала (`build_id` сборки).
+- Каскад удаления книги: `animastor:vbook-scene-idx:<book_id>` в `book-redis.bookKeyPatterns`
+  (отчёт `v5-release.md` §5.1); `delete-book.cjs` проверяет остаток по `*<id>*`.
+- `scripts/purge-legacy-placeholders.cjs <book_id> [--synthetic-stale] --dry-run | --yes` — удаление остатков
+  заглушек названных книг (помеченные mp3 + `.placeholder.json`, строки `placeholder`, по флагу — синтетические
+  NULL-строки `stale`): dry-run печатает план с полными строками (бэкап), `--yes` — одна транзакция по id с
+  проверкой числа строк, затем файлы и повторная проверка.
+- Тесты: `vbook-v5-player-queue` (mode/preview сцен и страниц, none, счётчики, одно число с storyboard),
+  `vbook-v5-no-placeholders` (нет производителя заглушек, text-duration), импорт/бутстрап/окно без заглушек,
+  readiness legacy, book-merge, синтетические строки, Redis-каскад.
+
 ## 2026-12-06 — референсы голоса: вердикт approved / review / retry_needed, проверка начала и хвоста (policy 3, ветка `feat/voice-ref-verdict-tail`)
 
 Нормативно — `animastor-docs` `architecture/VOICE_REFERENCES.md` §5.6; отчёт `reports/2026-12-06/voice-ref-verdict-tail.md`.

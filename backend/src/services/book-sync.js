@@ -243,9 +243,10 @@ async function markSceneAssetsStale(bookId, chapterSceneKeys) {
               AND sv.book_id = $1 AND sv.chapter_id = $2 AND sv.scene_id = $3
         `, [bookId, chapterId, sceneId]);
 
-        // 2. Falls keine Zeilen existieren, einen synthetischen 'audio'-Eintrag
-        //    anlegen, damit der Versionsvergleich in sceneHasValidContent()
-        //    die Staleness erkennen kann (asset.scene_content_version < scene.content_version).
+        // 2. No ready row changed: existing rows of the key get the new version
+        //    stamp (ensureSyntheticStaleAsset). 10.12.2026: when the element has
+        //    no asset rows at all, no synthetic 'stale' row is created any more
+        //    (nothing generated → nothing outdated).
         if (updateResult.rowCount === 0) {
             const ensured = await ensureSyntheticStaleAsset(bookId, chapterId, sceneId);
             total += ensured || 0;

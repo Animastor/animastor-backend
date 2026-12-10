@@ -34,10 +34,10 @@ function createHostReadiness(o) {
         outputDir: o.outputDir,
         artifactNaming: require('@animastor/generation').artifactNaming,
         segments: require('../audio/segments'),
-        marker: require('../audio/placeholder-marker'),
+        marker: require('../audio/placeholder-marker'),   // legacy silent files (решение 23)
         probe: require('../audio/ffmpeg').probeDuration,
         pageHold: (page) => require('./book-timeline').pageHoldSeconds(page),
-        estimate: (bookId, ch, sc) => require('./placeholder-audio').estimateDurationFromSceneText(bookId, ch, sc),
+        estimate: (bookId, ch, sc) => require('./text-duration').estimateDurationFromSceneText(bookId, ch, sc),
         log: o.log || quiet,
     });
 }

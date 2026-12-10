@@ -244,7 +244,7 @@ describe('Stage 66: scene_assets/image_units build_id + NULL-key idempotency', (
             expect(await rowsFor(SCENE_BOOK)).to.have.length(0);
         });
 
-        it('book-sync.markSceneAssetsStale does not mint a second NULL audio row', async () => {
+        it('book-sync.markSceneAssetsStale mints no NULL audio row for an element without assets (10.12.2026)', async () => {
             await query()(`
                 INSERT INTO scenes (book_id, chapter_id, scene_id, content_version, audio_config_version, dirty_unit_ids, updated_at)
                 VALUES ($1, $2, $3, 1, 1, '{}', EXTRACT(EPOCH FROM NOW())::bigint)
@@ -254,11 +254,7 @@ describe('Stage 66: scene_assets/image_units build_id + NULL-key idempotency', (
             await bookSync.markSceneAssetsStale(SCENE_BOOK, [`${CHAPTER}::${SCENE}`]);
             await bookSync.markSceneAssetsStale(SCENE_BOOK, [`${CHAPTER}::${SCENE}`]);
 
-            const rows = await rowsFor(SCENE_BOOK);
-            expect(rows).to.have.length(1);
-            expect(rows[0].asset_type).to.equal('audio');
-            expect(rows[0].status).to.equal('stale');
-            expect(rows[0].build_id).to.equal(null);
+            expect(await rowsFor(SCENE_BOOK)).to.have.length(0);
         });
     });
 

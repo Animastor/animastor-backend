@@ -5,7 +5,7 @@
 // the hash of the current content + the file on disk; placeholder is never
 // ready. The discrepancies of the recon (F.1–F.3) are pinned here:
 //   file present + scene_assets stale        → stale   (F.2: the player played it)
-//   placeholder file (+ marker)              → placeholder
+//   legacy silent file (+ marker / row)      → stale (legacy_placeholder; решение 23: no placeholder state)
 //   scene_assets ready, file gone            → missing
 //   scene_assets ready + file + current hash → ready (exact duration, version)
 
@@ -117,15 +117,18 @@ describe('VBook 5 step 4c — readiness (one function for the whole system)', ()
         expect((await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).state).to.equal('stale');
     });
 
-    it('F.2 / F.3: a placeholder file is never ready — by marker or by row', async () => {
+    it('F.2 / F.3 + решение 23: a LEGACY silent file is never ready — by marker or by row; no placeholder state', async () => {
         const e = firstScene();
         fs.writeFileSync(audioFile(e), 'silence');
-        marker.writePlaceholderMarker(audioFile(e), { duration_sec: 2 });
+        require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(audioFile(e), { duration_sec: 2 });
         accept(e, 'audio', { scene_hash: await currentHash(e, 'audio'), sha256: 'ab'.repeat(32) });
-        expect((await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).state).to.equal('placeholder');
+        expect(await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).to.include({ state: 'stale', reason: 'legacy_placeholder' });
         marker.clearPlaceholderMarker(audioFile(e));
         rows[0].status = 'placeholder';
-        expect((await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).state).to.equal('placeholder');
+        expect(await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).to.include({ state: 'stale', reason: 'legacy_placeholder' });
+        fs.unlinkSync(audioFile(e));
+        expect((await (await readiness.forBook(bookId)).get(e.chapter_id, e.scene_id, 'audio')).state).to.equal('pending');
+        expect(require('../src/services/readiness').STATES).to.not.include('placeholder');
     });
 
     it('scene_assets ready, file gone → missing', async () => {

@@ -43,6 +43,9 @@ function bookKeyPatterns(bookId) {
         `animastor:cancelled-workers:${bookEsc}`,
         // the book video merge lock (§8): a cleared book has nothing to merge
         `animastor:video-book-merge-lock:${bookEsc}`,
+        // the TXT window cursor of the agent pipeline (pipeline-runner, TTL):
+        // left behind by the cascade until 10.12.2026 (v5-release §5.1)
+        `animastor:vbook-scene-idx:${bookEsc}`,
         // legacy leftovers of the removed chunk records (pre step 4c)
         `animastor:chunk:${bookEsc}_*`,
         `animastor:chunks:${bookEsc}`,
