@@ -178,13 +178,16 @@ const SCENE_FIELDS = [
 // Behaviour (animastor-docs architecture/VBOOK_BEHAVIOUR.md):
 //   behaviour        — applied rule snapshot; its phrases are appended to the
 //                      video storyboard line only → video
-//   state            — per-IU emotions, matcher INPUT; never sent to a GPU → none
+//   state            — per-IU emotions, matcher input AND the heroes of the
+//                      frame: buildCharacters takes the passports of the
+//                      unit.state keys only and their state (unit → scene →
+//                      chapter) into the image prompt → image + video
 //   behaviour_locked — author lock, matcher input → none
 // ======================================================
 
 const UNIT_FIELD_LAYERS = Object.freeze({
     behaviour: Object.freeze(['video']),
-    state: Object.freeze([]),
+    state: Object.freeze(['image', 'video']),
     behaviour_locked: Object.freeze([]),
 });
 
@@ -272,13 +275,30 @@ function sceneHasSpeaker(sceneEntry, heroId) {
 }
 
 /**
- * The derived key scene.resolved_looks: participant id → resolved look.
+ * Hero ids whose passport can reach an image of the scene: scene.participants
+ * plus the unit.state keys of its units (a frame's heroes — the image prompt
+ * builder takes them from unit.state, falling back to scene.participants).
+ */
+function sceneHeroIds(scene) {
+    const ids = Array.isArray(scene?.participants) ? scene.participants.slice() : [];
+    const units = (Array.isArray(scene?.units) ? scene.units : [])
+        .concat((Array.isArray(scene?.dialogue_blocks) ? scene.dialogue_blocks : []).flatMap((b) => (b && Array.isArray(b.units) ? b.units : [])));
+    for (const u of units) {
+        const st = u && u.state;
+        if (st && typeof st === 'object' && !Array.isArray(st)) ids.push(...Object.keys(st));
+    }
+    return ids;
+}
+
+/**
+ * The derived key scene.resolved_looks: hero id → resolved look, for the
+ * scene participants and the heroes of its frames (sceneHeroIds).
  * undefined without a book / resolver in the context (key absent).
  */
 function resolvedLooks(scene, ctx) {
     if (!ctx || !ctx.book || typeof ctx.resolveHeroLook !== 'function') return undefined;
     const out = {};
-    const ids = Array.isArray(scene?.participants) ? scene.participants : [];
+    const ids = sceneHeroIds(scene);
     for (const id of ids) {
         if (typeof id !== 'string' || Object.prototype.hasOwnProperty.call(out, id)) continue;
         const look = ctx.resolveHeroLook(ctx.book, ctx.chapter || null, scene || null, id);
@@ -416,8 +436,8 @@ function computeSceneDirtyLayers(oldScene, newScene, context = {}) {
                     }
 
                     // Explicit unit fields with their own layer set
-                    // (UNIT_FIELD_LAYERS): behaviour → video, state /
-                    // behaviour_locked → none.
+                    // (UNIT_FIELD_LAYERS): behaviour → video, state →
+                    // image + video, behaviour_locked → none.
                     for (const [key, layers] of Object.entries(UNIT_FIELD_LAYERS)) {
                         if (isEqual(oldU[key], u[key])) continue;
                         for (const layer of layers) unitChanges[layer] = true;
