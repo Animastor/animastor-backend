@@ -77,7 +77,7 @@ module.exports = function(app, redis, deps) {
     const {
         config, audio, image, video, book, storage,
         txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
-        placeholderAudio, layerConfig, genScope,
+        layerConfig, genScope,
         utils, getBookWindowStatus,
         cleanupService, bookDiff, windowGenerator,
         iuRepo, cleanBookRedisKeys,
@@ -380,16 +380,8 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
     } catch (idxErr) {
         console.warn(`[${tag}] Failed to set scene index: ${idxErr.message}`);
     }
-    const phScenes = scenes.map(s => ({ chapter_id: s.chapter_id, scene_id: s.scene_id }));
-    const placeholders = async () => {
-        const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
-        log(`[${tag}] Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
-    };
-    if (!wasExisting) {
-        await placeholders();
-    } else {
-        setImmediate(() => placeholders().catch((phErr) => console.warn(`[${tag}] Placeholder audio generation failed: ${phErr.message}`)));
-    }
+    // Решение 23 (10.12): no silent placeholder audio — the player shows what
+    // is not generated in its draft mode (client timer, /playback-queue `mode`).
 
     await attachBookWorkspace(bookId, title, req.workspace?.id);
     // VBook 5 step 4c (§5): a NEW book goes through book-persist like every
@@ -539,12 +531,6 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
             log(`[BOOTSTRAP] ${bookId}: ${result.characters} chars, ${result.locations} locs, ${result.scenes} scenes`);
 
             if (result.chapter && result.chapter.scenes && result.chapter.scenes.length > 0 && result.chapter.chapter_id) {
-                const draftBook = lazyBook.loadDraftBook(bookId);
-                const buildId = draftBook?.manifest?.build_id || 'default';
-                // lazy-book chapters carry chapter_id; `.chapter` does not exist
-                // (gave "undefined" in chunk / audio names, ba_1795695606197).
-                const chapterId = result.chapter.chapter_id;
-
                 // VBook 5 step 4c: no Redis chunk records; the window counters count the
                 // elements of the playback order on disk (scenes + pages of window 0)
                 const windowTotal = entriesOf(bookId).length || result.chapter.scenes.length;
@@ -554,15 +540,7 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                 } catch (idxErr) {
                     console.warn(`[BOOTSTRAP] Failed to set scene index: ${idxErr.message}`);
                 }
-
-                try {
-                    const phScenes = result.chapter.scenes.map(s => ({ chapter_id: chapterId, scene_id: s.scene_id }));
-                    log(`[BOOTSTRAP] Generating placeholder audio for ${phScenes.length} scenes...`);
-                    const phResult = await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
-                    log(`[BOOTSTRAP] Placeholder audio: ${phResult.created} created, ${phResult.skipped} skipped`);
-                } catch (phErr) {
-                    console.warn(`[BOOTSTRAP] Placeholder audio generation failed: ${phErr.message}`);
-                }
+                // решение 23: no placeholder audio for the new scenes
             }
 
             return {
@@ -763,12 +741,9 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                         log(`[TRIGGER] TXT window done: added=${nextRes.added_scenes || 0} all_done=${nextRes.all_done}`);
 
                         if (nextRes.chapter && nextRes.chapter.chapter_id) {
-                            const chapterId = nextRes.chapter.chapter_id;
                             const allScenes = nextRes.chapter.scenes || [];
                             const added = nextRes.added_scenes || 0;
                             const newScenes = allScenes.slice(-added);
-                            const draftTrigger = lazyBook.loadDraftBook(bookId);
-                            const buildId = draftTrigger?.manifest?.build_id || 'default';
                             // VBook 5 step 4c: no Redis chunk records — the counters follow
                             // the playback order on disk (scenes + pages)
                             try {
@@ -779,12 +754,7 @@ async function handleVbookUpload(req, res, buf, tag, extraBody = {}) {
                             } catch (idxErr) {
                                 console.warn(`[TRIGGER] Failed to update scene counters: ${idxErr.message}`);
                             }
-                            try {
-                                const phScenes = newScenes.map(s => ({ chapter_id: chapterId, scene_id: s.scene_id }));
-                                await placeholderAudio.ensureAllPlaceholderAudio(buildId, bookId, phScenes);
-                            } catch (phErr) {
-                                console.warn(`[TRIGGER] Placeholder audio failed: ${phErr.message}`);
-                            }
+                            // решение 23: no placeholder audio for the new scenes
                         }
                     } catch (err) {
                         if (bootstrapLock.isBootstrapInProgress(err)) {

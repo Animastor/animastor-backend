@@ -15,7 +15,6 @@
 //   segments.js       - splitTextIntoChunks, splitDialogueIntoChunks, padShortText, buildSegments
 //   pipeline.js       - buildSceneAudio, createConcatFile, mergeSceneAudioChunks, recoverSceneAudioFromChunks
 //   generation.js     - generateSceneAudio, mergeBookAudio, trimPaddedSceneAudio, trimPaddedAudioBuffer
-//   silence.js        - generateSilentAudio, writeSilentMP3Node
 
 const helpers = require('./helpers');
 const connectorUtils = require('./connector-utils');
@@ -26,7 +25,6 @@ const chunks = require('./chunks');
 const segments = require('./segments');
 const pipeline = require('./pipeline');
 const generation = require('./generation');
-const silence = require('./silence');
 
 module.exports = {
     // helpers
@@ -83,7 +81,4 @@ module.exports = {
     WORKFLOW_NARRATION: generation.WORKFLOW_NARRATION,
     WORKFLOW_DIALOGUE: generation.WORKFLOW_DIALOGUE,
 
-    // silence
-    generateSilentAudio: silence.generateSilentAudio,
-    writeSilentMP3Node: silence.writeSilentMP3Node,
 };

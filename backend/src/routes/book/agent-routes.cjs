@@ -12,7 +12,7 @@ module.exports = function(app, redis, deps) {
     const {
         config, audio, image, video, book, storage,
         txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
-        placeholderAudio, layerConfig, genScope,
+        layerConfig, genScope,
         utils, getBookWindowStatus,
         cleanupService, bookDiff, windowGenerator,
         iuRepo, cleanBookRedisKeys,

@@ -257,7 +257,7 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         fs.mkdirSync(path.dirname(sceneFile), { recursive: true });
         fs.writeFileSync(sceneFile, fixture('silence.mp3'));
         const marker = require('../src/audio/placeholder-marker');
-        marker.writePlaceholderMarker(sceneFile, { reason: 'test' });
+        require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(sceneFile, { reason: 'test' });
         expect(marker.isPlaceholderAudioFile(sceneFile)).to.equal(true);
 
         const r = await runScene('ch-1', 'sc-1', { client_action_id: 'a-1' });

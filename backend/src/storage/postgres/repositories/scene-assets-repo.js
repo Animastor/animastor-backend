@@ -351,8 +351,9 @@ async function stampSceneVersionsForDispatch(bookId, chapterId, sceneId, assetTy
 //      INSERT запрещён: ни одна строка не удаляется, ни один build не выбирается
 //      молча (fail-closed при нескольких builds — все консервативно stale,
 //      канонический build определяет только следующий dispatch через markReady);
-//   4. строк нет вообще (legacy-сцена без build-контекста) → прежний
-//      синтетический NULL-INSERT (R15+ семантика маркера версии сохранена).
+//   4. строк нет вообще → no-op (10.12.2026, v5-check-algorithms-book §3.1):
+//      несгенерированный элемент не получает синтетическую NULL-строку 'stale'
+//      — устаревать нечему; readiness её и не читала (build_id = сборка книги).
 async function ensureSyntheticStaleAsset(bookId, chapterId, sceneId, assetType = 'audio') {
     return withTransaction(async (client) => {
         await lockNullBuildKey(client, bookId, chapterId, sceneId, assetType);
@@ -388,13 +389,11 @@ async function ensureSyntheticStaleAsset(bookId, chapterId, sceneId, assetType =
         `, [bookId, chapterId, sceneId, content_version, audio_config_version, assetType]);
         if ((versioned.rowCount || 0) > 0) return versioned.rowCount;
 
-        const inserted = await client.query(`
-            INSERT INTO scene_assets (book_id, chapter_id, scene_id, asset_type, status,
-                                      scene_content_version, scene_audio_config_version, updated_at)
-            VALUES ($1, $2, $3, $6, 'stale', $4, $5, EXTRACT(EPOCH FROM NOW())::bigint)
-            RETURNING id
-        `, [bookId, chapterId, sceneId, content_version, audio_config_version, assetType]);
-        return inserted.rowCount || 0;
+        // 10.12.2026 (v5-check-algorithms-book §3.1): no rows at all → nothing
+        // was generated, nothing can be outdated. The synthetic NULL 'stale'
+        // row is no longer minted — it made a never-generated element look
+        // "stale" to version readers (versions-routes, getOutdatedByVersions).
+        return 0;
     });
 }
 

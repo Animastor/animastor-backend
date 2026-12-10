@@ -11,7 +11,7 @@ const path = require('path');
 const fs = require('fs');
 
 const BOOKS_DIR = process.env.BOOKS_DIR || '/data/books';
-const { estimateSpeechDurationSec } = require('../src/services/placeholder-audio');
+const { estimateSpeechDurationSec } = require('../src/services/text-duration');
 const sourceCoverage = require('../src/services/source-coverage');
 const { SCENE_TARGET_SEC, SCENE_MAX_SEC } = require('../src/services/agent-prompts');
 

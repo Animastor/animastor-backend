@@ -114,7 +114,8 @@ describe('VBook 5 step 3 — book merge in playback order', () => {
             const expected = entries.filter((e) => (e.runtime_type === 'page' ? keepPage(e) : !skipScene.has(e.scene_id))).map((e) => e.scene_id);
             expect(laid.items.map((it) => it.scene_id)).to.deep.equal(expected);
             const sk = laid.skipped.filter((x) => x.reason === 'no_audio');
-            expect(sk.map((x) => [x.scene_id, x.audio])).to.deep.equal([[scenes()[3].scene_id, 'pending'], [scenes()[4].scene_id, 'placeholder']]);
+            // решение 23: a legacy placeholder row is `stale` (legacy_placeholder) — still skipped
+            expect(sk.map((x) => [x.scene_id, x.audio])).to.deep.equal([[scenes()[3].scene_id, 'pending'], [scenes()[4].scene_id, 'stale']]);
             expect(laid.skipped.filter((x) => x.reason === 'not_ready').length).to.equal(pages().filter((p) => !keepPage(p)).length);
         });
 

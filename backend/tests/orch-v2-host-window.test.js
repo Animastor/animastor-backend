@@ -6,7 +6,7 @@
 // are gone (ORCHESTRATION_V2 этап 4): what stays is
 //   • master flag OFF / missing secret / missing ffmpeg → v2 does nothing;
 //   • window-generator: the next VBook window writes no Redis chunk records /
-//     scene counters (placeholders only) — for every book.
+//     scene counters, no placeholder audio (решение 23) — for every book.
 
 'use strict';
 
@@ -59,7 +59,7 @@ describe('orchestration v2 host — master flag and the VBook window', function 
             const f = path.join(config.OUTPUT_DIR, BUILD, `${b}_ch-1_sc-1.mp3`);
             fs.mkdirSync(path.dirname(f), { recursive: true });
             fs.writeFileSync(f, Buffer.alloc(2048, 0));
-            require('../src/audio/placeholder-marker').writePlaceholderMarker(f, { reason: 'import' });
+            require('./helpers/legacy-placeholder').writeLegacyPlaceholderMarker(f, { reason: 'import' });
         }
     });
 
@@ -101,7 +101,7 @@ describe('orchestration v2 host — master flag and the VBook window', function 
         expect(res.code).to.equal(503);
         expect(res.body.code).to.equal('orch_v2_disabled');
     });
-    it('window-generator: the next window writes no Redis chunk records / scene counters (placeholders only) — every book', async () => {
+    it('window-generator: the next window writes no Redis chunk records / scene counters and no placeholder audio (решение 23) — every book', async () => {
         async function runWindow(bookId) {
             const { redis, writes } = trackingRedis();
             const placeholders = [];
@@ -118,9 +118,8 @@ describe('orchestration v2 host — master flag and the VBook window', function 
         for (const bookId of [V2, LEG]) {
             const r = await runWindow(bookId);
             expect(r.writes.filter((w) => w.args.includes(bookId))).to.deep.equal([], 'no chunk records / scene counters / Redis writes for the book');
-            expect(r.placeholders.map((x) => x.scene_id)).to.deep.equal(['sc-a', 'sc-b'], 'placeholders are still created');
-            // bootstrap idempotency (2026-11-26): chapter_id, never "undefined"
-            expect(r.placeholders.map((x) => x.chapter_id)).to.deep.equal(['ch-9', 'ch-9']);
+            // решение 23 (10.12): even with a placeholder service handed in, nothing is created
+            expect(r.placeholders, 'no silent placeholder audio').to.deep.equal([]);
         }
     });
 });

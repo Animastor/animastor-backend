@@ -5,7 +5,7 @@ const { expect } = require('chai');
 // (estimated_duration_sec, speech-duration heuristic) so video.action is
 // written with the module's duration in mind from the very first pass.
 
-const { estimateSpeechDurationSec } = require('../src/services/placeholder-audio');
+const { estimateSpeechDurationSec } = require('../src/services/text-duration');
 
 // Build a proxyquired pipeline-steps with a stubbed AI caller + session.
 function loadModule(aiCallerOverrides, sessionOverrides = {}) {

@@ -4,14 +4,15 @@
 // 0.3.0 (VBook 5 step 4c, решения 20 и 22):
 //   - readiness comes from the ONE host function (deps.readiness): ready ⇔
 //     accepted by orchestration + hash of the current content + file on disk;
-//     placeholder audio is never ready;
 //   - units, their text and their order come from the book JSON ONLY; PG
 //     image_units gives nothing but the timings of a unit_id (derived data);
 //     a PG row whose unit is not in the JSON is ignored;
 //   - GET never writes (the storyboard / timings self-heal upserts are gone —
 //     image_units are written by the audio acceptance and by PUT /timings);
 //   - durations: ready audio → its exact length (readiness), otherwise the
-//     text estimate (editor timeline; the player does not play such a scene).
+//     text estimate — the editor timeline and the player's draft mode
+//     (0.4.0, решение 21 поправка: the same number as the queue's
+//     preview_duration_sec).
 // Ports: computeVideoStartMs and computeWaveform arrive via playerPorts.
 
 const fs = require('fs');

@@ -10,9 +10,12 @@
 //      audio `audio-v2:…`, image `image-v2:…` / part `iu-v2:…`, video
 //      `video-v2:…` — the ports are called, nothing is recomputed here);
 //   3. the file is on disk.
-// Placeholder audio is NEVER ready (state 'placeholder').
+// Решение 23 (10.12): silent placeholder files are no longer produced; the
+// former `placeholder` state is gone. A legacy silent file left on disk (its
+// sidecar marker, or a legacy 'placeholder' row) is `stale`
+// (reason legacy_placeholder) — never ready.
 //
-// States: ready | stale | pending | missing | placeholder, plus `none` — the
+// States: ready | stale | pending | missing, plus `none` — the
 // element has no such layer (a page without audio, a scene without text, a
 // page's video).
 //   stale   — accepted for older content (hash differs, row stale), or a file
@@ -34,7 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const genTargets = require('../orchestration-v2/gen-targets');
 
-const STATES = Object.freeze(['ready', 'stale', 'pending', 'missing', 'placeholder', 'none']);
+const STATES = Object.freeze(['ready', 'stale', 'pending', 'missing', 'none']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
 
 const short = (h) => (typeof h === 'string' && h ? h.replace(/^[a-z0-9-]+:/, '').slice(0, 16) : null);
@@ -56,10 +59,12 @@ function result(state, extra = {}) {
  * @param {string|Function} o.outputDir   artifact root (or a getter)
  * @param {object} o.artifactNaming       @animastor/generation artifactNaming
  * @param {object} o.segments      audio/segments (buildSegments)
- * @param {object} o.marker        audio/placeholder-marker (isPlaceholderAudioFile)
+ * @param {object} [o.marker]      audio/placeholder-marker (isPlaceholderAudioFile) — the
+ *                                 legacy guard: a marked silent file is never ready
  * @param {Function} [o.probe]     (file) → Promise<seconds>, when the row has no duration
  * @param {Function} [o.pageHold]  (page) → seconds (book-timeline.pageHoldSeconds)
- * @param {Function} [o.estimate]  (bookId, ch, sc) → Promise<seconds> (text estimate, editor only)
+ * @param {Function} [o.estimate]  (bookId, ch, sc) → Promise<seconds> (text estimate: storyboard
+ *                                 timings and the player's preview length — services/text-duration)
  * @param {Function} [o.log]
  */
 function createReadiness(o) {
@@ -105,9 +110,8 @@ function createReadiness(o) {
                 current = units.length ? units[0].scene_hash : null;
             } catch (err) { current = null; }
             const base = { file: has ? f : null, hash: row ? row.scene_hash || null : null, current_hash: current };
-            if ((has && o.marker.isPlaceholderAudioFile(f)) || (row && row.status === 'placeholder')) {
-                return result('placeholder', { ...base, reason: 'placeholder' });
-            }
+            const legacySilence = (has && o.marker && o.marker.isPlaceholderAudioFile(f)) || (row && row.status === 'placeholder');
+            if (legacySilence) return result(has ? 'stale' : 'pending', { ...base, reason: 'legacy_placeholder' });
             if (row && row.status === 'ready') {
                 if (!has) return result('missing', { ...base, reason: 'file_absent' });
                 if (!current) return result('stale', { ...base, reason: 'hash_unavailable' });
@@ -233,8 +237,8 @@ function createReadiness(o) {
          * The playback duration of an element (§4): ready audio → its exact length
          * (scene_assets.duration_sec, measured on the file at acceptance; else the
          * file is probed); a page → hold_seconds / PAGE_HOLD_SECONDS; else 0 (an
-         * unready scene does not play). Placeholder audio and image_units are not
-         * a source of duration.
+         * unready scene has no playback duration — the player's draft mode uses
+         * estimate()). image_units are not a source of duration.
          */
         async function duration(chapterId, sceneId) {
             const a = await get(chapterId, sceneId, 'audio');
@@ -244,7 +248,11 @@ function createReadiness(o) {
             return 0;
         }
 
-        /** Text estimate of an element that has no ready audio (editor storyboard only). */
+        /**
+         * Text estimate of an element that has no ready audio: storyboard timings
+         * and the preview length of the queue (решение 21, поправка 10.12) — one
+         * number. Never makes anything ready.
+         */
         async function estimate(chapterId, sceneId) {
             if (!o.estimate) return 0;
             try { return Number(await o.estimate(bookId, chapterId, sceneId)) || 0; } catch (_) { return 0; }
