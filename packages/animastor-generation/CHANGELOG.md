@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (2026-12-10, unpublished)
+
+Frame heroes in the image prompt (backend `fix/image-unit-participants`; spike
+`reports/2026-12-10/image-refs-spike.md` §5 п.4).
+
+- Dirty grammar: `unit.state` → **`image`, `video`** (was: no layer). The image prompt builder takes the
+  heroes of a frame from the `unit.state` keys (fallback `scene.participants`) and their state
+  unit → scene → chapter, so a state edit changes the frame's prompt. Audio is never marked.
+- `resolvedLooks` (`scene.resolved_looks`) resolves the scene participants **and** the `unit.state` keys of
+  its units (`units[]`, `dialogue_blocks[].units[]`): a look edit of a hero who is only in a frame's state
+  marks the scene too.
+
 ## 0.3.0 (2026-11-17, unpublished)
 
 VBook 4, step 3 — generation reads heroes (animastor-docs `architecture/VBOOK_FORMAT_V4.md` §4a.5, §8.2, §12).

@@ -540,8 +540,17 @@ describe('prompt-dependency-registry — behaviour fields', () => {
         expect(r.dirtyLayers).to.deep.equal(['video']);
     });
 
-    it('unit.state → no layer; unit.behaviour_locked → no layer', () => {
-        expect(registry.computeSceneDirtyLayers(scene({}), scene({ state: { yura: 'sad' } })).dirtyLayers).to.deep.equal([]);
+    // @animastor/generation 0.3.1: unit.state = the heroes of the frame and their
+    // emotion, both reach the image prompt (prompt-builder resolveFrameParticipants)
+    it('unit.state → image + video, never audio; unchanged state → no layer', () => {
+        const r = registry.computeSceneDirtyLayers(scene({ state: { yura: 'calm' } }), scene({ state: { yura: 'sad' } }));
+        expect(r.dirtyLayers).to.have.members(['image', 'video']);
+        expect(r.dirtyLayers).to.not.include('audio');
+        expect(registry.computeSceneDirtyLayers(scene({}), scene({ state: { yura: 'sad' } })).dirtyLayers).to.have.members(['image', 'video']);
+        expect(registry.computeSceneDirtyLayers(scene({ state: { yura: 'sad' } }), scene({ state: { yura: 'sad' } })).dirtyLayers).to.deep.equal([]);
+    });
+
+    it('unit.behaviour_locked → no layer', () => {
         expect(registry.computeSceneDirtyLayers(scene({}), scene({ behaviour_locked: true })).dirtyLayers).to.deep.equal([]);
     });
 

@@ -49,6 +49,20 @@ describe('Prompt Dependency Registry', () => {
             expect(out).to.deep.equal({ a: { appearance: 'tall', clothes: 'robe', video_tokens: ['tie'] } });
         });
 
+        it('the heroes of the frames (unit.state keys, dialogue blocks too) are resolved even outside scene.participants', () => {
+            const sc = {
+                participants: ['b'],
+                units: [{ id: 'iu-1', state: { a: 'sad' } }, { id: 'iu-2', state: ['a'] }],
+                dialogue_blocks: [{ units: [{ id: 'iu-3', state: { a: 'calm' } }] }],
+            };
+            const out = registry.resolvedLooks(sc, { book: {}, chapter: {}, resolveHeroLook });
+            expect(out).to.deep.equal({ a: { appearance: 'tall', clothes: 'robe', video_tokens: ['tie'] } });
+            const resolver = (book, chapter, scene, id) => (id === 'a' ? { appearance: book.v, clothes: '', video_tokens: [], base: {} } : null);
+            const onlyFrame = { participants: [], units: [{ id: 'iu-1', state: { a: 'sad' } }] };
+            const r = registry.computeSceneDirtyLayers(onlyFrame, onlyFrame, { old: { book: { v: 'tall' } }, new: { book: { v: 'short' } }, resolveHeroLook: resolver });
+            expect(r.dirtyLayers).to.have.members(['image', 'video']);
+        });
+
         it('without a book or a resolver in the context the key is absent', () => {
             expect(registry.resolvedLooks({ participants: ['a'] }, null)).to.equal(undefined);
             expect(registry.resolvedLooks({ participants: ['a'] }, { book: {} })).to.equal(undefined);
