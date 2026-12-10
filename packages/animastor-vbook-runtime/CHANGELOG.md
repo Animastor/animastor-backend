@@ -5,15 +5,21 @@
 Clothes and marks of an analysis passport (animastor-docs `architecture/IMAGE_REFERENCES.md` §11;
 `reports/2026-12-10/image-refs-spike-2.md` §3.2–3.3).
 
-- New `./appearance-marks.cjs` (also `appearanceMarks` in the entry point): `cleanAppearanceMarks(text)` —
-  deterministic English rules that soften the mark formulations image models enlarge. A crease / furrow /
-  line between the brows → "slight frown lines"; intensity on wrinkles, lines, creases, furrows, folds and
-  on scars, moles, birthmarks → "faint" / "small"; bare "wrinkles" → "faint lines". Mild text
-  ("a thin pale scar", "a small mole", "laugh lines") is unchanged. `MARK_RULES_VERSION` bumps on a rule
-  change. Rules, not an LLM.
+- New `./appearance-marks.cjs` (also `appearanceMarks` in the entry point): `cleanAppearanceMarks(text,
+  { origin })` and `cleanLook(look)` — deterministic English rules (rules, not an LLM) that soften only the
+  mark formulations image models enlarge. A crease / furrow / line between (or above) the brows → "slight
+  frown lines". Wrinkles and lines are NOT touched: they are a sign of age, and "an old man with deep
+  wrinkles" / "a weathered face with heavy lines" must stay old. A scar loses only its intensifier (deep,
+  angry, raw, red, ugly, disfiguring, prominent); length and shape are kept ("a long jagged scar across the
+  left cheek" is unchanged, "a deep scar" → "a scar"). Moles / birthmarks lose size words (large, big,
+  huge, prominent, noticeable, conspicuous, raised, bulging → "small") and keep their colour ("a large dark
+  mole" → "a small dark mole", "a dark mole" unchanged). A field whose provenance origin is "user" is never
+  rewritten. `MARK_RULES_VERSION = 2`; it bumps on a rule change.
 - `lazy-book/create.js` applies it at the passport write barrier: the analysis `appearance` (described and
-  imagined) reaches `hero.passport.appearance` already softened. `clothes` and `video_tokens` stay the
-  agent's — the prompts now ask for colour and cut of every garment.
+  imagined) reaches `hero.passport.appearance` already softened, and `passport.appearance_rules_version`
+  records the rule version. An analysis look override (`scene.look_patch[hero].appearance`) goes through the
+  same `cleanLook`. `clothes` and `video_tokens` stay the agent's — the prompts now ask for colour and cut of
+  every garment. `character-validator` accepts `appearance_rules_version` on a passport and on a look.
 
 ## 0.10.3 (2026-12-07, unpublished)
 

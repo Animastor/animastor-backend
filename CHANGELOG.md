@@ -14,11 +14,17 @@
   (складка, морщина, шрам, родинка) называется мягко и только когда она важна; интенсивность (deep, prominent,
   sharp, angry, jagged) запрещена; `video_tokens` предпочитают нейтральные якоря приметам.
 - `@animastor/vbook-runtime` 0.10.4 (не опубликован): новый `./appearance-marks.cjs` — `cleanAppearanceMarks`
-  (правила, не LLM): crease/furrow/line between the brows → «slight frown lines»; интенсивность у морщин,
-  складок, шрамов, родинок → «faint» / «small»; «wrinkles» → «faint lines». Мягкий текст не меняется.
-  Применяется на write barrier паспорта в `lazy-book/create.js` (базовый и воображённый облик).
-- Тесты: `packages/animastor-vbook-runtime/test/appearance-marks.test.js` (правила очистки, идемпотентность,
-  мягкий текст), `backend/tests/analysis-clothes-marks.test.js` (снимок правил промптов).
+  (правила, не LLM, версия правил 2). Сужает очистку до того, что модели действительно раздувают:
+  crease/furrow/line between (above) the brows → «slight frown lines»; у шрама снимается только усилитель
+  (deep, angry, raw, red, ugly, disfiguring, prominent) — длина и форма (`long jagged … across the cheek`)
+  сохраняются; у родинки размер → «small», а цвет (`dark mole`) остаётся. Морщины и линии не трогаются
+  вовсе: это признак возраста, и «an old man with deep wrinkles» должен остаться старым. Поле с провенансом
+  origin `user` не переписывается.
+- `lazy-book/create.js` применяет очистку на write barrier к `passport.appearance` (описанный и воображённый
+  облик) и к `appearance` облика в `scene.look_patch`; в паспорт пишется `appearance_rules_version`.
+- Тесты: `packages/animastor-vbook-runtime/test/appearance-marks.test.js` (правила v2, стражи против
+  омоложения, форма шрама, цвет родинки, origin user, идемпотентность), `vbook-v5-format.test.js`
+  (барьер паспорта и look_patch), `backend/tests/analysis-clothes-marks.test.js` (снимок правил промптов).
 
 ## 2026-12-10 — черновой просмотр в плеере без mp3-заглушек (VBook 5, решения 21-поправка и 23; ветка `feat/player-preview`)
 

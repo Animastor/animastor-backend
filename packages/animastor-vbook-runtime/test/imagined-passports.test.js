@@ -229,6 +229,7 @@ describe('imagined passports — deterministic half (§4b)', () => {
             const petr = read(bookId, 'characters/petr.json');
             expect(petr.passport).to.deep.equal({
                 appearance: 'A stocky man of forty with a short beard.',
+                appearance_rules_version: 2,
                 clothes: 'A worn waistcoat.',
                 video_tokens: ['short beard'],
                 provenance: { appearance: { origin: 'imagined', basis: 'inferred' }, clothes: { origin: 'imagined', basis: 'inferred' }, video_tokens: { origin: 'imagined', basis: 'inferred' } },
@@ -248,7 +249,7 @@ describe('imagined passports — deterministic half (§4b)', () => {
         it('without provenance (flag off) the passport is exactly the pre-feature one; no cache key', () => {
             const { bookId } = lazyBook.createDraftBook(SOURCE, lazyBook.SourceType.TXT, 't.txt');
             lazyBook.createFromAnalysis(bookId, windowWith([{ id: 'yura', name: 'Юра', appearance: 'A tall man.', clothes: 'Grey coat.', video_tokens: ['grey coat'] }]));
-            expect(read(bookId, 'characters/yura.json').passport).to.deep.equal({ appearance: 'A tall man.', clothes: 'Grey coat.', video_tokens: ['grey coat'] });
+            expect(read(bookId, 'characters/yura.json').passport).to.deep.equal({ appearance: 'A tall man.', appearance_rules_version: 2, clothes: 'Grey coat.', video_tokens: ['grey coat'] });
             const meta = read(bookId, 'book.json');
             expect(meta.analysis && meta.analysis.imagined_passports).to.equal(undefined);
         });

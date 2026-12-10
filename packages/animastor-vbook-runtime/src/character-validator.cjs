@@ -40,13 +40,13 @@ const BASE_LOOK_ID = 'base';
 // is preserved and reported as `unknown_key`.
 const KNOWN_KEYS = Object.freeze({
     root: ['schema', 'id', 'name', 'role', 'aliases', 'passport', 'looks', 'voice', 'behaviour', 'image_refs', 'notes'],
-    passport: ['appearance', 'clothes', 'video_tokens', 'provenance'],
+    passport: ['appearance', 'appearance_rules_version', 'clothes', 'video_tokens', 'provenance'],
     provenance: ['appearance', 'clothes', 'video_tokens'],
     provenanceEntry: ['origin', 'basis', 'quote', 'chapter_id', 'scene_id', 'unit_id', 'source_offset', 'confidence'],
     voice: ['timbre', 'manner', 'timbre_source', 'reference'],
     reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override', 'origin', 'verdict'],
     profile: ['baseline', 'quirks', 'reactions'],
-    look: ['id', 'label', 'fields', 'image_ref', 'notes', 'evidence'],
+    look: ['id', 'label', 'fields', 'appearance_rules_version', 'image_ref', 'notes', 'evidence'],
     imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note'],
     globals: ['schema', 'defaults', 'rules'],
 });
@@ -193,6 +193,9 @@ function checkPassport(report, passport) {
     if (!checkObject(report, passport, 'passport')) return;
     for (const key of ['appearance', 'clothes']) {
         if (hasOwn(passport, key)) checkString(report, passport[key], `passport.${key}`, { nullable: true });
+    }
+    if (hasOwn(passport, 'appearance_rules_version') && !Number.isInteger(passport.appearance_rules_version)) {
+        report.schema('passport.appearance_rules_version', 'must be an integer');
     }
     if (hasOwn(passport, 'video_tokens')) checkVideoTokens(report, passport.video_tokens, 'passport.video_tokens');
     if (hasOwn(passport, 'provenance') && checkObject(report, passport.provenance, 'passport.provenance')) {
@@ -390,6 +393,9 @@ function checkLook(report, look, path, heroId) {
         }
     }
     if (hasOwn(look, 'label')) checkString(report, look.label, `${path}.label`, { min: 1, max: 120 });
+    if (hasOwn(look, 'appearance_rules_version') && !Number.isInteger(look.appearance_rules_version)) {
+        report.schema(`${path}.appearance_rules_version`, 'must be an integer');
+    }
     if (hasOwn(look, 'fields')) checkLookFields(report, look.fields, `${path}.fields`);
     if (hasOwn(look, 'image_ref') && look.image_ref !== null) checkImageRef(report, look.image_ref, `${path}.image_ref`, heroId);
     if (hasOwn(look, 'notes')) checkString(report, look.notes, `${path}.notes`, { max: 2000 });

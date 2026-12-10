@@ -5,17 +5,21 @@
 // vertical scar on the forehead (2512 and Edit-2511 + Lightning). The cleanup
 // is deterministic rules over the analysis text, like the voice cleanup, and
 // runs at the passport write barrier.
+//
+// v2 narrows the rules to what image models actually inflate. Wrinkles are a
+// sign of age and are never touched; a scar loses only its intensifier, not
+// its length or shape; a mole keeps its colour.
 
 'use strict';
 
 const { expect } = require('chai');
 const marks = require('../src/appearance-marks.cjs');
 
-const clean = (text) => marks.cleanAppearanceMarks(text);
+const clean = (text, options) => marks.cleanAppearanceMarks(text, options);
 
 describe('appearance marks cleanup', () => {
-    it('the rules version is 1', () => {
-        expect(marks.MARK_RULES_VERSION).to.equal(1);
+    it('the rules version is 2', () => {
+        expect(marks.MARK_RULES_VERSION).to.equal(2);
     });
 
     describe('a crease / furrow / line between the brows → slight frown lines', () => {
@@ -37,35 +41,133 @@ describe('appearance marks cleanup', () => {
                 expect(clean(text).appearance.toLowerCase()).to.include('slight frown lines');
             });
         }
+
+        it('a line above the brows is the same formulation', () => {
+            expect(clean('A line above the brows.').appearance).to.equal('Slight frown lines.');
+        });
     });
 
-    describe('intensity is taken off wrinkles, lines, scars and moles', () => {
-        it('deep wrinkles → faint wrinkles', () => {
-            expect(clean('Deep wrinkles across the forehead.').appearance).to.equal('Faint wrinkles across the forehead.');
-        });
+    describe('age is preserved: wrinkles and lines are never softened', () => {
+        const KEEP = [
+            'An old man with deep wrinkles.',
+            'A weathered face with heavy lines.',
+            'Deep wrinkles across the forehead.',
+            'Wrinkles around the eyes.',
+            'A forehead deeply lined for his age.',
+            'A face heavily wrinkled by the sun.',
+            'Prominent folds around the mouth.',
+        ];
+        for (const text of KEEP) {
+            it(text, () => {
+                const r = clean(text);
+                expect(r.appearance).to.equal(text);
+                expect(r.changed).to.deep.equal([]);
+            });
+        }
+    });
 
-        it('bare wrinkles → faint lines', () => {
-            expect(clean('Wrinkles around the eyes.').appearance).to.equal('Faint lines around the eyes.');
-        });
+    describe('scars lose the intensifier, not the length or shape', () => {
+        const CASES = [
+            ['prominent', 'A prominent scar across the left cheek.', 'A scar across the left cheek.'],
+            ['angry red', 'An angry red scar above the lip.', 'A scar above the lip.'],
+            ['deep', 'A deep scar on his jaw.', 'A scar on his jaw.'],
+            ['ugly', 'An ugly scar on the forehead.', 'A scar on the forehead.'],
+            ['disfiguring', 'A disfiguring scar down the temple.', 'A scar down the temple.'],
+            ['deep + long', 'A long deep scar across the cheek.', 'A long scar across the cheek.'],
+            ['prominent + jagged', 'A jagged prominent scar on the chin.', 'A jagged scar on the chin.'],
+        ];
+        for (const [name, text, want] of CASES) {
+            it(name, () => {
+                expect(clean(text).appearance).to.equal(want);
+            });
+        }
 
-        it('deeply lined → lightly lined', () => {
-            expect(clean('A forehead deeply lined for his age.').appearance).to.equal('A forehead lightly lined for his age.');
-        });
+        const KEEP = [
+            'A long jagged scar across the left cheek.',
+            'A thin pale scar on the chin.',
+            'A small scar above the eyebrow.',
+        ];
+        for (const text of KEEP) {
+            it(`keeps: ${text}`, () => {
+                const r = clean(text);
+                expect(r.appearance).to.equal(text);
+                expect(r.changed).to.deep.equal([]);
+            });
+        }
+    });
 
-        it('a prominent scar → a faint scar', () => {
-            expect(clean('A prominent scar across the left cheek.').appearance).to.equal('A faint scar across the left cheek.');
-        });
-
-        it('an angry red scar → a faint scar', () => {
-            expect(clean('An angry red scar above the lip.').appearance).to.equal('A faint scar above the lip.');
-        });
-
-        it('a large dark mole → a small mole', () => {
-            expect(clean('A large dark mole on her cheek.').appearance).to.equal('A small mole on her cheek.');
+    describe('moles: size is softened, colour is kept', () => {
+        it('a large dark mole → a small dark mole', () => {
+            expect(clean('A large dark mole on her cheek.').appearance).to.equal('A small dark mole on her cheek.');
         });
 
         it('a prominent birthmark → a small birthmark', () => {
             expect(clean('A prominent birthmark on the temple.').appearance).to.equal('A small birthmark on the temple.');
+        });
+
+        it('a huge black mole → a small black mole', () => {
+            expect(clean('A huge black mole above the lip.').appearance).to.equal('A small black mole above the lip.');
+        });
+
+        it('a dark mole is colour, not size — left alone', () => {
+            const r = clean('A dark mole on the left cheek.');
+            expect(r.appearance).to.equal('A dark mole on the left cheek.');
+            expect(r.changed).to.deep.equal([]);
+        });
+
+        it('a small mole is already mild', () => {
+            expect(clean('A small mole on the left cheek.').changed).to.deep.equal([]);
+        });
+    });
+
+    describe('provenance: a user-edited field is never rewritten', () => {
+        it('origin user keeps deep marks and the brow crease', () => {
+            const text = 'A deep scar across the left cheek; a faint vertical crease between the brows.';
+            const r = clean(text, { origin: 'user' });
+            expect(r.appearance).to.equal(text);
+            expect(r.changed).to.deep.equal([]);
+        });
+
+        it('origin text / imagined / web is cleaned', () => {
+            for (const origin of ['text', 'imagined', 'web']) {
+                expect(clean('A deep scar.', { origin }).appearance).to.equal('A scar.');
+            }
+        });
+
+        it('no origin (pre-v4 analysis) is cleaned', () => {
+            expect(clean('A deep scar.').appearance).to.equal('A scar.');
+        });
+    });
+
+    describe('looks: the same rules, with a recorded version', () => {
+        it('cleans the appearance of a look and records the rules version', () => {
+            const { look, changed } = marks.cleanLook({
+                id: 'coat',
+                label: 'Coat',
+                fields: { appearance: 'A faint vertical crease between the brows.', clothes: 'grey coat' },
+            });
+            expect(look.fields.appearance).to.equal('Slight frown lines.');
+            expect(look.fields.clothes).to.equal('grey coat');
+            expect(look.appearance_rules_version).to.equal(2);
+            expect(changed).to.deep.equal(['A faint vertical crease between the brows']);
+        });
+
+        it('a user-origin look field is untouched, the version is still recorded', () => {
+            const { look, changed } = marks.cleanLook({
+                id: 'coat',
+                label: 'Coat',
+                provenance: { appearance: { origin: 'user' } },
+                fields: { appearance: 'A deep scar.' },
+            });
+            expect(look.fields.appearance).to.equal('A deep scar.');
+            expect(look.appearance_rules_version).to.equal(2);
+            expect(changed).to.deep.equal([]);
+        });
+
+        it('a look without fields gets only the rules version', () => {
+            expect(marks.cleanLook({ id: 'x', label: 'X' }).look).to.deep.equal({
+                id: 'x', label: 'X', appearance_rules_version: 2,
+            });
         });
     });
 
@@ -89,7 +191,7 @@ describe('appearance marks cleanup', () => {
     });
 
     it('is idempotent', () => {
-        const once = clean('A faint vertical crease between the brows; deep wrinkles.').appearance;
+        const once = clean('A faint vertical crease between the brows; a deep scar; a large dark mole.').appearance;
         const twice = clean(once);
         expect(twice.appearance).to.equal(once);
         expect(twice.changed).to.deep.equal([]);

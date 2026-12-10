@@ -97,6 +97,7 @@ describe('passport placeholders are empty fields (every book)', () => {
             const yura = read('yura');
             expect(yura.passport).to.deep.equal({
                 appearance: 'Young adult man with a calm, confident expression and a gentle smile.',
+                appearance_rules_version: 2,
                 clothes: '',
                 video_tokens: ['young adult man with a calm, confident expression and a gentle smile.'],
             });

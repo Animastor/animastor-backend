@@ -25,7 +25,7 @@ const { CHARACTER_SCHEMA } = require('../character-validator.cjs');
 const { passportHeroes, NARRATOR_ID, addPossibleDuplicates } = require('../heroes.cjs');
 const { LOOK_FIELDS, resolveHeroLook } = require('../looks.cjs');
 const { passportProvenance, isImaginedPassport, normalizeCache } = require('../imagined-passports.cjs');
-const { cleanAppearanceMarks } = require('../appearance-marks.cjs');
+const { cleanAppearanceMarks, cleanLook, MARK_RULES_VERSION } = require('../appearance-marks.cjs');
 
 // scene.look_patch[hero_id] (VBOOK_FORMAT_V4 §4a.4): only the three look
 // fields, only non-empty values, only for heroes of the book. Anything else
@@ -44,6 +44,11 @@ function sanitizeLookPatch(raw, knownHeroIds) {
             } else if (typeof patch[field] === 'string' && patch[field].trim()) {
                 clean[field] = patch[field].trim();
             }
+        }
+        // A look's appearance goes through the SAME rules as the passport
+        // (appearance-marks.cjs): the analysis writes look overrides too.
+        if (typeof clean.appearance === 'string') {
+            clean.appearance = cleanLook({ fields: { appearance: clean.appearance } }).look.fields.appearance;
         }
         if (Object.keys(clean).length > 0) out[heroId] = clean;
     }
@@ -219,8 +224,17 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
         // Marks are softened by rules, never by an LLM (appearance-marks.cjs):
         // image models enlarge a "faint vertical crease between the brows" into
         // a red scar (spike 2 §3.3). The rest of the text is the agent's.
+        // passport.provenance (§4, §4b): the analysis says where each field
+        // came from (text with a quote, or imagined). Only the fields this
+        // passport actually has; nothing when the analysis gave none (books
+        // with imagined_passports off keep the pre-feature passport).
+        const provenance = passportProvenance(ch.passport_provenance);
+        // A field the USER wrote is never softened: only origin text | imagined |
+        // web is analysis output (VBOOK_FORMAT_V4 §4).
+        const appearanceOrigin = provenance && provenance.appearance && provenance.appearance.origin;
         const appearanceDesc = cleanAppearanceMarks(
             cleanPassportField(ch.appearance) || (textLooksOnly ? '' : ch.description),
+            { origin: appearanceOrigin },
         ).appearance;
         // clothes comes from the agent as its own field. An empty string is fine —
         // the prompt builder appends clothing only when it is non-empty.
@@ -240,14 +254,10 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
             );
             videoTokens = frag ? [frag] : [];
         }
-        // passport.provenance (§4, §4b): the analysis says where each field
-        // came from (text with a quote, or imagined). Only the fields this
-        // passport actually has; nothing when the analysis gave none (books
-        // with imagined_passports off keep the pre-feature passport).
-        const provenance = passportProvenance(ch.passport_provenance);
         if (provenance && !clothes) delete provenance.clothes;
         return {
             appearance: appearanceDesc,
+            appearance_rules_version: MARK_RULES_VERSION,
             clothes,
             video_tokens: videoTokens.length > 0
                 ? videoTokens
