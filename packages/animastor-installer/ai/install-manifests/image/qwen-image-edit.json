@@ -1,0 +1,478 @@
+{
+  "manifest_version": "1.0.0",
+  "revision": "2026.12.11-r1",
+  "status": "internal",
+  "profile": {
+    "id": "image/qwen-image-edit",
+    "type": "image",
+    "name": "qwen-image-edit"
+  },
+  "provenance": {
+    "workflows": [
+      "img-qwen-edit-quality",
+      "img-qwen-edit-draft",
+      "img-qwen-edit-portrait"
+    ],
+    "connectors_backend_only": [],
+    "sources": [
+      "animastor-docs architecture/IMAGE_REFERENCES.md (§2.2, §5.3, §8, §9 stage 0)",
+      "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)"
+    ],
+    "note": "Profile 'reference' of IMAGE_REFERENCES (Qwen-Image-Edit-2511 for every frame of a book, hero portraits as references). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. The workflow names above are the planned canonical files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files. Text encoder and VAE are the same files as image/qwen-image (one copy on the node)."
+  },
+  "hardware": {
+    "gpu_min_vram_gb": null,
+    "basis": "unknown",
+    "reference_gpu": "NVIDIA A100 80GB PCIe (81920 MiB)",
+    "derivation": "Measured peak 22.4–23.1 GiB for the whole GPU (Edit-2511 Q4_K_M, 20 steps cfg 4, 2 references, 768x1024; spike 2, 10.12.2026, A100). The VLM judge (animastor-image-ref, Q8_0 + mmproj) adds ≈10 GB when it runs in the same ComfyUI — to be measured in the stage-0 run. Not measured on the L40S 46 GB reference of image/qwen-image.",
+    "todo": "Set a floor after the stage-0 run (judge VRAM) and a run on an L40S."
+  },
+  "runtime_requirements": {
+    "comfyui": {
+      "policy": "exact-pin-preferred",
+      "pin": null,
+      "min_version": null,
+      "max_tested_version": null,
+      "basis": "unknown",
+      "known_working_reference": {
+        "repository": "https://github.com/rajsingh1-dev/ComfyUI.git",
+        "commit": "c4cfee7ad16cfeb082e12f43cf4751b4a67a4e11",
+        "tag": null,
+        "source": "reports/2026-12-10/image-refs-spike-2.md §2 (ComfyUI 0.11.1, c4cfee7)"
+      },
+      "todo": "Decision D1: the reference instance runs a fork preinstalled in the E2E image. It is NOT established whether official ComfyUI v0.27.0 also works for this profile. Golden run required before a canonical pin can be set.",
+      "notes": [
+        "The fork@c4cfee7 below is a known-working reference, not a universal Animastor requirement.",
+        "Installer must never auto-downgrade or auto-replace an existing ComfyUI to satisfy this entry while the canonical pin is unknown.",
+        "Edit-2511 needs the core nodes TextEncodeQwenImageEditPlus, FluxKontextMultiReferenceLatentMethod (option index_timestep_zero) and CFGNorm — present in c4cfee7 (spikes 1–2, /object_info)."
+      ]
+    },
+    "python": {
+      "policy": "minimum",
+      "minimum": "3.10",
+      "basis": "minimum_supported",
+      "known_working_reference": {
+        "version": "3.10.12",
+        "source": "docs/runtime-audits/image-qwen/animastor-image-qwen-runtime-audit-2026-08-26.md"
+      },
+      "notes": [
+        "All reference instances run 3.10.12; lower versions are unverified."
+      ]
+    },
+    "torch": {
+      "policy": "exact",
+      "pin": null,
+      "index_url": null,
+      "cuda_tier": null,
+      "basis": "unknown",
+      "cpu": {
+        "pin": "2.10.0",
+        "index_url": "https://download.pytorch.org/whl/cpu",
+        "basis": "known_working",
+        "notes": [
+          "CPU-only fallback branch (no GPU / no supported GPU runtime): CPU wheel index, no CUDA-specific build.",
+          "Image generation on CPU is not a supported production scenario — CPU branch exists for environment bring-up/testing only."
+        ]
+      },
+      "known_working_reference": {
+        "version": "2.10.0+cu128",
+        "cuda_tier": "12.8",
+        "source": "docs/runtime-audits/image-qwen/animastor-image-qwen-runtime-audit-2026-08-26.md"
+      },
+      "todo": "Decision D1: cu124 (video) vs cu128 (audio/image reference) — a single tier or per-profile policy is not decided yet.",
+      "notes": [
+        "Reference torch came with the preinstalled E2E image; it is known-working, not a universal requirement."
+      ]
+    },
+    "nodejs": {
+      "policy": "minimum",
+      "minimum": "20",
+      "basis": "minimum_supported",
+      "notes": [
+        "packages/animastor-worker/worker/worker.cjs header: 'Node 18+ with global fetch is assumed' (engines: node >=18).",
+        "Installer enforces 20 as a conservative minimum; the bundle itself requires Node 18+."
+      ]
+    },
+    "nvidia_driver": {
+      "policy": "reference-only",
+      "basis": "environment_reference",
+      "reference": {
+        "driver": "550.127.08",
+        "cuda_reported_by_driver": "12.4"
+      },
+      "notes": [
+        "Installer v1 only checks driver/GPU presence; it never installs or upgrades the NVIDIA driver."
+      ]
+    }
+  },
+  "dependencies": [
+    {
+      "id": "custom-node:comfyui-gguf",
+      "kind": "custom_node",
+      "name": "ComfyUI-GGUF",
+      "requirement": "required",
+      "basis": "known_working",
+      "install": {
+        "directory": "ComfyUI-GGUF",
+        "source": {
+          "kind": "github",
+          "repository": "https://github.com/city96/ComfyUI-GGUF",
+          "commit": "6ea2651e7df66d7585f6ffee804b20e92fb38b8a",
+          "verification": "confirmed"
+        }
+      },
+      "provides_classes": [
+        "UnetLoaderGGUF",
+        "CLIPLoaderGGUF"
+      ],
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-quality",
+          "img-qwen-edit-draft",
+          "img-qwen-edit-portrait"
+        ],
+        "evidence": "spikes 1–2: UnetLoaderGGUF / CLIPLoaderGGUF at 6ea2651; mmproj lookup by the encoder's base name (loader.py)"
+      },
+      "notes": [
+        "Loads the mmproj next to the text encoder automatically (name contains 'mmproj' and the encoder's base name) — needed by TextEncodeQwenImageEditPlus (vision tower)."
+      ]
+    },
+    {
+      "id": "model:image.unet.qwen-image-edit-2511-q4-k-m",
+      "kind": "model",
+      "name": "qwen-image-edit-2511-Q4_K_M.gguf",
+      "filename": "qwen-image-edit-2511-Q4_K_M.gguf",
+      "target_dir": "models/unet",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "11.96 GiB",
+      "size_bytes_approx": 12842830432,
+      "checksum": {
+        "algo": "sha256",
+        "value": "07951f61941a81e236cbd4a9b6f250d49626b3ba518f260135bf2e01a87cf1c8"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "unsloth/Qwen-Image-Edit-2511-GGUF",
+        "file_path": "qwen-image-edit-2511-Q4_K_M.gguf",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-12-10",
+        "download_url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q4_K_M.gguf"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-quality",
+          "img-qwen-edit-draft",
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "UnetLoaderGGUF.unet_name"
+        ]
+      }
+    },
+    {
+      "id": "model:image.clip.qwen2.5-vl-7b-instruct-q8-0",
+      "kind": "model",
+      "name": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+      "filename": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+      "target_dir": "models/clip",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "7.54 GiB",
+      "size_bytes_approx": 8098523680,
+      "checksum": {
+        "algo": "sha256",
+        "value": "e191b017a8406c60f59c3bd023964aa2dea83ae0ab89caa57ba3290b7379846c"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
+        "file_path": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-08-27",
+        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-quality",
+          "img-qwen-edit-draft",
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "CLIPLoaderGGUF.clip_name (type qwen_image)",
+          "animastor-image-ref judge (llama_cpp)"
+        ]
+      },
+      "notes": [
+        "Shared with image/qwen-image (one file on the node)."
+      ]
+    },
+    {
+      "id": "model:image.vae.qwen-image-vae",
+      "kind": "model",
+      "name": "qwen_image_vae.safetensors",
+      "filename": "qwen_image_vae.safetensors",
+      "target_dir": "models/vae",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "242.0 MiB",
+      "size_bytes_approx": 253806246,
+      "checksum": {
+        "algo": "sha256",
+        "value": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "zhenshipo/qwen_image_vae_models",
+        "file_path": "qwen_image_vae.safetensors",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-08-27",
+        "download_url": "https://huggingface.co/zhenshipo/qwen_image_vae_models/resolve/main/qwen_image_vae.safetensors"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-quality",
+          "img-qwen-edit-draft",
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "VAELoader.vae_name"
+        ]
+      },
+      "notes": [
+        "Shared with image/qwen-image (one file on the node)."
+      ]
+    },
+    {
+      "id": "model:image.loras.qwen-image-edit-2511-lightning-4steps",
+      "kind": "model",
+      "name": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+      "filename": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+      "target_dir": "models/loras",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "810.2 MiB",
+      "size_bytes_approx": 849608296,
+      "checksum": {
+        "algo": "sha256",
+        "value": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "lightx2v/Qwen-Image-Edit-2511-Lightning",
+        "file_path": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-12-10",
+        "download_url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-draft"
+        ],
+        "node_refs": [
+          "LoraLoaderModelOnly.lora_name (draft mode only)"
+        ]
+      },
+      "notes": [
+        "Used only by the draft mode (Lightning 4 steps, cfg 1); quality mode (20 steps, cfg 4, default — IMAGE_REFERENCES Р2) runs without it. Required so that a book can switch modes without a new install."
+      ]
+    },
+    {
+      "id": "model:image.clip.mmproj-qwen2.5-vl-7b-instruct-f16",
+      "kind": "model",
+      "name": "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf",
+      "filename": "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf",
+      "target_dir": "models/clip",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "1.26 GiB",
+      "size_bytes_approx": 1354162912,
+      "checksum": {
+        "algo": "sha256",
+        "value": "c24a7f5fcfc68286f0a217023b6738e73bea4f11787a43e8238d4bb1b8604cde"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
+        "file_path": "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-12-10",
+        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-quality",
+          "img-qwen-edit-draft",
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "found by CLIPLoaderGGUF next to the encoder",
+          "animastor-image-ref judge (llama_cpp)"
+        ]
+      },
+      "notes": [
+        "Must sit in the SAME folder as Qwen2.5-VL-7B-Instruct-Q8_0.gguf under this name: ComfyUI-GGUF picks it by 'mmproj' + the encoder's base name. Once present, image/qwen-image (2512) loads it too — same encoder file; 10 frames of 2512 were normal in spike 2.",
+        "The same file is the vision projector of the animastor-image-ref judge (llama_cpp backend)."
+      ]
+    },
+    {
+      "id": "custom-node:animastor-image-ref",
+      "kind": "custom_node",
+      "name": "animastor-image-ref",
+      "requirement": "required",
+      "basis": "known_working",
+      "install": {
+        "directory": "animastor-image-ref",
+        "source": {
+          "kind": "github",
+          "repository": "https://github.com/Animastor/animastor-worker",
+          "commit": "30fa9dbe946de5da29c98c91b97408031d70117c",
+          "subdirectory": "comfyui-nodes/animastor-image-ref",
+          "verification": "confirmed"
+        }
+      },
+      "provides_classes": [
+        "SaveImageAnimastorReference"
+      ],
+      "python_requirements": [
+        "llama-cpp-python==0.3.37"
+      ],
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-portrait"
+        ],
+        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §5.3"
+      },
+      "notes": [
+        "Output node of the portrait workflow: VLM judge (Qwen2.5-VL) + PNG with the result in a tEXt chunk 'animastor'.",
+        "requirements.txt installs llama-cpp-python 0.3.37 as the prebuilt CUDA 12.4 wheel by direct URL (manylinux_2_35, sha256 af5295fbc6d88875830ad22c04cfec6d2dd505f4f8fcb2e52a1a30e718525955 in the URL fragment); it needs libcudart/libcublas .so.12, which torch cu12x loads into the ComfyUI process first.",
+        "Judge backend llama_cpp reuses the profile's encoder + mmproj (no extra weights). The llama-cpp-python CUDA wheel is ≈2.06 GB to download — budget it in the persistent overlay on /home.",
+        "Pinned to the feat/image-refs-stage0 commit; re-pin to the main merge commit before release.",
+        "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory), like animastor-voice-ref; the installer writes .animastor-source.json."
+      ]
+    }
+  ],
+  "worker_bundle": {
+    "basis": "minimum_supported",
+    "worker_type": "image",
+    "min_version": "3.0.0",
+    "files": [
+      "worker.cjs",
+      "worker-env.cjs",
+      "worker-cleanup.cjs",
+      "worker-cleanup-journal.cjs",
+      "worker-logs.cjs",
+      "package.json",
+      "package-lock.json",
+      ".env.example"
+    ],
+    "source": {
+      "kind": "animastor",
+      "options": [
+        {
+          "kind": "animastor-origin",
+          "endpoint": "GET {HUB_URL}/worker-bundle"
+        },
+        {
+          "kind": "repository",
+          "path": "packages/animastor-worker/worker/"
+        }
+      ],
+      "verification": "confirmed"
+    },
+    "env": {
+      "template": "packages/animastor-worker/worker/.env.example",
+      "required": [
+        "HUB_URL",
+        "ANIMASTOR_WORKER_TOKEN",
+        "WORKER_TYPE",
+        "WORKER_ID"
+      ],
+      "optional": [
+        "COMFY_PORT",
+        "COMFY_INPUT_DIR",
+        "WORKER_JOURNAL_DIR",
+        "NOTEBOOK_PATH"
+      ],
+      "secrets": [
+        "ANIMASTOR_WORKER_TOKEN"
+      ],
+      "rules": [
+        "merge semantics: never overwrite an existing valid token",
+        "chmod 600 on .env",
+        "secrets never in logs/argv/state files (redaction per audit script SECRET_NAMES)"
+      ]
+    },
+    "provenance": {
+      "evidence": [
+        "packages/animastor-worker/worker/worker.cjs:1-4 (v2.1.1, Node 18+)",
+        "packages/animastor-worker/worker/.env.example",
+        "gpu-hub/gpu-hub.js GET /worker-bundle"
+      ]
+    }
+  },
+  "verification": {
+    "method": "resolver-diff",
+    "tools": [
+      "backend/src/installer/compatibility-resolver.js",
+      "scripts/animastor-runtime-audit.sh (read-only reference diff)"
+    ],
+    "pass": "all required dependencies status=installed; missing=0; incompatible=0",
+    "warn": "unknown>0 or unused>0",
+    "fail": "missing>0 or incompatible>0",
+    "notes": [
+      "Runtime audit is reference/verification only — never the source of truth for this manifest."
+    ]
+  },
+  "environment_reference": [
+    {
+      "provider": "E2E Networks",
+      "label": "image node of the IMAGE_REFERENCES spikes (n-c0ff8487…, 10.12.2026)",
+      "audit": "reports/2026-12-10/image-refs-spike-2.md (§2, §4, env/env.txt + env/env.json of results.zip)",
+      "captured": "2026-12-10",
+      "gpu": {
+        "name": "NVIDIA A100 80GB PCIe",
+        "vram_mib": 81920
+      },
+      "nvidia_driver": "550.127.08",
+      "cuda_reported_by_driver": "12.4",
+      "os_notes": "python /usr/bin/python3.10; ComfyUI at /home/jovyan/ComfyUI (platform-owned, --baseurl); /home/jovyan is an rbd volume (55 GB after the owner's resize), cold model reads ≈85–125 MB/s",
+      "comfyui": {
+        "repository": "https://github.com/rajsingh1-dev/ComfyUI.git",
+        "commit": "c4cfee7ad16cfeb082e12f43cf4751b4a67a4e11",
+        "version": "0.11.1",
+        "note": "Same fork as image/qwen-image; Edit-2511 core nodes present."
+      },
+      "torch": "2.10.0+cu128",
+      "python": "3.10.12",
+      "known_extras": [
+        {
+          "kind": "custom_node",
+          "name": "ComfyUI-GGUF",
+          "note": "6ea2651 (mmproj lookup used by Edit-2511)"
+        }
+      ],
+      "disclaimer": "Known-working reference environment for this profile. Provider/image-specific information; MUST NOT be treated as a canonical requirement."
+    }
+  ],
+  "disk_budget": {
+    "models_bytes_approx": 23398931566,
+    "note": "≈21.8 GiB of models (12842830432 + 8098523680 + 253806246 + 849608296 + 1354162912); encoder and VAE are shared with image/qwen-image, so on a node that already has it the new bytes are UNet + LoRA + mmproj = 15046601640 (≈14.0 GiB), plus ≈2.1 GB for the llama-cpp-python wheel."
+  },
+  "open_questions": [
+    "IMAGE_REFERENCES stage 0: judge backend llama_cpp vs transformers (requirements of animastor-image-ref follow the choice)",
+    "The text encoder on the reference image node is 8098525088 B (HF ggml-org file: 8098523680 B); its sha256 is checked by the stage-0 run",
+    "D1: canonical ComfyUI pin — fork c4cfee7 (ComfyUI 0.11.1, known-working for Edit-2511 in both spikes)",
+    "Minimum VRAM undocumented (see hardware.todo)"
+  ]
+}

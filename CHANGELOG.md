@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-12-11 — манифест установки `image/qwen-image-edit` (IMAGE_REFERENCES, этап 0; ветка `feat/image-refs-stage0`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §2.2, §8, §9 (этап 0); отчёт
+`reports/2026-12-11/image-refs-stage0-prep.md`.
+
+- Новый профиль `packages/animastor-installer/ai/install-manifests/image/qwen-image-edit.json`, revision
+  2026.12.11-r1, `status: internal` (скрыт из setup UI). В профиле:
+  - Qwen-Image-Edit-2511 Q4_K_M, `models/unet`, 12 842 830 432 Б;
+  - Lightning LoRA 4 steps, `models/loras`, 849 608 296 Б, только режим draft;
+  - mmproj Qwen2.5-VL f16, `models/clip` рядом с энкодером, 1 354 162 912 Б.
+- sha256 и размеры моделей — по замеру спайка 2 и HF.
+- Энкодер, VAE и ComfyUI-GGUF совпадают с `image/qwen-image`: на ноде одна копия файлов.
+- Кастомный узел `custom-node:animastor-image-ref` (судья VLM, класс `SaveImageAnimastorReference`) закреплён на
+  коммите `30fa9db` ветки `feat/image-refs-stage0` репо animastor-worker. Перед релизом его нужно перезакрепить
+  на merge-коммит main.
+- Канонических workflow Edit (`img-qwen-edit-quality|draft|portrait`) ещё нет. Каждому workflow в
+  `backend/ai/workflows` нужен коннектор, иначе загрузчик останавливает backend; коннекторы — работа этапа 2.
+  Поэтому у профиля пока нет секции `workflows` и `baseline_sha256`.
+- Тесты:
+  - `install-manifest.test.js`: профиль internal может не иметь workflows, пока он internal;
+  - новый `installer-image-edit-profile.test.js`: пины, mmproj рядом с энкодером, общие энкодер и VAE,
+    пин узла, бюджет диска;
+  - `backend/tests/workflow-model-names-manifest.test.js`: новый список `PLANNED_WORKFLOWS`. Он разрешён только
+    для internal-манифеста и только пока файла нет.
+- `baseline_sha256` у `img-qwen-image` уже совпадал с каноническим файлом (`d2cb4c4e…d5be`); правка не нужна.
+
 ## 2026-12-10 — черновой просмотр в плеере без mp3-заглушек (VBook 5, решения 21-поправка и 23; ветка `feat/player-preview`)
 
 Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V5.md` (решения 21, 23), `05-frontend/VBOOK_V5_API.md` §4;

@@ -38,6 +38,16 @@ const WORKFLOWS_WITHOUT_MANIFEST = [
 //   'video-ltx-1p': ['LTX-2.3-distilled-Q4_K_M.gguf'], // TODO stage166 A, see reports/2026-11-07/stage166-branches.md
 const KNOWN_EXCEPTIONS = {};
 
+// Planned workflows of an INTERNAL manifest (status=internal, hidden from the setup UI) that
+// do not exist yet. Allowed only while the file is absent: once it lands in backend/ai/workflows
+// the entry must go (asserted below), and from then on its model names are checked as usual.
+//   image/qwen-image-edit — IMAGE_REFERENCES stage 0: the manifest ships before the canonical
+//   workflows, which need connectors (stage 2). TODO stage 2, see
+//   reports/2026-12-11/image-refs-stage0-prep.md and animastor-docs architecture/IMAGE_REFERENCES.md §9.
+const PLANNED_WORKFLOWS = {
+    'image/qwen-image-edit.json': ['img-qwen-edit-quality', 'img-qwen-edit-draft', 'img-qwen-edit-portrait'],
+};
+
 const MODEL_FILE_RE = /\.(safetensors|gguf|pt|pth|ckpt|bin)$/;
 
 function walkNames(node, out) {
@@ -70,7 +80,7 @@ function manifestIndex() {
         for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
             const manifest = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
             const rel = path.join(sub, file);
-            profiles.push({ rel, workflows: (manifest.provenance && manifest.provenance.workflows) || [] });
+            profiles.push({ rel, status: manifest.status, workflows: (manifest.provenance && manifest.provenance.workflows) || [] });
             const filenames = new Set(
                 (manifest.dependencies || [])
                     .filter((d) => d && typeof d.filename === 'string')
@@ -93,8 +103,22 @@ describe('workflow model names match the install manifests (stage166 A)', () => 
 
     it('every manifest provenance.workflows entry points at a real workflow file', () => {
         for (const { rel, workflows: listed } of profiles) {
+            const planned = PLANNED_WORKFLOWS[rel] || [];
             for (const wf of listed) {
+                if (planned.includes(wf)) continue;
                 expect(workflows, `manifest ${rel} lists unknown workflow "${wf}"`).to.include(wf);
+            }
+        }
+    });
+
+    it('planned workflows: only for an internal manifest, and only while the file is absent', () => {
+        for (const [rel, names] of Object.entries(PLANNED_WORKFLOWS)) {
+            const p = profiles.find((x) => x.rel === rel);
+            expect(p, `PLANNED_WORKFLOWS names a missing manifest ${rel}`).to.be.an('object');
+            expect(p.status, `${rel}: planned workflows are allowed only while status=internal`).to.equal('internal');
+            for (const wf of names) {
+                expect(p.workflows, `${rel}: planned "${wf}" is not in its provenance.workflows`).to.include(wf);
+                expect(workflows, `"${wf}" now exists — drop it from PLANNED_WORKFLOWS`).to.not.include(wf);
             }
         }
     });
