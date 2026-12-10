@@ -25,6 +25,7 @@ const { CHARACTER_SCHEMA } = require('../character-validator.cjs');
 const { passportHeroes, NARRATOR_ID, addPossibleDuplicates } = require('../heroes.cjs');
 const { LOOK_FIELDS, resolveHeroLook } = require('../looks.cjs');
 const { passportProvenance, isImaginedPassport, normalizeCache } = require('../imagined-passports.cjs');
+const { cleanAppearanceMarks } = require('../appearance-marks.cjs');
 
 // scene.look_patch[hero_id] (VBOOK_FORMAT_V4 §4a.4): only the three look
 // fields, only non-empty values, only for heroes of the book. Anything else
@@ -215,7 +216,12 @@ function createOrAppendScenes(bookId, analysis, windowConfig) {
         // heuristics, so appearance and clothes never overlap or get mangled.
         // A placeholder field («Not described in the text.», «не описана») is an
         // EMPTY field for every book — it never reaches the passport or a token.
-        const appearanceDesc = cleanPassportField(ch.appearance) || (textLooksOnly ? '' : ch.description);
+        // Marks are softened by rules, never by an LLM (appearance-marks.cjs):
+        // image models enlarge a "faint vertical crease between the brows" into
+        // a red scar (spike 2 §3.3). The rest of the text is the agent's.
+        const appearanceDesc = cleanAppearanceMarks(
+            cleanPassportField(ch.appearance) || (textLooksOnly ? '' : ch.description),
+        ).appearance;
         // clothes comes from the agent as its own field. An empty string is fine —
         // the prompt builder appends clothing only when it is non-empty.
         const clothes = cleanPassportField(ch.clothes);

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.4 (2026-12-11, unpublished)
+
+Clothes and marks of an analysis passport (animastor-docs `architecture/IMAGE_REFERENCES.md` §11;
+`reports/2026-12-10/image-refs-spike-2.md` §3.2–3.3).
+
+- New `./appearance-marks.cjs` (also `appearanceMarks` in the entry point): `cleanAppearanceMarks(text)` —
+  deterministic English rules that soften the mark formulations image models enlarge. A crease / furrow /
+  line between the brows → "slight frown lines"; intensity on wrinkles, lines, creases, furrows, folds and
+  on scars, moles, birthmarks → "faint" / "small"; bare "wrinkles" → "faint lines". Mild text
+  ("a thin pale scar", "a small mole", "laugh lines") is unchanged. `MARK_RULES_VERSION` bumps on a rule
+  change. Rules, not an LLM.
+- `lazy-book/create.js` applies it at the passport write barrier: the analysis `appearance` (described and
+  imagined) reaches `hero.passport.appearance` already softened. `clothes` and `video_tokens` stay the
+  agent's — the prompts now ask for colour and cut of every garment.
+
 ## 0.10.3 (2026-12-07, unpublished)
 
 VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решение 22: `layer_config` lives in PostgreSQL only).

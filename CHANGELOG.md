@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-12-11 — одежда с цветом и фасоном, приметы без гипертрофии (IMAGE_REFERENCES §11, ветка `feat/analysis-clothes-specific`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §11; основание —
+`reports/2026-12-10/image-refs-spike-2.md` §3.2–3.3 (одежда «плывёт» от кадра к кадру; `faint vertical crease`
+даёт красный «шрам» на лбу). Отчёт — `reports/2026-12-11/analysis-clothes-specific.md`.
+
+- `backend/ai/rules/characters.md` (поле `clothes`) и `backend/ai/rules/imagined_passport.md` (поле `clothes`):
+  каждая вещь называется с **цветом и фасоном** — «light grey button-up shirt, dark navy trousers, brown
+  leather shoes»; общие слова («plain shirt», «simple clothes», «dark clothes», «modest dress») запрещены.
+  `appearance_search.md` не менялся: он только пересказывает текст и не вправе выдумывать цвет.
+- Оба промпта получили общий блок «Distinctive marks — softly, and only when they matter»: примета
+  (складка, морщина, шрам, родинка) называется мягко и только когда она важна; интенсивность (deep, prominent,
+  sharp, angry, jagged) запрещена; `video_tokens` предпочитают нейтральные якоря приметам.
+- `@animastor/vbook-runtime` 0.10.4 (не опубликован): новый `./appearance-marks.cjs` — `cleanAppearanceMarks`
+  (правила, не LLM): crease/furrow/line between the brows → «slight frown lines»; интенсивность у морщин,
+  складок, шрамов, родинок → «faint» / «small»; «wrinkles» → «faint lines». Мягкий текст не меняется.
+  Применяется на write barrier паспорта в `lazy-book/create.js` (базовый и воображённый облик).
+- Тесты: `packages/animastor-vbook-runtime/test/appearance-marks.test.js` (правила очистки, идемпотентность,
+  мягкий текст), `backend/tests/analysis-clothes-marks.test.js` (снимок правил промптов).
+
 ## 2026-12-10 — черновой просмотр в плеере без mp3-заглушек (VBook 5, решения 21-поправка и 23; ветка `feat/player-preview`)
 
 Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V5.md` (решения 21, 23), `05-frontend/VBOOK_V5_API.md` §4;

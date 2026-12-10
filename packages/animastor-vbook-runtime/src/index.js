@@ -1192,6 +1192,9 @@ module.exports = {
     // character voice port (also at ./voice) — VOICE_REFERENCES.md
     voice,
 
+    // mark cleanup of an analysis appearance (also at ./appearance-marks.cjs)
+    appearanceMarks: require('./appearance-marks.cjs'),
+
     // hero-look resolver (also at ./looks.cjs) — VBOOK_FORMAT_V4 §4a.5
     looks,
 
