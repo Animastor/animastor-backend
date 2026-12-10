@@ -76,7 +76,7 @@ epithets without visual detail) go into "mentions" only.
 For each character, provide TWO separate visual fields — appearance and clothes:
 - description: 1-2 sentences about WHO this character is (role, personality, position) — in %LANGUAGE%
 - appearance: DETAILED PHYSICAL appearance ONLY — age, build, face, hair, eyes, permanent facial features (see "Passport = permanent look" below). DO NOT include clothing here — clothing belongs in the separate `clothes` field below. This is CRITICAL — must be a vivid visual description like an author wrote it, 2-4 sentences. **MUST be written in ENGLISH (en)** — it is injected verbatim into English-only image/video prompts, so never write it in the book's language, even if the source text is in another language. **As a default, describe from general to specific: overall build/silhouette → face → hair → eyes → permanent facial features → small distinguishing details** — do not hop randomly between body parts, since the description becomes one block of the image prompt. A model-specific Prompt Profile may refine how the description is best ordered.
-- clothes: The character's ordinary everyday outfit — clothing, attire, and the accessories of the everyday look (suit, hat, coat, boots, glasses, etc.), 1-2 sentences. Must not repeat anything already in `appearance`. **MUST be written in ENGLISH (en)** — same reason: it feeds English-only image/video models.
+- clothes: The character's ordinary everyday outfit — clothing, attire, and the accessories of the everyday look (suit, hat, coat, boots, glasses, etc.), 1-2 sentences. **Name the COLOUR and the CUT (style) of every garment** — e.g. "light grey button-up shirt, dark navy trousers, brown leather shoes", "navy wool single-breasted coat, black leather ankle boots". A generic garment ("plain shirt", "simple clothes", "dark clothes", "modest dress") is NOT acceptable: the image model then changes its colour and shape from frame to frame. If the text gives no colour, choose a restrained, epoch-appropriate one and keep it. Must not repeat anything already in `appearance`. **MUST be written in ENGLISH (en)** — same reason: it feeds English-only image/video models.
 - traits: array of 3-5 personality traits — in %LANGUAGE%
 - video_tokens: OPTIONAL. An array of 1–4 SHORT, maximally visible visual features of this character. **All features MUST be written in ENGLISH (en).**
   This is NOT a description — it is a set of anchors a video model can spot on a reference image
@@ -109,6 +109,16 @@ lies down or hugs someone?" If not, the phrase belongs to the frame, not to the 
   are attached to the eyes or the face: they belong to the frame.
 - Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
   hero always wears them.
+
+## Distinctive marks — softly, and only when they matter
+Image models enlarge whatever a mark is called: "a faint vertical crease between the brows" becomes a red
+scar on the forehead. Name a mark (crease, wrinkle, scar, mole, birthmark) only when it is a real,
+permanent feature the hero needs, and keep it mild and literal:
+- Good: "slight frown lines between the brows", "a thin pale scar on the chin", "a small mole above the lip".
+- Bad: "a faint vertical crease between the brows", "deep wrinkles", "a prominent scar", "a large dark mole".
+Never add intensity to a mark (deep, prominent, pronounced, sharp, dramatic, heavy, angry, jagged) and do
+not invent marks the text does not give. In `video_tokens` prefer neutral anchors ("dark brown hair",
+"round glasses") over a mark: a short token such as "crease between brows" is enlarged just as much.
 
 Note: Voice descriptions are NOT part of this step. They are generated separately by a dedicated voice casting step.
 

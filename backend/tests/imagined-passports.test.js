@@ -41,7 +41,10 @@ const sha256 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'
 // imagined passports, reconnaissance report 27.11); changed deliberately on 01.12
 // by "Passport = permanent look" (tests/passport-permanent-look.test.js), which
 // both modes carry — the flag still cuts ONLY the imagined_passports block.
-const CHARACTERS_MD_BEFORE = 'ed50ba7b0cc747211c029ff729f2e8071819d79065d23069353da221f1f3a6ee';
+// Updated 2026-12-11 with the clothes / marks rules of IMAGE_REFERENCES §11
+// (the prompt itself changed; the imagined-passports section still starts after
+// the base text, which the second case checks).
+const CHARACTERS_MD_BEFORE = 'ea2ac62a4eb2718ab0b78851b674ee7b2d06116f6c027ff0d0011867602de590';
 
 /** Mock LLM: answers by the prompt it is given, records every call. */
 function mockAI(answers) {
