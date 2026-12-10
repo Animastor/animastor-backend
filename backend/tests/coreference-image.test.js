@@ -659,6 +659,20 @@ describe('Frame heroes — buildCharacters / buildImagePrompt read unit.state', 
         }
     });
 
+    it('no stray period before a comma: clothing ending with "." is followed by ", <state>" / ", <next hero>"', () => {
+        const dotted = {
+            heroes: [
+                { id: 'yura', name: 'Юра', passport: { appearance: 'Slim adult man.', clothes: 'Dark trousers and simple leather shoes.' } },
+                { id: 'svetlana', name: 'Светлана', passport: { appearance: 'Slim adult woman; a small mole on the left cheek.' } },
+            ],
+        };
+        const solo = buildCharacters(scene, { state: { yura: 'thoughtful' } }, {}, dotted);
+        expect(solo).to.deep.equal(['yura: Slim adult man, Dark trousers and simple leather shoes, thoughtful']);
+        const both = buildImagePrompt({ image: { shot: 'wide', prompt: 'yura and svetlana at a table' } }, scene, {}, dotted);
+        expect(both).to.include('simple leather shoes, svetlana: Slim adult woman; a small mole on the left cheek, yura and svetlana at a table');
+        expect(both).to.not.match(/\.,/);
+    });
+
     it('a unit-state hero outside scene.participants is kept (after the scene heroes); unknown ids are dropped', () => {
         const unit = { state: { guest: 'neutral', yura: 'joyful', nobody: 'sad' } };
         expect(resolveFrameParticipants(scene, unit)).to.deep.equal(['yura', 'guest', 'nobody']);

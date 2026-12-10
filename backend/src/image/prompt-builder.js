@@ -124,6 +124,10 @@ function buildCharacters(scenePayload, unit, chapter, book) {
         } else {
             desc = c.name || c.id;
         }
+        // The passport line is always followed by ", " in the final prompt (the
+        // state, the next hero or the frame's own prompt): drop the trailing
+        // punctuation of the description — "…leather shoes., thoughtful" → "…leather shoes, thoughtful".
+        desc = desc.replace(/[\s.;:!?]+$/, '');
         const parts = [desc];
         if (state) parts.push(state);
         result.push(`${c.id}: ${helpers.cleanJoin(parts)}`);
