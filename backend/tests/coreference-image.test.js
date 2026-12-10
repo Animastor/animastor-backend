@@ -602,3 +602,67 @@ describe('Coreference — visual helpers', () => {
         expect(resolveVisualStyle({}, {}, { bible: { render_rules: { style: 'cinematic_realism' } } })).to.equal('cinematic realism');
     });
 });
+
+// ======================================================
+// Frame heroes (unit.state) — prod defect from the image-refs spike
+// (reports/2026-12-10/image-refs-spike.md §3, §5 п.4): a frame with ONE hero
+// of a two-hero scene must not carry the other hero's passport, and the
+// unit's own state must reach the prompt (unit → scene → chapter).
+// ======================================================
+
+describe('Frame heroes — buildCharacters / buildImagePrompt read unit.state', () => {
+    const { resolveState, resolveFrameParticipants } = require('../src/image/prompt-builder');
+
+    const book = {
+        heroes: [
+            { id: 'yura', name: 'Юра', passport: { appearance: 'short dark hair, vertical crease between brows', clothes: 'grey sweater' } },
+            { id: 'svetlana', name: 'Светлана', passport: { appearance: 'hair in a bun, small mole on the cheek', clothes: 'beige cardigan' } },
+            { id: 'guest', name: 'Гость', passport: { appearance: 'tall man with a beard' } },
+        ],
+    };
+    const scene = { participants: ['yura', 'svetlana'], location: { id: 'office' } };
+
+    it('a frame with one hero of a two-hero scene: only that hero\'s passport, with the unit state', () => {
+        const unit = { id: 'iu-1', image: { shot: 'medium', prompt: 'yura sitting alone at a desk' }, state: { yura: 'thoughtful' } };
+        const chars = buildCharacters(scene, unit, {}, book);
+        expect(chars).to.deep.equal(['yura: short dark hair, vertical crease between brows, grey sweater, thoughtful']);
+
+        const prompt = buildImagePrompt(unit, scene, {}, book);
+        expect(prompt).to.include('yura: short dark hair');
+        expect(prompt).to.include('thoughtful');
+        expect(prompt).to.not.include('svetlana:');
+        expect(prompt).to.not.include('hair in a bun');
+    });
+
+    it('both heroes in the frame: scene order, each with its own unit state', () => {
+        const unit = { id: 'iu-3', image: { shot: 'wide', prompt: 'x' }, state: { svetlana: 'determined', yura: 'tense' } };
+        const chars = buildCharacters(scene, unit, {}, book);
+        expect(chars).to.have.lengthOf(2);
+        expect(chars[0]).to.match(/^yura: .*, tense$/);
+        expect(chars[1]).to.match(/^svetlana: .*, determined$/);
+    });
+
+    it('unit.state beats scene.state and chapter.state; scene/chapter still fill a hero the unit does not rate', () => {
+        const sc = { ...scene, state: { yura: 'calm', svetlana: 'sleepy' } };
+        const chapter = { state: { yura: 'tired', svetlana: 'bored' } };
+        expect(resolveState({ id: 'yura' }, chapter, sc, { state: { yura: 'angry' } })).to.equal('angry');
+        expect(resolveState({ id: 'svetlana' }, chapter, sc, { state: { yura: 'angry' } })).to.equal('sleepy');
+        expect(resolveState({ id: 'svetlana' }, chapter, { participants: [] }, { state: {} })).to.equal('bored');
+        expect(resolveState({ id: 'yura' }, chapter, sc)).to.equal('calm'); // old 3-arg call unchanged
+        expect(resolveState({ id: 'yura' }, chapter, sc, { state: { yura: '  ' } })).to.equal('calm');
+    });
+
+    it('no / empty / malformed unit.state → scene.participants, as before', () => {
+        for (const unit of [{}, { state: {} }, { state: null }, { state: ['yura'] }, null]) {
+            expect(resolveFrameParticipants(scene, unit)).to.deep.equal(['yura', 'svetlana']);
+            expect(buildCharacters(scene, unit, {}, book)).to.have.lengthOf(2);
+        }
+    });
+
+    it('a unit-state hero outside scene.participants is kept (after the scene heroes); unknown ids are dropped', () => {
+        const unit = { state: { guest: 'neutral', yura: 'joyful', nobody: 'sad' } };
+        expect(resolveFrameParticipants(scene, unit)).to.deep.equal(['yura', 'guest', 'nobody']);
+        const chars = buildCharacters(scene, unit, {}, book);
+        expect(chars.map((s) => s.split(':')[0])).to.deep.equal(['yura', 'guest']);
+    });
+});
