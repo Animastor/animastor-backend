@@ -79,7 +79,7 @@ function imageExistingEnv() {
         custom_nodes: [{ directory: 'ComfyUI-GGUF', commit: '6ea2651e7df66d7585f6ffee804b20e92fb38b8a' }],
         models: [
             { path: 'models/unet/qwen-image-2512-Q4_K_M.gguf', size_bytes: 13244758560 },
-            { path: 'models/clip/Qwen2.5-VL-7B-Instruct-Q8_0.gguf', size_bytes: 8098523680 },
+            { path: 'models/clip/Qwen2.5-VL-7B-Instruct-Q8_0.gguf', size_bytes: 8098525088 },
             { path: 'models/vae/qwen_image_vae.safetensors', size_bytes: 253806246, sha256: 'a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f' },
             { path: 'models/loras/Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors', size_bytes: 1179883224 },
         ],

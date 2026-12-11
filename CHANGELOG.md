@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-12-11 — манифест установки `image/qwen-image-edit`, энкодер Mungert в `image/qwen-image` (IMAGE_REFERENCES, этап 0; ветка `feat/image-refs-stage0`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §0 (Р4, Р16–Р19), §2.2, §5.3, §8, §9; отчёты
+`reports/2026-12-11/image-refs-stage0-prep.md`, `image-refs-stage0.md`, `image-refs-stage0-final.md`.
+
+- Новый профиль `packages/animastor-installer/ai/install-manifests/image/qwen-image-edit.json`, revision
+  2026.12.11-r2, `status: internal` (скрыт из setup UI), `provenance.builds_on_profile: image/qwen-image`.
+  Модели:
+  - Qwen-Image-Edit-2511 Q4_K_M, `models/unet`, 12 842 830 432 Б — кадры;
+  - Lightning LoRA 4 steps, `models/loras`, 849 608 296 Б — только режим draft;
+  - mmproj Qwen2.5-VL f16, `models/clip` рядом с энкодером, 1 354 162 912 Б;
+  - Qwen-Image 2512 Q4_K_M — портреты героев (Р16), та же запись и тот же файл, что в `image/qwen-image`;
+  - YuNet `face_detection_yunet_2023mar.onnx`, `models/facedetection`, 232 589 Б, sha256 `8f2383e4…`,
+    HF `opencv/face_detection_yunet` rev `3cc26e7`, MIT (`license` в записи) — проверка портрета кодом (Р17).
+- UNet 2512, энкодер, VAE и ComfyUI-GGUF совпадают с `image/qwen-image`: на ноде одна копия. Новые байты на ноде с
+  `image/qwen-image` — 15 046 834 229 (≈ 14,0 ГиБ) + колесо opencv ≈ 50 МБ.
+- Кастомный узел `custom-node:animastor-image-ref` 0.2.0 (класс `SaveImageAnimastorReference`): проверка портрета
+  кодом — одно лицо, доля лица, не пустой кадр, JSON в PNG `tEXt` (схема `animastor.image_ref.v2`); VLM нет (Р4).
+  `python_requirements`: `opencv-python-headless==4.11.0.86`. Закреплён на merge-коммите main
+  animastor-worker `6f8f118` (узел 0.2.0 = `c9f149e`).
+- **Энкодер в обоих профилях** — `Mungert/Qwen2.5-VL-7B-Instruct-GGUF`, `Qwen2.5-VL-7B-Instruct-q8_0.gguf`, rev
+  `836d917`, 8 098 525 088 Б, sha256 `0e7c41be…`, apache-2.0; локальное имя прежнее
+  (`Qwen2.5-VL-7B-Instruct-Q8_0.gguf`). Это файл, который реально стоит на image-нодах (sha256 снят мини-прогоном
+  этапа 0); до этого манифест называл ggml-org (8 098 523 680 Б, `e191b017…`) — решение владельца 11.12.2026.
+  `image/qwen-image` revision 2026.11.07-r2 → 2026.12.11-r1. mmproj f16 побайтно одинаков в ggml-org и Mungert,
+  источник не менялся.
+- Канонических workflow Edit (`img-qwen-edit-quality|draft|portrait`) ещё нет. Каждому workflow в
+  `backend/ai/workflows` нужен коннектор, иначе загрузчик останавливает backend; коннекторы — работа этапа 2.
+  Поэтому у профиля пока нет секции `workflows` и `baseline_sha256`.
+- Тесты:
+  - `install-manifest.test.js`: профиль internal может не иметь workflows, пока он internal; у `qwen-image-edit`
+    есть необязательная зависимость (ComfyUI-Manager, как в `image/qwen-image`);
+  - `installer-image-edit-profile.test.js` (8): пины, mmproj рядом с энкодером, общие UNet 2512 / энкодер / VAE,
+    энкодер Mungert в обоих профилях, YuNet, пин узла без VLM-зависимостей, бюджет диска;
+  - `installer-phase15.test.js`, `installer-resolver.test.js`: размер энкодера в фикстурах «рабочей» ноды —
+    8 098 525 088;
+  - `backend/tests/workflow-model-names-manifest.test.js`: список `PLANNED_WORKFLOWS`, разрешён только для
+    internal-манифеста и только пока файла нет.
+- `baseline_sha256` у `img-qwen-image` уже совпадал с каноническим файлом (`d2cb4c4e…d5be`); правка не нужна.
+
 ## 2026-12-11 — одежда с цветом и фасоном, приметы без гипертрофии (IMAGE_REFERENCES §11, ветка `feat/analysis-clothes-specific`)
 
 Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §11; основание —

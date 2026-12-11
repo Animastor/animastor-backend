@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.11.07-r2",
+  "revision": "2026.12.11-r1",
   "status": "ready",
   "profile": {
     "id": "image/qwen-image",
@@ -172,20 +172,20 @@
       "requirement": "required",
       "basis": "known_working",
       "size": "7.54 GiB",
-      "size_bytes_approx": 8098523680,
+      "size_bytes_approx": 8098525088,
       "checksum": {
         "algo": "sha256",
-        "value": "e191b017a8406c60f59c3bd023964aa2dea83ae0ab89caa57ba3290b7379846c"
+        "value": "0e7c41bee6d552ef890b23c68ea93b560e04ed294ab48e7e9144b12d2d4eafd5"
       },
       "source": {
         "kind": "huggingface",
-        "repository": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
-        "file_path": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
-        "revision": "main",
+        "repository": "Mungert/Qwen2.5-VL-7B-Instruct-GGUF",
+        "file_path": "Qwen2.5-VL-7B-Instruct-q8_0.gguf",
+        "revision": "836d9172b4eb85fd1ce6fc433fd6a8cd63c5dcc1",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
+        "verified_at": "2026-12-11",
+        "download_url": "https://huggingface.co/Mungert/Qwen2.5-VL-7B-Instruct-GGUF/resolve/836d9172b4eb85fd1ce6fc433fd6a8cd63c5dcc1/Qwen2.5-VL-7B-Instruct-q8_0.gguf"
       },
       "provenance": {
         "workflows": [
@@ -194,7 +194,11 @@
         "node_refs": [
           "11 CLIPLoaderGGUF.clip_name (type qwen_image)"
         ]
-      }
+      },
+      "notes": [
+        "Source: Mungert/Qwen2.5-VL-7B-Instruct-GGUF, file Qwen2.5-VL-7B-Instruct-q8_0.gguf at rev 836d917 (apache-2.0), saved under the local name Qwen2.5-VL-7B-Instruct-Q8_0.gguf that the workflows use. It is the file the image nodes actually run: sha256 measured on the A100 image node in the IMAGE_REFERENCES stage-0 run (11.12.2026). Until 2026.12.11 the manifest named ggml-org/Qwen2.5-VL-7B-Instruct-GGUF (8098523680 B, sha256 e191b017…), a different Q8_0 build of the same model — owner decision 11.12.2026: Mungert is canonical.",
+        "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf (image/qwen-image-edit) is byte-identical in both repositories (sha256 c24a7f5f…)."
+      ]
     },
     {
       "id": "model:image.vae.qwen-image-vae",
@@ -452,8 +456,8 @@
     }
   ],
   "disk_budget": {
-    "models_bytes_approx": 22776971710,
-    "note": "≈21.2 GiB of models (13244758560 + 8098523680 + 253806246 + 1179883224) plus ComfyUI + venv overhead. Exact: from verified HF sources."
+    "models_bytes_approx": 22776973118,
+    "note": "≈21.2 GiB of models (13244758560 + 8098525088 + 253806246 + 1179883224) plus ComfyUI + venv overhead. Exact: from verified HF sources."
   },
   "open_questions": [
     "D1: canonical ComfyUI pin — fork c4cfee7 (known-working reference) vs official v0.27.0; golden run required",

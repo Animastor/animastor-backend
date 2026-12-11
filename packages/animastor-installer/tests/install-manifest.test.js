@@ -4,11 +4,14 @@ const fs = require('fs');
 const crypto = require('crypto');
 const manifest = require('../src/installer/install-manifest');
 
-const PROFILES = ['audio/qwen-tts', 'image/qwen-image', 'video/ltx-2.3'];
+const PROFILES = ['audio/qwen-tts', 'image/qwen-image', 'image/qwen-image-edit', 'video/ltx-2.3'];
+// status=internal: hidden from the setup UI; may ship without baseline workflows until they exist
+// (IMAGE_REFERENCES stage 0 → stage 2)
+const INTERNAL_WITHOUT_WORKFLOWS = ['image/qwen-image-edit'];
 
 describe('Install Manifest — loader & validator', () => {
     describe('canonical manifests on disk', () => {
-        it('loads all three production profile manifests', () => {
+        it('loads all four profile manifests (three production + internal image/qwen-image-edit)', () => {
             const all = manifest.loadAllManifests();
             expect(Object.keys(all).sort()).to.deep.equal(PROFILES.slice().sort());
         });
@@ -149,6 +152,12 @@ describe('Install Manifest — loader & validator', () => {
         it('every manifest declares its production workflows as editable baselines', () => {
             const all = manifest.loadAllManifests();
             for (const [id, m] of Object.entries(all)) {
+                if (INTERNAL_WITHOUT_WORKFLOWS.includes(id)) {
+                    expect(m.status, `${id} may omit workflows only while internal`).to.equal('internal');
+                    expect(m.workflows, `${id} workflows`).to.equal(undefined);
+                    expect(m.provenance.note).to.match(/stage 2/);
+                    continue;
+                }
                 expect(m.workflows, `${id} workflows section`).to.be.an('object');
                 expect(m.workflows.policy).to.equal('editable-baseline');
                 expect(m.workflows.baseline_dir).to.include('user/default/workflows');
@@ -168,7 +177,7 @@ describe('Install Manifest — loader & validator', () => {
             // workflows remain host-side at backend/ai/workflows (repo checkout)
             const workflowsRoot = path.join(__dirname, '..', '..', '..', 'backend', 'ai', 'workflows');
             for (const m of Object.values(all)) {
-                for (const wf of m.workflows.artifacts) {
+                for (const wf of (m.workflows || { artifacts: [] }).artifacts) {
                     expect(wf.baseline_sha256, `${m.profile.id}: ${wf.id} baseline_sha256`).to.match(/^[0-9a-f]{64}$/);
                     const file = path.join(workflowsRoot, wf.filename);
                     const actual = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
