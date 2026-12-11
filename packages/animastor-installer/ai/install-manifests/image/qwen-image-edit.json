@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.11-r1",
+  "revision": "2026.12.11-r2",
   "status": "internal",
   "profile": {
     "id": "image/qwen-image-edit",
@@ -15,17 +15,19 @@
     ],
     "connectors_backend_only": [],
     "sources": [
-      "animastor-docs architecture/IMAGE_REFERENCES.md (§2.2, §5.3, §8, §9 stage 0)",
-      "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)"
+      "animastor-docs architecture/IMAGE_REFERENCES.md (§0 Р4, Р16–Р19; §2.2, §5.3, §8, §9)",
+      "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)",
+      "reports/2026-12-11/image-refs-stage0.md, image-refs-stage0-final.md (encoder sha256 on the node, face check calibration)"
     ],
-    "note": "Profile 'reference' of IMAGE_REFERENCES (Qwen-Image-Edit-2511 for every frame of a book, hero portraits as references). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. The workflow names above are the planned canonical files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files. Text encoder and VAE are the same files as image/qwen-image (one copy on the node)."
+    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with hero portraits as references; the portraits themselves are drawn by Qwen-Image 2512 (txt2img, portrait prompt v2 — Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. The workflow names above are the planned canonical files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files.",
+    "builds_on_profile": "image/qwen-image"
   },
   "hardware": {
     "gpu_min_vram_gb": null,
     "basis": "unknown",
     "reference_gpu": "NVIDIA A100 80GB PCIe (81920 MiB)",
-    "derivation": "Measured peak 22.4–23.1 GiB for the whole GPU (Edit-2511 Q4_K_M, 20 steps cfg 4, 2 references, 768x1024; spike 2, 10.12.2026, A100). The VLM judge (animastor-image-ref, Q8_0 + mmproj) adds ≈10 GB when it runs in the same ComfyUI — to be measured in the stage-0 run. Not measured on the L40S 46 GB reference of image/qwen-image.",
-    "todo": "Set a floor after the stage-0 run (judge VRAM) and a run on an L40S."
+    "derivation": "Measured peak 22.4–23.6 GiB for the whole GPU (Edit-2511 Q4_K_M, 20 steps cfg 4, 1–2 references, 768x1024; spike 2 and the stage-0 run, 10–11.12.2026, A100). Portraits by 2512: ≈23.6 GiB (stage 0). The portrait check (animastor-image-ref) runs YuNet on the CPU — no VRAM. Not measured on the L40S 46 GB reference of image/qwen-image.",
+    "todo": "Set a floor after a run on an L40S."
   },
   "runtime_requirements": {
     "comfyui": {
@@ -173,6 +175,42 @@
       }
     },
     {
+      "id": "model:image.unet.qwen-image-2512-q4-k-m",
+      "kind": "model",
+      "name": "qwen-image-2512-Q4_K_M.gguf",
+      "filename": "qwen-image-2512-Q4_K_M.gguf",
+      "target_dir": "models/unet",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "12.33 GiB",
+      "size_bytes_approx": 13244758560,
+      "checksum": {
+        "algo": "sha256",
+        "value": "b2a5f6249eb58ee10c9e2ce8cb1114b89897db23de2fdf7dc49140800aa928fc"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "unsloth/Qwen-Image-2512-GGUF",
+        "file_path": "qwen-image-2512-Q4_K_M.gguf",
+        "revision": "main",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-08-27",
+        "download_url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/main/qwen-image-2512-Q4_K_M.gguf"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "UnetLoaderGGUF.unet_name (portrait, txt2img)"
+        ]
+      },
+      "notes": [
+        "Shared with image/qwen-image (one file on the node). Draws the hero portraits of this profile (IMAGE_REFERENCES Р16: Qwen-Image 2512, txt2img, portrait prompt v2); frames use Edit-2511."
+      ]
+    },
+    {
       "id": "model:image.clip.qwen2.5-vl-7b-instruct-q8-0",
       "kind": "model",
       "name": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
@@ -181,20 +219,20 @@
       "requirement": "required",
       "basis": "known_working",
       "size": "7.54 GiB",
-      "size_bytes_approx": 8098523680,
+      "size_bytes_approx": 8098525088,
       "checksum": {
         "algo": "sha256",
-        "value": "e191b017a8406c60f59c3bd023964aa2dea83ae0ab89caa57ba3290b7379846c"
+        "value": "0e7c41bee6d552ef890b23c68ea93b560e04ed294ab48e7e9144b12d2d4eafd5"
       },
       "source": {
         "kind": "huggingface",
-        "repository": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
-        "file_path": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
-        "revision": "main",
+        "repository": "Mungert/Qwen2.5-VL-7B-Instruct-GGUF",
+        "file_path": "Qwen2.5-VL-7B-Instruct-q8_0.gguf",
+        "revision": "836d9172b4eb85fd1ce6fc433fd6a8cd63c5dcc1",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/Qwen2.5-VL-7B-Instruct-Q8_0.gguf"
+        "verified_at": "2026-12-11",
+        "download_url": "https://huggingface.co/Mungert/Qwen2.5-VL-7B-Instruct-GGUF/resolve/836d9172b4eb85fd1ce6fc433fd6a8cd63c5dcc1/Qwen2.5-VL-7B-Instruct-q8_0.gguf"
       },
       "provenance": {
         "workflows": [
@@ -203,12 +241,13 @@
           "img-qwen-edit-portrait"
         ],
         "node_refs": [
-          "CLIPLoaderGGUF.clip_name (type qwen_image)",
-          "animastor-image-ref judge (llama_cpp)"
+          "CLIPLoaderGGUF.clip_name (type qwen_image)"
         ]
       },
       "notes": [
-        "Shared with image/qwen-image (one file on the node)."
+        "Shared with image/qwen-image (one file on the node).",
+        "Source: Mungert/Qwen2.5-VL-7B-Instruct-GGUF, file Qwen2.5-VL-7B-Instruct-q8_0.gguf at rev 836d917 (apache-2.0), saved under the local name Qwen2.5-VL-7B-Instruct-Q8_0.gguf that the workflows use. It is the file the image nodes actually run: sha256 measured on the A100 image node in the IMAGE_REFERENCES stage-0 run (11.12.2026). Until 2026.12.11 the manifest named ggml-org/Qwen2.5-VL-7B-Instruct-GGUF (8098523680 B, sha256 e191b017…), a different Q8_0 build of the same model — owner decision 11.12.2026: Mungert is canonical.",
+        "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf (image/qwen-image-edit) is byte-identical in both repositories (sha256 c24a7f5f…)."
       ]
     },
     {
@@ -316,13 +355,54 @@
           "img-qwen-edit-portrait"
         ],
         "node_refs": [
-          "found by CLIPLoaderGGUF next to the encoder",
-          "animastor-image-ref judge (llama_cpp)"
+          "found by CLIPLoaderGGUF next to the encoder"
         ]
       },
       "notes": [
         "Must sit in the SAME folder as Qwen2.5-VL-7B-Instruct-Q8_0.gguf under this name: ComfyUI-GGUF picks it by 'mmproj' + the encoder's base name. Once present, image/qwen-image (2512) loads it too — same encoder file; 10 frames of 2512 were normal in spike 2.",
-        "The same file is the vision projector of the animastor-image-ref judge (llama_cpp backend)."
+        "The same bytes are in Mungert/Qwen2.5-VL-7B-Instruct-GGUF (Qwen2.5-VL-7B-Instruct-mmproj-f16.gguf, rev 836d917) — the source of the encoder."
+      ]
+    },
+    {
+      "id": "model:image.facedetection.yunet-2023mar",
+      "kind": "model",
+      "name": "face_detection_yunet_2023mar.onnx",
+      "filename": "face_detection_yunet_2023mar.onnx",
+      "target_dir": "models/facedetection",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "227.1 KiB",
+      "size_bytes_approx": 232589,
+      "checksum": {
+        "algo": "sha256",
+        "value": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "opencv/face_detection_yunet",
+        "file_path": "face_detection_yunet_2023mar.onnx",
+        "revision": "3cc26e7f1014a5ee5d74a42acee58bafc9d0a310",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-12-11",
+        "download_url": "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx"
+      },
+      "license": {
+        "spdx": "MIT",
+        "holder": "Shiqi Yu",
+        "evidence": "LICENSE of opencv/face_detection_yunet at the pinned revision (MIT); opencv_zoo models/face_detection_yunet"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-portrait"
+        ],
+        "node_refs": [
+          "animastor-image-ref SaveImageAnimastorReference.face_model (cv2.FaceDetectorYN)"
+        ]
+      },
+      "notes": [
+        "Face detector of the portrait check (IMAGE_REFERENCES §5.3, Р17): one face, its share of the frame. Runs on the CPU through OpenCV (opencv-python-headless, Apache-2.0, requirements.txt of the node).",
+        "Same bytes as the test fixture of the node (comfyui-nodes/animastor-image-ref/tests/fixtures)."
       ]
     },
     {
@@ -336,7 +416,7 @@
         "source": {
           "kind": "github",
           "repository": "https://github.com/Animastor/animastor-worker",
-          "commit": "30fa9dbe946de5da29c98c91b97408031d70117c",
+          "commit": "c9f149edd14e7e4ec46b6b35dba65ff1ebcd9804",
           "subdirectory": "comfyui-nodes/animastor-image-ref",
           "verification": "confirmed"
         }
@@ -345,20 +425,45 @@
         "SaveImageAnimastorReference"
       ],
       "python_requirements": [
-        "llama-cpp-python==0.3.37"
+        "opencv-python-headless==4.11.0.86"
       ],
       "provenance": {
         "workflows": [
           "img-qwen-edit-portrait"
         ],
-        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §5.3"
+        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.2.0 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §5.3"
       },
       "notes": [
-        "Output node of the portrait workflow: VLM judge (Qwen2.5-VL) + PNG with the result in a tEXt chunk 'animastor'.",
-        "requirements.txt installs llama-cpp-python 0.3.37 as the prebuilt CUDA 12.4 wheel by direct URL (manylinux_2_35, sha256 af5295fbc6d88875830ad22c04cfec6d2dd505f4f8fcb2e52a1a30e718525955 in the URL fragment); it needs libcudart/libcublas .so.12, which torch cu12x loads into the ComfyUI process first.",
-        "Judge backend llama_cpp reuses the profile's encoder + mmproj (no extra weights). The llama-cpp-python CUDA wheel is ≈2.06 GB to download — budget it in the persistent overlay on /home.",
+        "Output node of the portrait workflow: checks the portrait by code (YuNet face detector: exactly one face, its share of the frame, not a black / empty frame) and writes PNG with the check and the suggested verdict in a tEXt chunk 'animastor' (schema animastor.image_ref.v2). No VLM (IMAGE_REFERENCES Р4).",
+        "requirements.txt: opencv-python-headless==4.11.0.86 (≈50 MB wheel, manylinux_2_17 x86_64; requires only numpy>=1.21.2, so ComfyUI's numpy stays). If the ComfyUI Python already has another OpenCV build, two cv2 packages conflict — check before installing on a node with such custom nodes.",
+        "Model: models/facedetection/face_detection_yunet_2023mar.onnx (dependency above).",
         "Pinned to the feat/image-refs-stage0 commit; re-pin to the main merge commit before release.",
         "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory), like animastor-voice-ref; the installer writes .animastor-source.json."
+      ]
+    },
+    {
+      "id": "custom-node:comfyui-manager",
+      "kind": "custom_node",
+      "name": "ComfyUI-Manager",
+      "requirement": "optional",
+      "basis": "optional",
+      "install": {
+        "directory": "comfyui-manager",
+        "source": {
+          "kind": "github",
+          "repository": "https://github.com/Comfy-Org/ComfyUI-Manager",
+          "commit": "df1eaff802b2e2fac858551a18fd1e6389d18e81",
+          "verification": "confirmed"
+        }
+      },
+      "provenance": {
+        "workflows": [],
+        "evidence": "present in image audit; not referenced by any production workflow"
+      },
+      "notes": [
+        "Utility only. Inclusion in manifest is open question D7.",
+        "Repository moved from ltdrdata/ComfyUI-Manager to Comfy-Org/ComfyUI-Manager.",
+        "Same entry as image/qwen-image (one ComfyUI on the node)."
       ]
     }
   ],
@@ -466,13 +571,11 @@
     }
   ],
   "disk_budget": {
-    "models_bytes_approx": 23398931566,
-    "note": "≈21.8 GiB of models (12842830432 + 8098523680 + 253806246 + 849608296 + 1354162912); encoder and VAE are shared with image/qwen-image, so on a node that already has it the new bytes are UNet + LoRA + mmproj = 15046601640 (≈14.0 GiB), plus ≈2.1 GB for the llama-cpp-python wheel."
+    "models_bytes_approx": 36643924123,
+    "note": "≈34.1 GiB of models (12842830432 + 13244758560 + 8098525088 + 253806246 + 849608296 + 1354162912 + 232589); UNet 2512, encoder and VAE are shared with image/qwen-image, so on a node that already has it the new bytes are Edit UNet + LoRA + mmproj + YuNet = 15046834229 (≈14.0 GiB), plus ≈50 MB for the opencv-python-headless wheel."
   },
   "open_questions": [
-    "IMAGE_REFERENCES stage 0: judge backend llama_cpp vs transformers (requirements of animastor-image-ref follow the choice)",
-    "The text encoder on the reference image node is 8098525088 B (HF ggml-org file: 8098523680 B); its sha256 is checked by the stage-0 run",
-    "D1: canonical ComfyUI pin — fork c4cfee7 (ComfyUI 0.11.1, known-working for Edit-2511 in both spikes)",
+    "D1: canonical ComfyUI pin — fork c4cfee7 (ComfyUI 0.11.1, known-working for Edit-2511 in both spikes and the stage-0 run)",
     "Minimum VRAM undocumented (see hardware.todo)"
   ]
 }
