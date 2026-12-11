@@ -14,31 +14,35 @@ const NOOP_LOG = Object.freeze({ event() {} });
 
 const {
     GenError, withTx, requireUuid, requireText, isUuid, notifyProgress, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit, lockVoices,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit, lockVoices, REFERENCE_COMMAND_KINDS,
 } = require('./util');
 const { checkLane } = require('./ports');
 const {
     normalisePlan, readyParts, mergePartsOf, mergeUnitFor, linkSceneLive, recordSkips, skipSummary,
 } = require('./stage');
 
-const COMMAND_KINDS = Object.freeze(['regenerate', 'generate_all', 'voice_reference']);
+const COMMAND_KINDS = Object.freeze(['regenerate', 'generate_all', 'voice_reference', 'image_reference']);
 // 1.4.0 — voice_reference (VOICE_REFERENCES.md): the command creates
 // voice_reference jobs only; layers = ['audio'] (the worker type), the book
 // layer-config does not apply (a voice reference is not a book layer);
 // scope = {level:'book', voice:{…}} — `voice` is opaque host data (≤ 16 KiB
 // JSON) handed to planUnits via planCtx.kind / scope.voice.
+// 2.2.0 — image_reference (IMAGE_REFERENCES.md §5): the same shape for a portrait
+// series of a (hero, look): layers = ['image'], scope = {level:'book', image:{…}}.
 const VOICE_SCOPE_MAX_BYTES = 16 * 1024;
+const REFERENCE_SCOPE_KEY = Object.freeze({ voice_reference: 'voice', image_reference: 'image' });
 const SCOPE_LEVELS = Object.freeze(['book', 'chapter', 'scenes', 'scene', 'unit']);
 const MAX_SCOPE_SCENES = 10_000;
 
 function normaliseScope(scope, kind = 'regenerate') {
     const s = scope && typeof scope === 'object' ? scope : null;
-    if (kind === 'voice_reference') {
-        if (!s || s.level !== 'book') throw new GenError('bad_request', 400, 'voice_reference: scope.level must be book');
-        const v = s.voice;
-        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new GenError('bad_request', 400, 'voice_reference: scope.voice object required');
-        if (Buffer.byteLength(JSON.stringify(v)) > VOICE_SCOPE_MAX_BYTES) throw new GenError('bad_request', 400, 'voice_reference: scope.voice too large');
-        return { level: 'book', voice: JSON.parse(JSON.stringify(v)) };
+    const refKey = REFERENCE_SCOPE_KEY[kind];
+    if (refKey) {
+        if (!s || s.level !== 'book') throw new GenError('bad_request', 400, `${kind}: scope.level must be book`);
+        const v = s[refKey];
+        if (!v || typeof v !== 'object' || Array.isArray(v)) throw new GenError('bad_request', 400, `${kind}: scope.${refKey} object required`);
+        if (Buffer.byteLength(JSON.stringify(v)) > VOICE_SCOPE_MAX_BYTES) throw new GenError('bad_request', 400, `${kind}: scope.${refKey} too large`);
+        return { level: 'book', [refKey]: JSON.parse(JSON.stringify(v)) };
     }
     if (!s || !SCOPE_LEVELS.includes(s.level)) throw new GenError('bad_request', 400, 'scope.level must be book|chapter|scenes|scene|unit');
     const out = { level: s.level };
@@ -69,10 +73,13 @@ function unitFitsLayer(kind, layer) {
 
 function checkUnit(u, layer, commandKind = 'regenerate') {
     // a voice_reference command plans voice_reference units only; another command plans
-    // voice_reference units only as an auto reference of its audio (2.1.0, unit_key auto-…)
-    const kindOk = u && (commandKind === 'voice_reference'
-        ? u.kind === 'voice_reference'
-        : (u.kind !== 'voice_reference' || (layer === 'audio' && isAutoVoiceUnit(u))));
+    // voice_reference units only as an auto reference of its audio (2.1.0, unit_key auto-…).
+    // 2.2.0: an image_reference command plans image_reference units only, and no other
+    // command plans them (the auto portrait inside an image command is stage 3).
+    let kindOk;
+    if (!u) kindOk = false;
+    else if (commandKind === 'voice_reference' || commandKind === 'image_reference') kindOk = u.kind === commandKind;
+    else kindOk = u.kind !== 'image_reference' && (u.kind !== 'voice_reference' || (layer === 'audio' && isAutoVoiceUnit(u)));
     const ok = u && typeof u === 'object' && kindOk
         && FIRST_STAGE_KINDS.includes(u.kind) && unitFitsLayer(u.kind, layer)
         && typeof u.chapter_id === 'string' && u.chapter_id
@@ -125,8 +132,9 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
         if (!COMMAND_KINDS.includes(kind)) throw new GenError('bad_request', 400, `kind must be ${COMMAND_KINDS.join('|')}`);
         const scope = normaliseScope(params.scope, kind);
         const requested = Array.isArray(params.layers) ? [...new Set(params.layers)] : [];
-        if (kind === 'voice_reference' && (requested.length !== 1 || requested[0] !== 'audio')) {
-            throw new GenError('bad_request', 400, "voice_reference: layers must be ['audio']");
+        const refLayer = REFERENCE_COMMAND_KINDS[kind];
+        if (refLayer && (requested.length !== 1 || requested[0] !== refLayer)) {
+            throw new GenError('bad_request', 400, `${kind}: layers must be ['${refLayer}']`);
         }
         if (requested.length === 0 || requested.some((l) => !LAYERS.includes(l))) {
             throw new GenError('bad_request', 400, 'layers must be a non-empty subset of audio|image|video');
@@ -136,8 +144,8 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
 
         // §6.1 п.2: requested ∩ enabled (host layer-config passed in, or the optional port)
         let effective;
-        if (kind === 'voice_reference') {
-            effective = ['audio'];                 // not a book layer — layer-config does not apply
+        if (refLayer) {
+            effective = [refLayer];                // not a book layer — layer-config does not apply
         } else if (Array.isArray(params.enabledLayers)) {
             effective = requested.filter((l) => params.enabledLayers.includes(l));
         } else {

@@ -526,6 +526,23 @@
         "note": {
           "type": "string",
           "maxLength": 500
+        },
+        "origin": {
+          "enum": [
+            "auto"
+          ],
+          "description": "IMAGE_REFERENCES.md §6.2: портрет закрепил сам backend (автосоздание); у закреплённого человеком поля нет."
+        },
+        "auto_verdict": {
+          "enum": [
+            "approved",
+            "review"
+          ],
+          "description": "Вердикт проверки, с которым портрет закреплён автоматически (только вместе с origin: auto)."
+        },
+        "appearance_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "sha256 нормализованного appearance облика, по которому нарисован портрет; другой appearance сейчас → state outdated."
         }
       },
       "additionalProperties": true

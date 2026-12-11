@@ -1,0 +1,307 @@
+// ======================================================
+// image-refs — the ONE port to a hero's image references (IMAGE_REFERENCES.md §3, §6)
+// ======================================================
+// Storage (VBOOK_FORMAT_V4 §5.3, IMAGE_REFERENCES.md §6.2): the hero file
+// characters/<id>.json →
+//   image_refs[]       — reference pictures; the portrait of the BASE look is the
+//                        first element with kind "portrait"
+//   looks[].image_ref  — the portrait of a look (same object shape)
+// A reference object: { file, sha256, kind?, source?, model?, seed?, locked?, note?,
+//                       origin?, auto_verdict?, appearance_sha256? }.
+//   origin "auto"        — pinned by the backend itself (stage 3); a person's pin has none
+//   auto_verdict         — the verdict it was auto-pinned with: approved | review
+//   appearance_sha256    — sha256 of the normalised `appearance` the portrait was drawn
+//                          from (Р10: the key «same face»; §7: outdated after an edit)
+//
+// The picture itself is content, not part of the .vbook: it lives in
+// build_<book_id>/refs/images/<hero id>/. resolveImageRefFile is the only way a
+// stored link becomes a path, and it refuses anything outside that folder.
+// State (computed, never stored): ok | missing | mismatch | outdated.
+
+'use strict';
+
+const fs = require('fs');
+const crypto = require('crypto');
+const { isValidHeroId } = require('./heroes.cjs');
+const { IMAGE_REF_FILE_RE } = require('./character-validator.cjs');
+const { joinInside, assertInside } = require('./safe-paths');
+
+const BASE_LOOK_ID = 'base';
+const IMAGE_REF_KINDS = Object.freeze(['portrait', 'full_body', 'other']);
+const IMAGE_REF_SOURCES = Object.freeze(['generated', 'uploaded']);
+const IMAGE_REF_ORIGINS = Object.freeze(['auto']);
+const IMAGE_REF_AUTO_VERDICTS = Object.freeze(['approved', 'review']);
+const IMAGE_REF_STATES = Object.freeze(['ok', 'missing', 'mismatch', 'outdated']);
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const str = (v) => (typeof v === 'string' ? v.trim() : '');
+
+// ── appearance ───────────────────────────────────────────────────────────
+/**
+ * The `appearance` text as it is compared and as it goes into the portrait prompt
+ * (IMAGE_REFERENCES.md §3.1, §3.3): NFC, whitespace collapsed, trimmed, the final
+ * punctuation cut (as in the frame passport, backend 3ed349b). Not a semantic
+ * normalisation: a different wording is a different face.
+ */
+function normaliseAppearance(text) {
+    return String(text == null ? '' : text)
+        .normalize('NFC')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .replace(/[\s.,;:!?…]+$/u, '');
+}
+
+/** sha256 (64 hex) of the normalised appearance; null for an empty one. */
+function appearanceSha256(text) {
+    const t = normaliseAppearance(text);
+    return t ? crypto.createHash('sha256').update(t, 'utf8').digest('hex') : null;
+}
+
+function findLook(hero, lookId) {
+    const looks = Array.isArray(hero && hero.looks) ? hero.looks : [];
+    return looks.find((l) => isPlainObject(l) && l.id === lookId) || null;
+}
+
+/**
+ * The appearance of a look on its own (no scene: no look_patch, no clothes —
+ * IMAGE_REFERENCES.md §3.1): base → passport.appearance; a look → its own
+ * fields.appearance when not empty, else the base one (an empty value inherits,
+ * VBOOK_FORMAT_V4 §4a.2).
+ * @returns {null|{look_id:string, appearance:string, inherited:boolean}}
+ *          null: no passport (episodic, Р9) or no such look
+ */
+function lookAppearance(hero, lookId = BASE_LOOK_ID) {
+    if (!isPlainObject(hero) || !isPlainObject(hero.passport)) return null;
+    const base = normaliseAppearance(hero.passport.appearance);
+    if (!lookId || lookId === BASE_LOOK_ID) return { look_id: BASE_LOOK_ID, appearance: base, inherited: false };
+    const look = findLook(hero, lookId);
+    if (!look) return null;
+    const own = isPlainObject(look.fields) ? normaliseAppearance(look.fields.appearance) : '';
+    return own ? { look_id: lookId, appearance: own, inherited: false } : { look_id: lookId, appearance: base, inherited: true };
+}
+
+/**
+ * Which portrait a look uses (Р10, IMAGE_REFERENCES.md §3.3): a look whose
+ * appearance is the base one (it changes only the clothes) uses the BASE portrait
+ * and gets none of its own.
+ * @returns {null|{look_id:string, ref_look:string, appearance:string, appearance_sha256:string|null}}
+ *          ref_look — the look whose portrait is used ('base' or lookId)
+ */
+function portraitLookOf(hero, lookId = BASE_LOOK_ID) {
+    const a = lookAppearance(hero, lookId);
+    if (!a) return null;
+    const sha = appearanceSha256(a.appearance);
+    if (a.look_id === BASE_LOOK_ID) return { look_id: BASE_LOOK_ID, ref_look: BASE_LOOK_ID, appearance: a.appearance, appearance_sha256: sha };
+    const baseSha = appearanceSha256(lookAppearance(hero, BASE_LOOK_ID).appearance);
+    return { look_id: lookId, ref_look: sha === baseSha ? BASE_LOOK_ID : lookId, appearance: a.appearance, appearance_sha256: sha };
+}
+
+// ── reference object ─────────────────────────────────────────────────────
+function refDir(ref) {
+    const file = isPlainObject(ref) && typeof ref.file === 'string' ? ref.file : '';
+    const parts = file.split('/');
+    return parts.length === 4 && parts[0] === 'refs' && parts[1] === 'images' ? parts[2] : null;
+}
+
+/** @returns {string|null} why the reference object is malformed, null when valid */
+function imageRefProblem(ref, heroId) {
+    if (!isPlainObject(ref)) return 'image_ref must be an object';
+    if (typeof ref.file !== 'string' || !IMAGE_REF_FILE_RE.test(ref.file) || ref.file.includes('..')) {
+        return 'image_ref.file must be refs/images/<hero id>/<name>.<png|jpg|jpeg|webp>';
+    }
+    if (heroId !== undefined && refDir(ref) !== heroId) return `image_ref.file must be inside refs/images/${heroId}/`;
+    if (typeof ref.sha256 !== 'string' || !SHA256_RE.test(ref.sha256)) return 'image_ref.sha256 must be 64 lowercase hex';
+    const opt = (k) => ref[k] !== undefined && ref[k] !== null;
+    if (opt('kind') && !IMAGE_REF_KINDS.includes(ref.kind)) return `image_ref.kind must be ${IMAGE_REF_KINDS.join('|')}`;
+    if (opt('source') && !IMAGE_REF_SOURCES.includes(ref.source)) return `image_ref.source must be ${IMAGE_REF_SOURCES.join('|')}`;
+    if (opt('model') && typeof ref.model !== 'string') return 'image_ref.model must be a string';
+    if (opt('seed') && !(Number.isSafeInteger(ref.seed) && ref.seed >= 0)) return 'image_ref.seed must be a non-negative integer';
+    if (opt('locked') && typeof ref.locked !== 'boolean') return 'image_ref.locked must be boolean';
+    if (opt('note') && (typeof ref.note !== 'string' || ref.note.length > 500)) return 'image_ref.note must be a string (≤ 500)';
+    if (opt('origin') && !IMAGE_REF_ORIGINS.includes(ref.origin)) return `image_ref.origin must be ${IMAGE_REF_ORIGINS.join('|')}`;
+    if (opt('auto_verdict') && !IMAGE_REF_AUTO_VERDICTS.includes(ref.auto_verdict)) {
+        return `image_ref.auto_verdict must be ${IMAGE_REF_AUTO_VERDICTS.join('|')}`;
+    }
+    if (opt('appearance_sha256') && (typeof ref.appearance_sha256 !== 'string' || !SHA256_RE.test(ref.appearance_sha256))) {
+        return 'image_ref.appearance_sha256 must be 64 lowercase hex';
+    }
+    return null;
+}
+
+/**
+ * The stored form (white list). The new fields of 0.11.0 — origin, auto_verdict,
+ * appearance_sha256 — are KEPT (0.8.0 of the voice port once dropped a new field
+ * silently: verification_override). "No value" is an absent key, never null.
+ * origin / auto_verdict are kept only together (auto_verdict alone means nothing).
+ * @returns {object|null} null for a malformed reference
+ */
+function normaliseImageRef(ref, heroId) {
+    if (imageRefProblem(ref, heroId)) return null;
+    const out = { file: ref.file, sha256: ref.sha256 };
+    if (IMAGE_REF_KINDS.includes(ref.kind)) out.kind = ref.kind;
+    if (IMAGE_REF_SOURCES.includes(ref.source)) out.source = ref.source;
+    if (typeof ref.model === 'string' && ref.model) out.model = ref.model;
+    if (Number.isSafeInteger(ref.seed) && ref.seed >= 0) out.seed = ref.seed;
+    if (typeof ref.locked === 'boolean') out.locked = ref.locked;
+    if (typeof ref.note === 'string' && ref.note) out.note = ref.note;
+    if (ref.origin === 'auto') {
+        out.origin = 'auto';
+        if (IMAGE_REF_AUTO_VERDICTS.includes(ref.auto_verdict)) out.auto_verdict = ref.auto_verdict;
+    }
+    if (typeof ref.appearance_sha256 === 'string' && SHA256_RE.test(ref.appearance_sha256)) out.appearance_sha256 = ref.appearance_sha256;
+    return out;
+}
+
+// ── where a look's portrait is stored ────────────────────────────────────
+/** index of the base portrait in image_refs[] (first kind "portrait"), or -1 */
+function basePortraitIndex(hero) {
+    const list = Array.isArray(hero && hero.image_refs) ? hero.image_refs : [];
+    return list.findIndex((r) => isPlainObject(r) && r.kind === 'portrait');
+}
+
+/**
+ * The stored portrait of a look itself (no Р10 fallback): base → image_refs[first
+ * portrait]; a look → look.image_ref. null when none.
+ */
+function getLookImageRef(hero, lookId = BASE_LOOK_ID) {
+    if (!isPlainObject(hero)) return null;
+    if (!lookId || lookId === BASE_LOOK_ID) {
+        const i = basePortraitIndex(hero);
+        return i >= 0 ? hero.image_refs[i] : null;
+    }
+    const look = findLook(hero, lookId);
+    return look && isPlainObject(look.image_ref) ? look.image_ref : null;
+}
+
+/**
+ * The portrait a look USES (Р10): its own, or the base one when the look keeps the
+ * base appearance and has none of its own.
+ * @returns {null|{ref:object, ref_look:string}}
+ */
+function resolveLookImageRef(hero, lookId = BASE_LOOK_ID) {
+    const own = getLookImageRef(hero, lookId);
+    if (own) return { ref: own, ref_look: !lookId ? BASE_LOOK_ID : lookId };
+    const p = portraitLookOf(hero, lookId);
+    if (p && p.ref_look === BASE_LOOK_ID && lookId !== BASE_LOOK_ID) {
+        const base = getLookImageRef(hero, BASE_LOOK_ID);
+        if (base) return { ref: base, ref_look: BASE_LOOK_ID };
+    }
+    return null;
+}
+
+/**
+ * Pin (or clear with null) the portrait of a look. Mutates the hero; the host
+ * persists it (hero store). base → replaces the first image_refs[] portrait or puts
+ * the new one first; null removes that element. A look → look.image_ref (null clears).
+ * @returns {object|null} the stored reference
+ * @throws {Error} code 'look_not_found' | 'bad_reference'
+ */
+function setLookImageRef(hero, lookId, ref) {
+    if (!isPlainObject(hero)) throw Object.assign(new Error('hero required'), { code: 'bad_reference' });
+    let stored = null;
+    if (ref !== null) {
+        const problem = imageRefProblem(ref, hero.id);
+        if (problem) throw Object.assign(new Error(problem), { code: 'bad_reference' });
+        stored = normaliseImageRef({ ...ref, kind: 'portrait' }, hero.id);
+    }
+    if (!lookId || lookId === BASE_LOOK_ID) {
+        const list = Array.isArray(hero.image_refs) ? hero.image_refs : [];
+        const i = basePortraitIndex(hero);
+        if (stored === null) {
+            if (i >= 0) list.splice(i, 1);
+        } else if (i >= 0) {
+            list[i] = stored;
+        } else {
+            list.unshift(stored);
+        }
+        if (list.length) hero.image_refs = list; else delete hero.image_refs;
+        return stored;
+    }
+    const look = findLook(hero, lookId);
+    if (!look) throw Object.assign(new Error(`look ${lookId} not found`), { code: 'look_not_found' });
+    look.image_ref = stored;
+    return stored;
+}
+
+// ── files ────────────────────────────────────────────────────────────────
+/**
+ * Absolute path of a stored image link — refuses absolute paths, "..",
+ * backslashes, NUL, a name outside refs/images/<hero>/ and (when heroId is
+ * given) another hero's folder. Symbolic links are refused by the state check.
+ * @throws {Error} code 'bad_reference'
+ */
+function resolveImageRefFile(buildDir, ref, heroId) {
+    const bad = (why) => Object.assign(new Error(`bad image reference link: ${why}`), { code: 'bad_reference' });
+    const file = isPlainObject(ref) ? ref.file : undefined;
+    if (typeof file !== 'string' || !file) throw bad('file is missing');
+    if (file.includes('\\') || file.includes('\0') || file.startsWith('/') || /^[A-Za-z]:/.test(file)) throw bad('not a relative link');
+    if (file.split('/').some((seg) => seg === '..' || seg === '.' || seg === '') || file.includes('..')) throw bad('path traversal');
+    if (!IMAGE_REF_FILE_RE.test(file)) throw bad('must be refs/images/<hero id>/<name>.<png|jpg|jpeg|webp>');
+    const [, , dir, name] = file.split('/');
+    if (!isValidHeroId(dir)) throw bad('invalid hero id');
+    if (heroId !== undefined && dir !== heroId) throw bad(`must be inside refs/images/${heroId}/`);
+    try {
+        const base = joinInside(buildDir, 'refs', 'images', dir);
+        return assertInside(base, joinInside(base, name));
+    } catch (_) {
+        throw bad('outside the image references folder');
+    }
+}
+
+/** ok | missing | mismatch of the FILE (symbolic links are not followed). */
+function imageRefFileState(buildDir, ref, heroId) {
+    if (!buildDir) return 'missing';
+    let file;
+    try { file = resolveImageRefFile(buildDir, ref, heroId); } catch (_) { return 'missing'; }
+    let st = null;
+    try { st = fs.lstatSync(file); } catch (_) { st = null; }
+    if (!st || !st.isFile()) return 'missing';
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    return sha === ref.sha256 ? 'ok' : 'mismatch';
+}
+
+/**
+ * Computed state of a reference (never stored):
+ *   ok       — the file is there and its sha256 matches;
+ *   missing  — no link, a bad link, no regular file;
+ *   mismatch — the file changed;
+ *   outdated — the file is fine, but the reference remembers the appearance it was
+ *              drawn from (appearance_sha256) and the look's appearance is another one
+ *              now (IMAGE_REFERENCES.md §7). A reference without appearance_sha256 (an
+ *              upload) is never outdated. File problems win over outdated.
+ * @param {object} [opts] { appearance } — the CURRENT appearance of the look (text);
+ *        omitted → outdated is not checked
+ */
+function imageRefState(buildDir, ref, heroId, opts = {}) {
+    const fileState = imageRefFileState(buildDir, ref, heroId);
+    if (fileState !== 'ok') return fileState;
+    if (opts && Object.prototype.hasOwnProperty.call(opts, 'appearance')
+        && typeof ref.appearance_sha256 === 'string' && ref.appearance_sha256
+        && appearanceSha256(opts.appearance) !== ref.appearance_sha256) {
+        return 'outdated';
+    }
+    return 'ok';
+}
+
+module.exports = {
+    BASE_LOOK_ID,
+    IMAGE_REF_KINDS,
+    IMAGE_REF_SOURCES,
+    IMAGE_REF_ORIGINS,
+    IMAGE_REF_AUTO_VERDICTS,
+    IMAGE_REF_STATES,
+    normaliseAppearance,
+    appearanceSha256,
+    lookAppearance,
+    portraitLookOf,
+    imageRefProblem,
+    normaliseImageRef,
+    basePortraitIndex,
+    getLookImageRef,
+    resolveLookImageRef,
+    setLookImageRef,
+    resolveImageRefFile,
+    imageRefFileState,
+    imageRefState,
+};

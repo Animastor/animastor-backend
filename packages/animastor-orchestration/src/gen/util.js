@@ -58,11 +58,15 @@ async function withTx(pool, fn) {
 // voice reference (or the normalisation of an uploaded file) on the audio worker.
 // Layer 'audio' (the worker type), but NOT a scene asset — acceptance never
 // writes scene_assets for it and it has no stage transition.
-const KINDS = Object.freeze(['audio_chunk', 'iu_image', 'video_group', 'audio_merge', 'video_merge', 'voice_reference']);
+// image_reference (2.2.0, IMAGE_REFERENCES.md §5): one portrait candidate of a
+// (hero, look) on the image worker — txt2img + the code face check of the output
+// node. Layer 'image' (the worker type), NOT a scene asset, like voice_reference.
+const KINDS = Object.freeze(['audio_chunk', 'iu_image', 'video_group', 'audio_merge', 'video_merge', 'voice_reference', 'image_reference']);
 const EXECUTOR_OF_KIND = Object.freeze({
     audio_chunk: 'gpu:audio',
     voice_reference: 'gpu:audio',
     iu_image: 'gpu:image',
+    image_reference: 'gpu:image',
     video_group: 'gpu:video',
     audio_merge: 'local',
     video_merge: 'local',
@@ -72,11 +76,14 @@ const LAYER_OF_KIND = Object.freeze({
     audio_merge: 'audio',
     voice_reference: 'audio',
     iu_image: 'image',
+    image_reference: 'image',
     video_group: 'video',
     video_merge: 'video',
 });
 /** Kinds a command may create directly (first stage, ADR §6.1 п.5 / §6.3). */
-const FIRST_STAGE_KINDS = Object.freeze(['audio_chunk', 'iu_image', 'video_group', 'voice_reference']);
+const FIRST_STAGE_KINDS = Object.freeze(['audio_chunk', 'iu_image', 'video_group', 'voice_reference', 'image_reference']);
+/** Commands that create reference jobs only (no book layer, no layer-config). */
+const REFERENCE_COMMAND_KINDS = Object.freeze({ voice_reference: 'audio', image_reference: 'image' });
 /**
  * 2.1.0 — auto voice reference (animastor-docs AUTO_VOICE_REFERENCE.md): an
  * audio command whose scope lacks a voice reference plans voice_reference
@@ -105,7 +112,7 @@ async function lockVoices(client, bookId, voiceIds) {
 }
 
 /** Kinds that are not scene assets (acceptance skips scene_assets). */
-const NON_SCENE_KINDS = Object.freeze(['voice_reference']);
+const NON_SCENE_KINDS = Object.freeze(['voice_reference', 'image_reference']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
 const WORKER_TYPES = LAYERS;
 const LIVE = Object.freeze(['queued', 'running']);
@@ -163,6 +170,7 @@ module.exports = {
     EXECUTOR_OF_KIND,
     LAYER_OF_KIND,
     FIRST_STAGE_KINDS,
+    REFERENCE_COMMAND_KINDS,
     NON_SCENE_KINDS,
     AUTO_VOICE_PREFIX,
     isAutoVoiceUnit,

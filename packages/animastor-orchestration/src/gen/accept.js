@@ -111,7 +111,8 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
             out = await failAttemptTx(client, job, cls, why);
             // 2.1.0: an auto voice reference failed for good — the waiting audio is re-planned
             // now (next candidate, or the scenes skipped with a reason), in this transaction
-            if (out.status === 'failed' && isAutoVoiceUnit(job)) {
+            // 2.2.0: an image_reference candidate failed for good — its series goes on (next candidate)
+            if (out.status === 'failed' && (isAutoVoiceUnit(job) || job.kind === 'image_reference')) {
                 out.stage_jobs_created = await transitions(client, cmds, { ...job, status: 'failed' });
             }
             return { status: 200, job_status: out.status, retry: out.retry };
@@ -135,7 +136,7 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
 
     // ── scene_assets (§4.3: written only by acceptance) ──────────────────────
     async function upsertSceneAsset(client, job, finalPath, sha, bytes, validation) {
-        if (NON_SCENE_KINDS.includes(job.kind)) return;   // 1.4.0: voice_reference is not a scene asset
+        if (NON_SCENE_KINDS.includes(job.kind)) return;   // 1.4.0 / 2.2.0: voice_reference, image_reference are not scene assets
         const assetType = job.layer;
         const build = job.build_id;
         const sceneHash = job.input.scene_hash || null;
@@ -382,6 +383,48 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
     }
 
     /**
+     * 2.2.0 — the series stage of a portrait (IMAGE_REFERENCES.md §5.1, Р14): an
+     * image_reference job is finished (accepted — the host wrote its verdict in
+     * onArtifactPlaced — or failed for good). Every active image_reference command linked
+     * to it re-plans ITS scope on this transaction with ctx.afterRef = the (hero.look) of
+     * the job and ctx.afterUnit = its unit_key: the host returns the next candidate of the
+     * series (the 2nd only when the 1st is not approved) or nothing. Only image_reference
+     * units of the same (hero.look) are taken. The layer-config does not apply (a reference
+     * is not a book layer). A planner error is logged, never thrown (SAVEPOINT): it would
+     * roll back the acceptance / failure of the job. The auto portrait of an image command
+     * (waits, frames after the portrait) is stage 3 and is not handled here.
+     */
+    async function imageRefStage(client, active, job) {
+        let created = 0;
+        for (const c of active) {
+            if (c.kind !== 'image_reference') continue;
+            let plan;
+            try {
+                await client.query('SAVEPOINT image_ref_stage');
+                plan = normalisePlan(await ports.planUnits(
+                    { bookId: c.book_id, workspaceId: c.workspace_id, userId: c.user_id },
+                    c.scope, 'image', { db: client, kind: c.kind, afterRef: job.scene_id, afterUnit: job.unit_key }), 'image');
+                await client.query('RELEASE SAVEPOINT image_ref_stage');
+            } catch (err) {
+                await client.query('ROLLBACK TO SAVEPOINT image_ref_stage');
+                genLog.event('error', {
+                    book_id: job.book_id, command_id: c.command_id, job_id: job.job_id, kind: job.kind, unit_key: job.unit_key,
+                    code: 'image_ref_stage_plan_failed', error: String((err && err.message) || err).slice(0, 300),
+                });
+                continue;
+            }
+            const units = plan.units.filter((u) => u && u.kind === 'image_reference'
+                && u.chapter_id === job.chapter_id && u.scene_id === job.scene_id
+                && typeof u.unit_key === 'string' && u.unit_key && typeof u.build_id === 'string' && u.build_id
+                && u.input && typeof u.input === 'object')
+                .map((u) => ({ ...u, input: { ...u.input, scene_hash: null } }));
+            created += await insertStageJobs(client, [c], units);
+            if (plan.skipped.length) await recordSkips(client, [c.command_id], plan.skipped);
+        }
+        return created;
+    }
+
+    /**
      * §6.3: a next stage is created only if at least one command linked to the finished job is
      * active, has the layer and the layer is enabled; the new job is linked to all such commands.
      *   audio_chunk (last of the scene) → audio_merge  — commands with audio, and (1.3.0) video
@@ -392,6 +435,9 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
      *                                                    it, every linked group of the scene
      *   voice_reference auto-…          → voice stage   — audio commands waiting for the voice (2.1.0);
      *                                                    also on the final failure (failAttempt)
+     *   image_reference                 → series stage  — the next portrait candidate of the
+     *                                                    image_reference command (2.2.0); also on
+     *                                                    the final failure
      */
     async function transitions(client, cmds, job) {
         const active = cmds.filter((c) => c.status === 'active');
@@ -411,6 +457,7 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         const sceneUnit = (kind, input) => ({ chapter_id: job.chapter_id, scene_id: job.scene_id, kind, unit_key: 'scene', build_id: job.build_id, input });
 
         if (isAutoVoiceUnit(job)) return voiceStage(client, active, job);   // 2.1.0
+        if (job.kind === 'image_reference') return imageRefStage(client, active, job);   // 2.2.0
         if (job.kind === 'audio_chunk') {
             const q = await pick(['audio', 'video'], 'audio');
             if (!q.length) return 0;

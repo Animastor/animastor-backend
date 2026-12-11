@@ -30,6 +30,8 @@ const { createImagePorts } = require('./image-ports');
 const { createVideoPorts } = require('./video-ports');
 const { createVoicePorts } = require('./voice-ports');
 const { createVoiceReferences } = require('../audio/voice-references');
+const { createImageRefPorts } = require('./image-ref-ports');
+const { createImageReferences } = require('../image/image-references');
 
 /** job kind → the host port family that owns it (ADR §5). */
 const PORT_OF_KIND = Object.freeze({
@@ -37,6 +39,7 @@ const PORT_OF_KIND = Object.freeze({
     iu_image: 'image',
     video_group: 'video', video_merge: 'video',
     voice_reference: 'voice',        // 1.4.0 — VOICE_REFERENCES.md
+    image_reference: 'imageRef',     // core 2.2.0 — IMAGE_REFERENCES.md stage 1
 });
 function unknownKind(kind) {
     return Object.assign(new Error(`orchestration v2: unknown job kind ${JSON.stringify(kind)}`), { error_class: 'deterministic' });
@@ -97,6 +100,8 @@ function createOrchV2Host(o) {
     const state = { enabled: false, reason: 'not_started', orch: null, listener: null, started: false };
     // VOICE_REFERENCES.md: the voice-reference store of the content folder (OUTPUT_DIR/build_<id>/voices)
     state.voiceRefs = o.outputDir ? createVoiceReferences({ outputDir: o.outputDir, log }) : null;
+    // IMAGE_REFERENCES.md: portrait references of hero looks (OUTPUT_DIR/build_<id>/refs/images)
+    state.imageRefs = o.outputDir ? createImageReferences({ outputDir: o.outputDir, log }) : null;
 
     const requested = flagOn(String(env.ORCH_V2_ENABLED || '').toLowerCase());
     const secret = env.ORCH_V2_UPLOAD_SECRET || '';
@@ -125,7 +130,8 @@ function createOrchV2Host(o) {
         const image = createImagePorts({ log, deps: { book: o.book, ...((o.portOverrides && o.portOverrides.imageDeps) || {}) } });
         const video = createVideoPorts({ log, deps: { book: o.book, imagePorts: image, ...((o.portOverrides && o.portOverrides.videoDeps) || {}) } });
         state.coreHasPngCheck = !!(gen.media && typeof gen.media.inspectPng === 'function');
-        const families = { audio, image, video, voice };
+        const imageRef = createImageRefPorts({ log, deps: { book: o.book, imageRefs: (o.portOverrides && o.portOverrides.imageRefs) || state.imageRefs, ...((o.portOverrides && o.portOverrides.imageRefDeps) || {}) } });
+        const families = { audio, image, video, voice, imageRef };
         const byKind = (kind) => {
             const f = PORT_OF_KIND[kind];
             if (!f) throw unknownKind(kind);
@@ -138,6 +144,8 @@ function createOrchV2Host(o) {
             planUnits: async (bookRef, scope, layer, planCtx) => {
                 // 1.4.0: a voice_reference command plans voice candidates only
                 if (planCtx && planCtx.kind === 'voice_reference') return voice.planUnits(bookRef, scope, layer);
+                // core 2.2.0: an image_reference command plans portrait candidates only (also the series stage)
+                if (planCtx && planCtx.kind === 'image_reference') return imageRef.planUnits(bookRef, scope, layer, planCtx);
                 if (layer === 'audio') return audio.planUnits(bookRef, scope, layer, planCtx);   // ctx.db / afterVoice (core ≥ 2.1.0)
                 if (layer === 'image') {
                     const why = imageUnsupportedReason();
@@ -248,6 +256,7 @@ function createOrchV2Host(o) {
         videoUnsupportedReason,
         orch: () => state.orch,
         voiceRefs: () => state.voiceRefs,
+        imageRefs: () => state.imageRefs,
         /** AUTO_VOICE_REFERENCE.md §7: scenes of a voice whose ready audio is not of the current content */
         staleAudioScenes: (bookId, voiceId) => {
             if (!state.audio) throw Object.assign(new Error('orchestration v2 is disabled'), { status: 503, code: 'orch_v2_disabled' });

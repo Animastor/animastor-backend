@@ -397,7 +397,8 @@ function createDefaultValidateResult(opts = {}) {
             case 'audio_chunk':
             case 'audio_merge': return audio(tmpPath);
             case 'voice_reference': return wav(tmpPath);
-            case 'iu_image': return png(tmpPath);
+            case 'iu_image':
+            case 'image_reference': return png(tmpPath);     // 2.2.0: the portrait is a PNG too
             case 'video_group':
             case 'video_merge': return validateMp4(tmpPath);
             default: return { ok: false, reason: 'unknown_kind' };

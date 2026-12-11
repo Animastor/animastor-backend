@@ -20,6 +20,9 @@ const MERGED_LAYERS = new Set(['audio', 'video']);
 const COUNTERS = ['queued', 'running', 'done', 'failed', 'cancelled', 'retrying', 'joined_queued', 'joined_running'];
 // gen_jobs.chapter_id of voice_reference jobs (audio/voice-references VOICES_CHAPTER): not a scene
 const VOICES_CHAPTER = '_voices';
+// gen_jobs.chapter_id of image_reference jobs (image/image-references IMAGE_REFS_CHAPTER): not a scene either
+const IMAGE_REFS_CHAPTER = '_image_refs';
+const NON_SCENE_CHAPTERS = new Set([VOICES_CHAPTER, IMAGE_REFS_CHAPTER]);
 // gen_jobs.chapter_id of a page (VBOOK_FORMAT_V5 §6.1)
 const runtime = require('@animastor/vbook-runtime');
 const { PAGES_CHAPTER } = runtime;
@@ -82,8 +85,8 @@ function labelsOf(lab, chapterId, sceneId) {
 /** ready / total of one layer of a command (audio / video: + one merge per scene). */
 function layerCounts(c, layer) {
     const t = c.by_layer[layer] || {};
-    // a voice reference row ('_voices') is not a scene: no merge counted for it
-    const scenes = c.scenes.filter((s) => s.layer === layer && s.chapter_id !== VOICES_CHAPTER);
+    // a reference row ('_voices', '_image_refs') is not a scene: no merge counted for it
+    const scenes = c.scenes.filter((s) => s.layer === layer && !NON_SCENE_CHAPTERS.has(s.chapter_id));
     const all = (t.queued || 0) + (t.running || 0) + (t.done || 0) + (t.failed || 0) + (t.cancelled || 0);
     const merges = (c.merges && c.merges[layer]) || 0;
     const total = all + (MERGED_LAYERS.has(layer) ? Math.max(0, scenes.length - merges) : 0);
@@ -105,7 +108,7 @@ async function itemCounts(c, layer, view, log = () => {}) {
     const out = { scenes: { done: 0, total: 0 }, pages: { done: 0, total: 0 } };
     const finished = c.status === 'done';
     for (const s of c.scenes) {
-        if (s.layer !== layer || s.chapter_id === VOICES_CHAPTER) continue;
+        if (s.layer !== layer || NON_SCENE_CHAPTERS.has(s.chapter_id)) continue;
         const bucket = s.chapter_id === PAGES_CHAPTER ? out.pages : out.scenes;
         bucket.total++;
         const open = (s.queued || 0) + (s.running || 0) + (s.failed || 0) + (s.cancelled || 0) + (s.retrying || 0);
@@ -178,7 +181,7 @@ function createProgressAdapter({ orch, book = null, readiness = null, log = () =
                 labels: { chapter_label: lab.chapter_label, scene_label: lab.scene_label, scene_count: scope.level === 'scenes' ? (scope.scene_ids || []).length : null },
                 totals: pick(c.totals),
                 by_layer: byLayer,
-                scenes: c.scenes.filter((s) => s.chapter_id !== VOICES_CHAPTER)
+                scenes: c.scenes.filter((s) => !NON_SCENE_CHAPTERS.has(s.chapter_id))
                     .map((s) => {
                         const it = bookLab.item.get(`${s.chapter_id}/${s.scene_id}`);
                         // label: «Сцена N» / «Титул: Глава первая» — pages are no longer «_pages / pg-…»

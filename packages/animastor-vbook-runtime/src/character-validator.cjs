@@ -47,7 +47,7 @@ const KNOWN_KEYS = Object.freeze({
     reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override', 'origin', 'verdict'],
     profile: ['baseline', 'quirks', 'reactions'],
     look: ['id', 'label', 'fields', 'appearance_rules_version', 'image_ref', 'notes', 'evidence'],
-    imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note'],
+    imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note', 'origin', 'auto_verdict', 'appearance_sha256'],
     globals: ['schema', 'defaults', 'rules'],
 });
 
@@ -303,6 +303,14 @@ function checkImageRef(report, ref, path, heroId) {
     if (hasOwn(ref, 'seed')) checkInteger(report, ref.seed, `${path}.seed`, { min: 0 });
     if (hasOwn(ref, 'locked')) checkBoolean(report, ref.locked, `${path}.locked`);
     if (hasOwn(ref, 'note')) checkString(report, ref.note, `${path}.note`, { max: 500 });
+    // 0.11.0 — IMAGE_REFERENCES.md §6.2: a portrait pinned by the backend itself (origin "auto"),
+    // the verdict it was pinned with, and the appearance it was drawn from
+    if (hasOwn(ref, 'origin')) checkEnum(report, ref.origin, `${path}.origin`, ['auto']);
+    if (hasOwn(ref, 'auto_verdict')) checkEnum(report, ref.auto_verdict, `${path}.auto_verdict`, ['approved', 'review']);
+    if (hasOwn(ref, 'appearance_sha256') && (typeof ref.appearance_sha256 !== 'string' || !SHA256_RE.test(ref.appearance_sha256))) {
+        report.schema(`${path}.appearance_sha256`, 'must be 64 lowercase hex characters');
+    }
+    if (typeof ref.file === 'string' && ref.file.includes('..')) report.schema(`${path}.file`, 'must not contain ".."');
     warnUnknownKeys(report, ref, KNOWN_KEYS.imageRef, path);
 }
 

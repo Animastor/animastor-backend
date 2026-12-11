@@ -11,10 +11,10 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const voicePort = require('@animastor/vbook-runtime/voice');
+const imageRefsPort = require('@animastor/vbook-runtime/image-refs.cjs');
 const { serializeCharacter } = require('@animastor/vbook-runtime/character-store.cjs');
 const { CANONICAL_ID_RE, MAX_HERO_ID_LENGTH, NARRATOR_ID, heroRules } = require('@animastor/vbook-runtime/heroes.cjs');
 const { normalizeForMatch } = require('@animastor/vbook-runtime/character-identity');
-const { joinInside, assertInside } = require('@animastor/vbook-runtime/safe-paths');
 const { CHARACTER_SCHEMA } = require('@animastor/vbook-runtime/character-validator.cjs');
 const { toEntityId } = require('./entity-id.js');
 
@@ -63,6 +63,9 @@ function stripComputed(hero) {
     if (Array.isArray(out.image_refs)) {
         for (const ref of out.image_refs) if (isPlainObject(ref)) delete ref.state;
     }
+    if (Array.isArray(out.looks)) {
+        for (const look of out.looks) if (isPlainObject(look) && isPlainObject(look.image_ref)) delete look.image_ref.state;
+    }
     return out;
 }
 
@@ -71,32 +74,24 @@ function heroRev(hero) {
     return crypto.createHash('sha256').update(serializeCharacter(stripComputed(hero)), 'utf8').digest('hex').slice(0, 16);
 }
 
-const IMAGE_REF_RE = /^refs\/images\/([a-z0-9]+(?:_[a-z0-9]+)*)\/([A-Za-z0-9_-]{1,128})\.(png|jpg|jpeg|webp)$/;
-
-/** ok | missing | mismatch of a reference image (symbolic links are not followed). */
-function imageRefState(buildDir, ref, heroId) {
-    if (!buildDir || !isPlainObject(ref) || typeof ref.file !== 'string') return 'missing';
-    const m = IMAGE_REF_RE.exec(ref.file);
-    if (!m || m[1] !== heroId) return 'missing';
-    let file;
-    try {
-        const dir = joinInside(buildDir, 'refs', 'images', heroId);
-        file = assertInside(dir, joinInside(dir, `${m[2]}.${m[3]}`));
-    } catch (_) {
-        return 'missing';
-    }
-    let st = null;
-    try { st = fs.lstatSync(file); } catch (_) { st = null; }
-    if (!st || !st.isFile()) return 'missing';
-    const sha = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    return sha === ref.sha256 ? 'ok' : 'mismatch';
+/**
+ * ok | missing | mismatch | outdated of a reference image — the runtime port
+ * (@animastor/vbook-runtime ≥ 0.11.0, IMAGE_REFERENCES.md §6.2, §7): the file
+ * name may carry the look (`base.auto-1-1.png`); symbolic links are not followed;
+ * `outdated` when `appearance` (the CURRENT appearance of the look the portrait
+ * is for) differs from the one the reference was drawn from.
+ */
+function imageRefState(buildDir, ref, heroId, appearance) {
+    if (!isPlainObject(ref)) return 'missing';
+    return imageRefsPort.imageRefState(buildDir, ref, heroId, appearance === undefined ? {} : { appearance });
 }
 
 /**
  * The hero as the API shows it: the stored object plus computed fields
  * (VBOOK_FORMAT_V4 §8.2) — `rev`; `voice.reference_state` (ok | missing |
  * mismatch) and `voice.reference_outdated` when there is a reference;
- * `image_refs[].state`. `buildDir` = <output>/<build_id>, null when unknown
+ * `image_refs[].state` and `looks[].image_ref.state` (ok | missing | mismatch |
+ * outdated, 0.10.0). `buildDir` = <output>/<build_id>, null when unknown
  * (then every file state is `missing`).
  */
 function enrichHero(hero, buildDir) {
@@ -109,9 +104,22 @@ function enrichHero(hero, buildDir) {
             : 'missing';
         out.voice.reference_outdated = voicePort.isReferenceOutdated(out.voice);
     }
+    // the base portrait (kind portrait) is compared with the base appearance, a look's
+    // portrait with the look's own; other pictures carry no appearance_sha256
+    const appearanceOf = (lookId) => {
+        const a = imageRefsPort.lookAppearance(out, lookId);
+        return a ? a.appearance : undefined;
+    };
     if (Array.isArray(out.image_refs)) {
         for (const ref of out.image_refs) {
-            if (isPlainObject(ref)) ref.state = imageRefState(buildDir, ref, out.id);
+            if (isPlainObject(ref)) ref.state = imageRefState(buildDir, ref, out.id, ref.kind === 'portrait' ? appearanceOf('base') : undefined);
+        }
+    }
+    if (Array.isArray(out.looks)) {
+        for (const look of out.looks) {
+            if (isPlainObject(look) && isPlainObject(look.image_ref)) {
+                look.image_ref.state = imageRefState(buildDir, look.image_ref, out.id, appearanceOf(look.id));
+            }
         }
     }
     return out;
