@@ -305,7 +305,7 @@ describe('the analysis writes heroes (step 2)', () => {
                 timbre_source: 'analysis',
             });
             expect(hero(bookId, 'yura').passport).to.deep.equal({
-                appearance: 'man in his thirties, short dark hair', clothes: 'brown leather jacket', video_tokens: ['man', 'dark hair'],
+                appearance: 'man in his thirties, short dark hair', appearance_rules_version: 2, clothes: 'brown leather jacket', video_tokens: ['man', 'dark hair'],
             });
             expect(hero(bookId, 'anna_sergeevna').voice.timbre).to.equal('A clear female alto. Native Russian pronunciation.');
             expect(hero(bookId, 'zhenshchina_v_budochke').voice.timbre).to.equal('A sharp middle-aged female voice.');
@@ -414,7 +414,7 @@ describe('the analysis writes heroes (step 2)', () => {
             });
             const boris = hero(bookId, 'boris');
             expect(boris.voice).to.deep.equal({ timbre: 'My own Boris.', manner: '', timbre_source: 'user' });
-            expect(boris.passport).to.deep.equal({ appearance: 'old man, grey beard', clothes: 'fur coat', video_tokens: ['old man'] });
+            expect(boris.passport).to.deep.equal({ appearance: 'old man, grey beard', appearance_rules_version: 2, clothes: 'fur coat', video_tokens: ['old man'] });
         });
 
         it('scenes of the second window refer to the final ids', () => {

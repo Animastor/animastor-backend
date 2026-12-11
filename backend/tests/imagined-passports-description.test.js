@@ -26,6 +26,7 @@ const lazyBook = require('@animastor/vbook-runtime/lazy-book');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const { hasTextAppearance, hasRealAppearance } = require('@animastor/vbook-runtime/character-identity');
 const { validateCharacterFile } = require('@animastor/vbook-runtime/bundle-validator.cjs');
+const { MARK_RULES_VERSION } = require('@animastor/vbook-runtime/appearance-marks.cjs');
 const { configureBooksRoot } = require('@animastor/vbook-runtime/books-root');
 const { resolveImaginedPassports } = require('@animastor/ai-analysis/tasks/character-analyzer');
 
@@ -212,6 +213,7 @@ describe('imagined passports — description is not an appearance (live run 2026
                 const expected = IMAGINED_YURA_SVETLANA.passports[id];
                 expect(hero.passport).to.deep.equal({
                     appearance: expected.appearance,
+                    appearance_rules_version: MARK_RULES_VERSION,
                     clothes: expected.clothes,
                     video_tokens: expected.video_tokens,
                     provenance: {
@@ -270,6 +272,7 @@ describe('imagined passports — description is not an appearance (live run 2026
             const yura = w.read('characters/yura.json');
             expect(yura.passport).to.deep.equal({
                 appearance: 'Young adult man with a calm, confident expression and a gentle smile.',
+                appearance_rules_version: MARK_RULES_VERSION,
                 clothes: '',
                 video_tokens: ['young adult man with a calm, confident expression and a gentle smile.'],
             });

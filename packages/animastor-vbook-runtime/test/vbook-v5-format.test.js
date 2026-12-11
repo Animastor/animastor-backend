@@ -138,7 +138,7 @@ describe('VBook 5 format — on-disk layout and version gate (package level)', (
             expect(yura).to.deep.equal({
                 schema: 'animastor.character/1', id: 'yura', name: 'Юра', role: 'protagonist',
                 aliases: ['Юрий'],   // from the mentions of the window (§7)
-                passport: { appearance: 'man in his thirties, short dark hair', clothes: 'brown leather jacket', video_tokens: ['man', 'dark hair'] },
+                passport: { appearance: 'man in his thirties, short dark hair', appearance_rules_version: 2, clothes: 'brown leather jacket', video_tokens: ['man', 'dark hair'] },
                 voice: { timbre: 'A warm low male voice.', manner: '', timbre_source: 'cleaned' },
             });
             expect(vbook.heroes.findHero(book, 'anna').voice).to.deep.equal({ timbre: 'A clear female voice.', manner: 'Speaks quickly.', timbre_source: 'analysis' });
@@ -161,6 +161,35 @@ describe('VBook 5 format — on-disk layout and version gate (package level)', (
             expect(scene).to.not.have.property('passport');
             expect(scene.look_patch).to.deep.equal({ yura: { video_tokens: ['man', 'snow on shoulders'] } });
             expect(vbook.looks.resolveHeroLook(book, book.chapters[0], scene, 'yura').video_tokens).to.deep.equal(['man', 'snow on shoulders']);
+        });
+
+        it('1.1 marks are softened at the barrier for analysis fields, kept for an origin "user" field', () => {
+            const analysis = analysisWindow();
+            analysis.characters[0].appearance = 'A faint vertical crease between the brows; a long jagged scar across the left cheek.';
+            analysis.characters[0].passport_provenance = { appearance: { origin: 'text', basis: 'explicit', quote: 'Юра' } };
+            analysis.characters[1].appearance = 'An old man with deep wrinkles and a deep scar across the left cheek.';
+            analysis.characters[1].passport_provenance = { appearance: { origin: 'user' } };
+            const { bookId } = lazyBook.createDraftBook(SOURCE, lazyBook.SourceType.TXT, 'zima.txt');
+            lazyBook.createFromAnalysis(bookId, analysis);
+            const hero = (id) => JSON.parse(fs.readFileSync(path.join(books, bookId, 'characters', `${id}.json`), 'utf8'));
+            expect(hero('yura').passport).to.include({
+                appearance: 'Slight frown lines; a long jagged scar across the left cheek.',
+                appearance_rules_version: 2,
+            });
+            expect(hero('anna').passport).to.include({
+                appearance: 'An old man with deep wrinkles and a deep scar across the left cheek.',
+                appearance_rules_version: 2,
+            });
+        });
+
+        it('1.1 a look_patch appearance from the analysis goes through the same rules', () => {
+            const analysis = analysisWindow();
+            analysis.scenes[0].passport.yura.appearance = 'A faint vertical crease between the brows; a deep scar on the chin.';
+            const { bookId } = lazyBook.createDraftBook(SOURCE, lazyBook.SourceType.TXT, 'zima.txt');
+            lazyBook.createFromAnalysis(bookId, analysis);
+            const book = vbook.loadBook(bookId);
+            const scene = book.chapters.flatMap((c) => c.scenes).find((s) => s.scene_title === 'У окна');
+            expect(scene.look_patch.yura.appearance).to.equal('Slight frown lines; a scar on the chin.');
         });
 
         it('1.1 a second window adds heroes and never replaces an existing hero\'s voice or reference', () => {

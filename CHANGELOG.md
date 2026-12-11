@@ -26,6 +26,36 @@
     для internal-манифеста и только пока файла нет.
 - `baseline_sha256` у `img-qwen-image` уже совпадал с каноническим файлом (`d2cb4c4e…d5be`); правка не нужна.
 
+## 2026-12-11 — одежда с цветом и фасоном, приметы без гипертрофии (IMAGE_REFERENCES §11, ветка `feat/analysis-clothes-specific`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §11; основание —
+`reports/2026-12-10/image-refs-spike-2.md` §3.2–3.3 (одежда «плывёт» от кадра к кадру; `faint vertical crease`
+даёт красный «шрам» на лбу). Отчёт — `reports/2026-12-11/analysis-clothes-specific.md`.
+
+- `backend/ai/rules/characters.md` (поле `clothes`) и `backend/ai/rules/imagined_passport.md` (поле `clothes`):
+  каждая вещь называется с **цветом и фасоном** — «light grey button-up shirt, dark navy trousers, brown
+  leather shoes»; общие слова («plain shirt», «simple clothes», «dark clothes», «modest dress») запрещены.
+  `appearance_search.md` не менялся: он только пересказывает текст и не вправе выдумывать цвет.
+- Оба промпта получили общий блок «Distinctive marks — softly, and only when they matter»: примета
+  (складка, морщина, шрам, родинка) называется мягко и только когда она важна; интенсивность (deep, prominent,
+  sharp, angry, jagged) запрещена; `video_tokens` предпочитают нейтральные якоря приметам.
+- `@animastor/vbook-runtime` 0.10.4 (опубликован 2026-12-11): новый `./appearance-marks.cjs` — `cleanAppearanceMarks`
+  (правила, не LLM, версия правил 2). Сужает очистку до того, что модели действительно раздувают:
+  crease/furrow/line between (above) the brows → «slight frown lines»; у шрама снимается только усилитель
+  (deep, angry, raw, red, ugly, disfiguring, prominent) — длина и форма (`long jagged … across the cheek`)
+  сохраняются; у родинки размер → «small», а цвет (`dark mole`) остаётся. Морщины и линии не трогаются
+  вовсе: это признак возраста, и «an old man with deep wrinkles» должен остаться старым. Поле с провенансом
+  origin `user` не переписывается.
+- `lazy-book/create.js` применяет очистку на write barrier к `passport.appearance` (описанный и воображённый
+  облик) и к `appearance` облика в `scene.look_patch`; в паспорт пишется `appearance_rules_version`.
+- `backend/package.json` поднят на `@animastor/vbook-runtime@^0.10.4` (lock обновлён). Паспортные тесты
+  `imagined-passports*.test.js` читают `MARK_RULES_VERSION` из опубликованного пакета и ожидают поле
+  `appearance_rules_version`.
+- Тесты: `packages/animastor-vbook-runtime/test/appearance-marks.test.js` (правила v2, стражи против
+  омоложения, форма шрама, цвет родинки, origin user, идемпотентность), `vbook-v5-format.test.js`
+  (барьер паспорта и look_patch), `backend/tests/analysis-clothes-marks.test.js` (снимок правил промптов).
+  Полный `scripts/test-backend.sh --install-packages`: 3499 passing, 0 failing, 10/10 пакетных сьютов.
+
 ## 2026-12-10 — черновой просмотр в плеере без mp3-заглушек (VBook 5, решения 21-поправка и 23; ветка `feat/player-preview`)
 
 Нормативно — `animastor-docs` `architecture/VBOOK_FORMAT_V5.md` (решения 21, 23), `05-frontend/VBOOK_V5_API.md` §4;
