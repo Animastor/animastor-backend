@@ -29,6 +29,7 @@ const lazyBook = require('@animastor/vbook-runtime/lazy-book');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const ip = require('@animastor/vbook-runtime/imagined-passports');
 const { validateCharacterFile } = require('@animastor/vbook-runtime/bundle-validator.cjs');
+const { MARK_RULES_VERSION } = require('@animastor/vbook-runtime/appearance-marks.cjs');
 const { configureBooksRoot } = require('@animastor/vbook-runtime/books-root');
 const {
     resolveImaginedPassports, generateVoices, charactersTask, characterPrompt, formatKnownHeroes,
@@ -41,7 +42,10 @@ const sha256 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'
 // imagined passports, reconnaissance report 27.11); changed deliberately on 01.12
 // by "Passport = permanent look" (tests/passport-permanent-look.test.js), which
 // both modes carry — the flag still cuts ONLY the imagined_passports block.
-const CHARACTERS_MD_BEFORE = 'ed50ba7b0cc747211c029ff729f2e8071819d79065d23069353da221f1f3a6ee';
+// Updated 2026-12-11 with the clothes / marks rules of IMAGE_REFERENCES §11
+// (the prompt itself changed; the imagined-passports section still starts after
+// the base text, which the second case checks).
+const CHARACTERS_MD_BEFORE = 'ea2ac62a4eb2718ab0b78851b674ee7b2d06116f6c027ff0d0011867602de590';
 
 /** Mock LLM: answers by the prompt it is given, records every call. */
 function mockAI(answers) {
@@ -450,6 +454,7 @@ describe('imagined passports — stage 1 (VBOOK_FORMAT_V4 §4b)', function () {
             const petr = w.read('characters/petr.json');
             expect(petr.passport).to.deep.equal({
                 appearance: 'A lean old man with a white beard.',
+                appearance_rules_version: MARK_RULES_VERSION,
                 clothes: 'A patched sheepskin coat.',
                 video_tokens: ['white beard'],
                 provenance: { appearance: { origin: 'imagined', basis: 'inferred' }, clothes: { origin: 'imagined', basis: 'inferred' }, video_tokens: { origin: 'imagined', basis: 'inferred' } },

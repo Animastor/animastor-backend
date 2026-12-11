@@ -48,6 +48,16 @@ lies down or hugs someone?" If not, the phrase belongs to the frame, not to the 
 - Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
   hero always wears them.
 
+## Distinctive marks — softly, and only when they matter
+Image models enlarge whatever a mark is called: "a faint vertical crease between the brows" becomes a red
+scar on the forehead. Name a mark (crease, wrinkle, scar, mole, birthmark) only when it is a real,
+permanent feature the hero needs, and keep it mild and literal:
+- Good: "slight frown lines between the brows", "a thin pale scar on the chin", "a small mole above the lip".
+- Bad: "a faint vertical crease between the brows", "deep wrinkles", "a prominent scar", "a large dark mole".
+Never add intensity to a mark (deep, prominent, pronounced, sharp, dramatic, heavy, angry, jagged) and do
+not invent marks the text does not give. In `video_tokens` prefer neutral anchors ("dark brown hair",
+"round glasses") over a mark: a short token such as "crease between brows" is enlarged just as much.
+
 Example (an invented lighthouse keeper):
 - passport: "Broad and heavy-set, in his sixties, with a weathered square face, a short grey beard and
   pale blue deep-set eyes; a thin scar across the left eyebrow." / "A thick navy wool sweater, dark
@@ -60,7 +70,10 @@ Example (an invented lighthouse keeper):
 - `appearance`: PHYSICAL appearance only — build/silhouette → face → hair → eyes → permanent facial
   features, 2-3 sentences. No clothing.
 - `clothes`: the ordinary everyday outfit and its accessories, 1-2 sentences, nothing repeated from
-  `appearance`.
+  `appearance`. **Name the COLOUR and the CUT (style) of every garment** — "light grey button-up shirt,
+  dark navy trousers, brown leather shoes", "cream linen blouse, navy pleated midi skirt, black ballet
+  flats". Never a generic garment ("plain shirt", "simple clothes", "modest dress"): the image model
+  changes its colour and shape from frame to frame.
 - `video_tokens`: 1-4 short, highly visible features (1-4 words each): "grey beard",
   "round glasses", "white apron". Not the name, not abstract qualities.
 
