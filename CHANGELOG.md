@@ -27,6 +27,8 @@
     `…/looks/:lookId/image`; запись — только вошедший пользователь;
   - «Очистить кэш» сохраняет `refs/` (как `voices/`);
   - пакеты ядра, runtime и editor подключены как `file:../packages/…` до публикации.
+- `@animastor/editor` 0.10.0: зависимость `@animastor/vbook-runtime` `file:../animastor-vbook-runtime` → `^0.11.0` из
+  реестра (runtime 0.11.0 опубликован 11.12.2026), lock обновлён.
 - **Манифест `image/qwen-image-edit` r4** (r3 — та же зависимость, но со старым именем workflow; r3 не выпускался):
   зависимость Turbo-LoRA Wuli (та же запись и файл, что в `image/qwen-image`) для портрета; бюджет диска
   37 823 807 347 Б; новые байты на ноде с `image/qwen-image` не изменились.
