@@ -1,6 +1,6 @@
 {
   "connectorVersion": "2.0.0",
-  "workflow": "img-qwen-edit-portrait",
+  "workflow": "img-qwen-image-portrait",
   "workflowHash": "",
   "label": "Hero portrait reference (Qwen-Image 2512 + face check)",
   "description": "IMAGE_REFERENCES.md §3, §5.3 (Р3, Р16, Р17): one portrait candidate of a (hero, look) — Qwen-Image 2512 txt2img on the portrait prompt v2 (look appearance without clothes + close-up suffix), then SaveImageAnimastorReference: PNG + YuNet face check in tEXt animastor (schema animastor.image_ref.v2)",

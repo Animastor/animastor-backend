@@ -207,6 +207,82 @@ describe('image references — paths, ids and ".."', () => {
     });
 });
 
+// refs/ lives as long as the book (as voices/): «Очистить кэш» (cache-routes →
+// removeBookArtifacts with preserve) and the cleanup service (cleanupBuild →
+// clearBuildDirKeepingVoices) keep it; only the book deletion (backend.cjs →
+// removeBookArtifacts with buildScoped and no preserve) removes it.
+describe('image references — refs/ survives cache clear and cleanup, goes with the book', () => {
+    const { removeBookArtifacts } = require('../src/services/book-artifacts.cjs');
+    const { PRESERVED_ENTRIES } = require('../src/utils/build-dir');
+    let root; let out; let books;
+    const touch = (f) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); };
+    const ref = (b) => path.join(out, b, 'refs', 'images', 'yura', 'base.m-1-1.png');
+    const refJson = (b) => path.join(out, b, 'refs', 'images', 'yura', 'base.m-1-1.json');
+    const voice = (b) => path.join(out, b, 'voices', 'v1', 'ref.wav');
+    function plant(b, owner = 'ba') {
+        touch(ref(b)); touch(refJson(b)); touch(voice(b));
+        touch(path.join(out, b, `${owner}_ch-1_sc-1.png`));
+        touch(path.join(out, b, `${owner}_ch-1_sc-1.mp3`));
+    }
+    beforeEach(() => {
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'iref-life-'));
+        out = path.join(root, 'output'); books = path.join(root, 'books');
+        fs.mkdirSync(out); fs.mkdirSync(books);
+        fs.writeFileSync(path.join(books, 'ba.json'), '{}');
+        fs.writeFileSync(path.join(books, 'bb.json'), '{}');
+    });
+    afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it('PRESERVED_ENTRIES = voices + refs', () => {
+        expect([...PRESERVED_ENTRIES].sort()).to.deep.equal(['refs', 'voices']);
+    });
+
+    it('cleanup service: cleanupBuild keeps refs/ and voices/, removes the generated files', () => {
+        plant('build_ba');
+        const svc = require('../src/services/cleanup-service.cjs')(null, { OUTPUT_DIR: out }, { log: () => {} });
+        expect(svc.cleanupBuild('build_ba')).to.include({ ok: true, reason: 'success' });
+        expect(fs.existsSync(ref('build_ba'))).to.equal(true);
+        expect(fs.existsSync(refJson('build_ba'))).to.equal(true);
+        expect(fs.existsSync(voice('build_ba'))).to.equal(true);
+        expect(fs.readdirSync(path.join(out, 'build_ba')).sort()).to.deep.equal(['refs', 'voices']);
+    });
+
+    it('«Очистить кэш» (the options of cache-routes): own build dir — refs/ kept, generated files gone', () => {
+        plant('build_ba');
+        removeBookArtifacts({ outputDir: out, booksDir: books, bookId: 'ba', buildIds: ['build_ba'], buildScoped: PRESERVED_ENTRIES, preserve: PRESERVED_ENTRIES });
+        expect(fs.existsSync(ref('build_ba'))).to.equal(true);
+        expect(fs.existsSync(refJson('build_ba'))).to.equal(true);
+        expect(fs.readdirSync(path.join(out, 'build_ba')).sort()).to.deep.equal(['refs', 'voices']);
+    });
+
+    it('«Очистить кэш»: build dir shared with another book — refs/ kept, the other book untouched', () => {
+        plant('bld-shared');
+        touch(path.join(out, 'bld-shared', 'bb_ch-1_sc-1.png'));
+        removeBookArtifacts({ outputDir: out, booksDir: books, bookId: 'ba', buildIds: ['bld-shared'], buildScoped: PRESERVED_ENTRIES, preserve: PRESERVED_ENTRIES });
+        expect(fs.existsSync(ref('bld-shared'))).to.equal(true);
+        expect(fs.readdirSync(path.join(out, 'bld-shared')).sort()).to.deep.equal(['bb_ch-1_sc-1.png', 'refs', 'voices']);
+    });
+
+    it('book deletion (the options of backend.cjs: buildScoped, no preserve): refs/ goes with the book', () => {
+        plant('build_ba');
+        removeBookArtifacts({ outputDir: out, booksDir: books, bookId: 'ba', buildIds: ['build_ba'], buildScoped: PRESERVED_ENTRIES });
+        expect(fs.existsSync(path.join(out, 'build_ba'))).to.equal(false);
+    });
+
+    it('wiring: cache-routes preserves PRESERVED_ENTRIES, the deletion port does not', () => {
+        const cacheSrc = fs.readFileSync(path.join(__dirname, '../src/routes/book/cache-routes.cjs'), 'utf8');
+        expect(cacheSrc).to.match(/removeBookArtifacts\(\{[\s\S]*?preserve:\s*PRESERVED_ENTRIES[\s\S]*?\}\)/);
+        const cleanupSrc = fs.readFileSync(path.join(__dirname, '../src/services/cleanup-service.cjs'), 'utf8');
+        expect(cleanupSrc).to.include('clearBuildDirKeepingVoices(buildPath)');
+        expect(cleanupSrc).to.not.match(/rmSync\(buildPath/);
+        const backendSrc = fs.readFileSync(path.join(__dirname, '../src/backend.cjs'), 'utf8');
+        const m = backendSrc.match(/removeBookArtifacts: \(opts\) => require\('\.\/services\/book-artifacts\.cjs'\)\.removeBookArtifacts\(\{([\s\S]*?)\}\)/);
+        expect(m, 'book deletion wiring in backend.cjs').to.not.equal(null);
+        expect(m[1]).to.include('buildScoped');
+        expect(m[1]).to.not.include('preserve');
+    });
+});
+
 describe('image references — the service (content folder, no PG)', () => {
     let out; let svc; let book; let buildId;
     const hero = () => book.heroes[0];
@@ -258,7 +334,7 @@ describe('image references — the service (content folder, no PG)', () => {
         expect(r10).to.include({ code: 'image_reference_uses_base', status: 409 });
     });
 
-    it('a candidate: workflow img-qwen-edit-portrait (prompt v2, 768×1024, seed < 2^48, file prefix), pending metadata', async () => {
+    it('a candidate: workflow img-qwen-image-portrait (prompt v2, 768×1024, seed < 2^48, file prefix), pending metadata', async () => {
         const [u] = await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'beard' }, provider(), { db: fakeDb([]) });
         expect(u).to.include({ kind: 'image_reference', chapter_id: '_image_refs', scene_id: 'yura.beard', unit_key: 'm-1-1', build_id: buildId });
         const wf = JSON.parse(u.input.workflow_json);
@@ -387,19 +463,19 @@ describe('image references — the service (content folder, no PG)', () => {
 });
 
 describe('image references — the portrait workflow and its connector', () => {
-    it('img-qwen-edit-portrait = img-qwen-image with SaveImageAnimastorReference; conn-image-reference binds prompt / seed / size / prefix', () => {
-        const wf = JSON.parse(fs.readFileSync(path.join(__dirname, '../ai/workflows/img-qwen-edit-portrait.json'), 'utf8'));
+    it('img-qwen-image-portrait = img-qwen-image with SaveImageAnimastorReference; conn-image-reference binds prompt / seed / size / prefix', () => {
+        const wf = JSON.parse(fs.readFileSync(path.join(__dirname, '../ai/workflows/img-qwen-image-portrait.json'), 'utf8'));
         const base = JSON.parse(fs.readFileSync(path.join(__dirname, '../ai/workflows/img-qwen-image.json'), 'utf8'));
         expect(wf['1008']).to.equal(undefined);
         expect(wf['1012']).to.deep.include({ class_type: 'SaveImageAnimastorReference' });
         expect(wf['1012'].inputs).to.deep.include({ face_model: 'face_detection_yunet_2023mar.onnx', images: ['130', 0] });
         for (const id of ['10', '11', '12', '120', '1010', '1011']) expect(wf[id], id).to.deep.equal(base[id]);
         const conn = JSON.parse(fs.readFileSync(path.join(__dirname, '../ai/connectors/conn-image-reference.json'), 'utf8'));
-        expect(conn).to.include({ workflow: 'img-qwen-edit-portrait', type: 'image' });
+        expect(conn).to.include({ workflow: 'img-qwen-image-portrait', type: 'image' });
         const p = provider();
-        expect(p.getConnector('img-qwen-edit-portrait')).to.be.an('object');
+        expect(p.getConnector('img-qwen-image-portrait')).to.be.an('object');
         for (const k of ['positivePrompt', 'negativePrompt', 'seed', 'width', 'height', 'outputFilenamePrefix']) {
-            expect(p.applyValue(p.loadWorkflow('img-qwen-edit-portrait'), 'img-qwen-edit-portrait', k, k === 'seed' || k === 'width' || k === 'height' ? 512 : 'x'), k).to.equal(true);
+            expect(p.applyValue(p.loadWorkflow('img-qwen-image-portrait'), 'img-qwen-image-portrait', k, k === 'seed' || k === 'width' || k === 'height' ? 512 : 'x'), k).to.equal(true);
         }
     });
 });

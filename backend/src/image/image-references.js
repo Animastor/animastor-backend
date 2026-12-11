@@ -38,7 +38,7 @@ const { findHero } = require('@animastor/vbook-runtime/heroes.cjs');
 const { joinInside } = require('@animastor/vbook-runtime/safe-paths');
 
 const IMAGE_REFS_CHAPTER = '_image_refs';          // gen_jobs.chapter_id of image_reference jobs
-const WORKFLOW_NAME = 'img-qwen-edit-portrait';    // ADR §2.2, §3.2 (Р16): Qwen-Image 2512 txt2img
+const WORKFLOW_NAME = 'img-qwen-image-portrait';    // ADR §2.2, §3.2 (Р16): Qwen-Image 2512 txt2img
 const PORTRAIT_MODEL = 'qwen-image-2512-Q4_K_M';
 const PORTRAIT_SUFFIX = 'close-up portrait, head and shoulders, face fills the frame, neutral grey background, soft even light';
 const PORTRAIT_NEGATIVE = 'blurry, low quality, artifacts';

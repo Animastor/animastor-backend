@@ -3,7 +3,7 @@
 // ======================================================
 // IMAGE_REFERENCES.md stage 1. An image_reference command (explicit user click on
 // the hero card) plans portrait candidates of one (hero, look):
-//   first plan         → m-<series>-1 (img-qwen-edit-portrait: Qwen-Image 2512 txt2img
+//   first plan         → m-<series>-1 (img-qwen-image-portrait: Qwen-Image 2512 txt2img
 //                         + SaveImageAnimastorReference — PNG + face check in tEXt)
 //   core series stage  → after m-<series>-1 is accepted (or failed for good) the core
 //                         calls planUnits again with ctx.afterRef/afterUnit; the plan gives

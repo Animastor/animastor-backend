@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.11-r3",
+  "revision": "2026.12.11-r4",
   "status": "internal",
   "profile": {
     "id": "image/qwen-image-edit",
@@ -11,7 +11,7 @@
     "workflows": [
       "img-qwen-edit-quality",
       "img-qwen-edit-draft",
-      "img-qwen-edit-portrait"
+      "img-qwen-image-portrait"
     ],
     "connectors_backend_only": [],
     "sources": [
@@ -19,7 +19,7 @@
       "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)",
       "reports/2026-12-11/image-refs-stage0.md, image-refs-stage0-final.md (encoder sha256 on the node, face check calibration)"
     ],
-    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with hero portraits as references; the portraits themselves are drawn by Qwen-Image 2512 (txt2img, portrait prompt v2 — Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. The workflow names above are the planned canonical files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files.",
+    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with hero portraits as references; the portraits themselves are drawn by Qwen-Image 2512 (txt2img, portrait prompt v2 — Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. img-qwen-edit-quality / img-qwen-edit-draft are the planned canonical Edit files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files. img-qwen-image-portrait (stage 1, with conn-image-reference) is Qwen-Image 2512 txt2img, not Edit; it was named img-qwen-edit-portrait up to r3.",
     "builds_on_profile": "image/qwen-image"
   },
   "hardware": {
@@ -131,7 +131,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "evidence": "spikes 1–2: UnetLoaderGGUF / CLIPLoaderGGUF at 6ea2651; mmproj lookup by the encoder's base name (loader.py)"
       },
@@ -167,7 +167,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "UnetLoaderGGUF.unet_name"
@@ -200,7 +200,7 @@
       },
       "provenance": {
         "workflows": [
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "UnetLoaderGGUF.unet_name (portrait, txt2img)"
@@ -238,7 +238,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "CLIPLoaderGGUF.clip_name (type qwen_image)"
@@ -278,7 +278,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "VAELoader.vae_name"
@@ -350,7 +350,7 @@
       },
       "provenance": {
         "workflows": [
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "1010 LoraLoaderModelOnly.lora_name"
@@ -386,7 +386,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "found by CLIPLoaderGGUF next to the encoder"
@@ -428,7 +428,7 @@
       },
       "provenance": {
         "workflows": [
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "node_refs": [
           "animastor-image-ref SaveImageAnimastorReference.face_model (cv2.FaceDetectorYN)"
@@ -463,7 +463,7 @@
       ],
       "provenance": {
         "workflows": [
-          "img-qwen-edit-portrait"
+          "img-qwen-image-portrait"
         ],
         "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.2.0 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §5.3"
       },

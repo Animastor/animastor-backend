@@ -16,7 +16,7 @@
 - **`@animastor/editor` 0.10.0** (не опубликован): состояние портретов (`image_refs[].state`, `looks[].image_ref.state`)
   считает порт runtime; имя файла с обликом (`base.m-1-1.png`) больше не даёт ложный `missing`.
 - **backend**:
-  - workflow `img-qwen-edit-portrait` (= `img-qwen-image` 2512, выходной узел `SaveImageAnimastorReference`) и
+  - workflow `img-qwen-image-portrait` (= `img-qwen-image` 2512, выходной узел `SaveImageAnimastorReference`) и
     коннектор `conn-image-reference.json` (без коннектора загрузчик останавливает backend);
   - `src/image/image-references.js`: кандидаты `build_<id>/refs/images/<hero>/<look>.<candidate>.<ext>` + `.json`,
     `imageCandidateVerdict` (политика 1 из `check` узла), каноничный PNG (без text-чанков), ручная серия
@@ -27,11 +27,18 @@
     `…/looks/:lookId/image`; запись — только вошедший пользователь;
   - «Очистить кэш» сохраняет `refs/` (как `voices/`);
   - пакеты ядра, runtime и editor подключены как `file:../packages/…` до публикации.
-- **Манифест `image/qwen-image-edit` r3**: зависимость Turbo-LoRA Wuli (та же запись и файл, что в `image/qwen-image`)
-  для портрета; бюджет диска 37 823 807 347 Б; новые байты на ноде с `image/qwen-image` не изменились.
+- **Манифест `image/qwen-image-edit` r4** (r3 — та же зависимость, но со старым именем workflow; r3 не выпускался):
+  зависимость Turbo-LoRA Wuli (та же запись и файл, что в `image/qwen-image`) для портрета; бюджет диска
+  37 823 807 347 Б; новые байты на ноде с `image/qwen-image` не изменились.
+- **Workflow портрета переименован** `img-qwen-edit-portrait` → `img-qwen-image-portrait`: он на Qwen-Image 2512
+  (txt2img), не на Edit-2511. Имя `img-qwen-edit-portrait` осталось только в r2 (этап 0, `provenance.workflows`).
 - Тесты: `backend/tests/image-references.test.js` (54), ядро `test/gen/image-reference.test.js` (10), runtime
   `test/image-refs.test.js` (12), editor `hero-routes.test.js` (+1), installer `installer-image-edit-profile.test.js`
-  (Turbo-LoRA, r3); `workflow-model-names-manifest.test.js`: `img-qwen-edit-portrait` убран из `PLANNED_WORKFLOWS`.
+  (Turbo-LoRA с r3, ревизия r4); `workflow-model-names-manifest.test.js`: `img-qwen-image-portrait` убран из `PLANNED_WORKFLOWS`.
+- `refs/` живёт как `voices/`: тесты `image-references.test.js` («refs/ survives cache clear and cleanup, goes with the
+  book»: cleanup-service `cleanupBuild`, опции «Очистить кэш» в своей и общей папке сборки, удаление книги, проводка
+  `cache-routes` / `backend.cjs`) и `vbook-v5-cache-clear.test.js` (настоящий `DELETE /cache` оставляет `refs/` и
+  `voices/`).
 
 ## 2026-12-11 — манифест установки `image/qwen-image-edit`, энкодер Mungert в `image/qwen-image` (IMAGE_REFERENCES, этап 0; ветка `feat/image-refs-stage0`)
 

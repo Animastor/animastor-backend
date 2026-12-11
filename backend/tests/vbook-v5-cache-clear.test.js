@@ -126,7 +126,10 @@ describe('VBook 5 step 4c §8 — cache clear: nothing is ready afterwards', fun
         expect(await n('SELECT count(*) AS n FROM gen_jobs WHERE book_id = $1', [bookId])).to.equal(2);
     });
 
-    it('DELETE /cache: files, scene_assets, gen_* rows, merge lock and window gone; nothing is ready; the book stays', async () => {
+    it('DELETE /cache: files, scene_assets, gen_* rows, merge lock and window gone; nothing is ready; the book, refs/ and voices/ stay', async () => {
+        // IMAGE_REFERENCES §6.1 / VOICE_REFERENCES: pinned portraits and voices live as long as the book
+        const keep = [out('refs/images/yura/base.m-1-1.png'), out('refs/images/yura/base.m-1-1.json'), out('voices/v1/ref.wav')];
+        for (const f of keep) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); }
         const r = await fetch(`${base}/api/v1/book/${bookId}/cache`, { method: 'DELETE' });
         const body = await r.json();
         expect(r.status).to.equal(200);
@@ -138,5 +141,7 @@ describe('VBook 5 step 4c §8 — cache clear: nothing is ready afterwards', fun
         expect(await redis.get(`animastor:video-book-merge-lock:${bookId}`)).to.equal(null);
         expect(await redis.get(`animastor:book-scenes:${bookId}:next`)).to.equal(null);
         expect(book.loadBook(bookId), 'the book text survives').to.be.an('object');
+        for (const f of keep) expect(fs.existsSync(f), `${f} survives the cache clear`).to.equal(true);
+        expect(fs.readdirSync(path.join(config.OUTPUT_DIR, buildId)).sort()).to.deep.equal(['refs', 'voices']);
     });
 });
