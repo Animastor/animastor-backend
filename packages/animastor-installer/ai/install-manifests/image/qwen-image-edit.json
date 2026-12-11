@@ -416,7 +416,7 @@
         "source": {
           "kind": "github",
           "repository": "https://github.com/Animastor/animastor-worker",
-          "commit": "c9f149edd14e7e4ec46b6b35dba65ff1ebcd9804",
+          "commit": "6f8f118c9ec8d1c8f0e726cba313151648924cda",
           "subdirectory": "comfyui-nodes/animastor-image-ref",
           "verification": "confirmed"
         }
@@ -437,7 +437,7 @@
         "Output node of the portrait workflow: checks the portrait by code (YuNet face detector: exactly one face, its share of the frame, not a black / empty frame) and writes PNG with the check and the suggested verdict in a tEXt chunk 'animastor' (schema animastor.image_ref.v2). No VLM (IMAGE_REFERENCES Р4).",
         "requirements.txt: opencv-python-headless==4.11.0.86 (≈50 MB wheel, manylinux_2_17 x86_64; requires only numpy>=1.21.2, so ComfyUI's numpy stays). If the ComfyUI Python already has another OpenCV build, two cv2 packages conflict — check before installing on a node with such custom nodes.",
         "Model: models/facedetection/face_detection_yunet_2023mar.onnx (dependency above).",
-        "Pinned to the feat/image-refs-stage0 commit; re-pin to the main merge commit before release.",
+        "Pinned to the animastor-worker main merge commit 6f8f118 (branch feat/image-refs-stage0, node 0.2.0 = c9f149e).",
         "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory), like animastor-voice-ref; the installer writes .animastor-source.json."
       ]
     },

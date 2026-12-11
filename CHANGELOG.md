@@ -18,8 +18,8 @@
   `image/qwen-image` — 15 046 834 229 (≈ 14,0 ГиБ) + колесо opencv ≈ 50 МБ.
 - Кастомный узел `custom-node:animastor-image-ref` 0.2.0 (класс `SaveImageAnimastorReference`): проверка портрета
   кодом — одно лицо, доля лица, не пустой кадр, JSON в PNG `tEXt` (схема `animastor.image_ref.v2`); VLM нет (Р4).
-  `python_requirements`: `opencv-python-headless==4.11.0.86`. Закреплён на коммите `c9f149e` ветки
-  `feat/image-refs-stage0` animastor-worker; перед релизом перезакрепляется на merge-коммит main.
+  `python_requirements`: `opencv-python-headless==4.11.0.86`. Закреплён на merge-коммите main
+  animastor-worker `6f8f118` (узел 0.2.0 = `c9f149e`).
 - **Энкодер в обоих профилях** — `Mungert/Qwen2.5-VL-7B-Instruct-GGUF`, `Qwen2.5-VL-7B-Instruct-q8_0.gguf`, rev
   `836d917`, 8 098 525 088 Б, sha256 `0e7c41be…`, apache-2.0; локальное имя прежнее
   (`Qwen2.5-VL-7B-Instruct-Q8_0.gguf`). Это файл, который реально стоит на image-нодах (sha256 снят мини-прогоном
