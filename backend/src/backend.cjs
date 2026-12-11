@@ -595,6 +595,15 @@ require('./orchestration-v2/voice-routes').mountVoiceRoutes(app, {
     getPool: () => storage.postgres.getPool(),
     log: utils.log,
 });
+// Portrait references of hero looks (IMAGE_REFERENCES.md stage 1) — the book guard of
+// /api/v1/book/:bookId applies; writes need a signed-in user (requireUser in the routes).
+require('./orchestration-v2/image-ref-routes').mountImageRefRoutes(app, {
+    host: orchV2Host,
+    editorModel: routeDeps.editorModel,
+    bookRepo: require('./storage/postgres/repositories/book-repo'),
+    getPool: () => storage.postgres.getPool(),
+    log: utils.log,
+});
 // Player (playback) routes — registered through the @animastor/player
 // package API (the playback HTTP contour lives in
 // packages/animastor-player; the host must not require package internals —

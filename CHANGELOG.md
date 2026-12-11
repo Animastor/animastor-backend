@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-11 — референсы облика героя, этап 1 (IMAGE_REFERENCES; ветка `feat/image-refs-stage1`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §3, §5, §6, §9 (строка «1. Референсы облика»).
+Кадры (`iu_image`), профили книги и автосоздание в команде картинок не тронуты (этапы 2–3).
+
+- **Ядро `@animastor/orchestration` 2.2.0** (не опубликован): kind `image_reference` (executor `gpu:image`, слой
+  `image`, NON_SCENE, таймаут 15 мин), миграция `007-image-reference`; команда `kind=image_reference` планирует только
+  свои задачи (`scope.image`); переход «серия» после приёма или окончательного провала задачи референса
+  перепланирует команду (`planUnits(…, 'image', {afterRef, afterUnit})`) — второй кандидат только из перехода (I1).
+- **`@animastor/vbook-runtime` 0.11.0** (не опубликован): порт `image-refs.cjs` — внешность облика, `appearance_sha256`,
+  портрет облика (Р10: облик с базовой внешностью берёт базовый), запись `image_refs[]` / `look.image_ref`,
+  безопасный путь, состояние `ok | missing | mismatch | outdated`; поля `imageRef` `origin`, `auto_verdict`,
+  `appearance_sha256` в схеме и валидаторе.
+- **`@animastor/editor` 0.10.0** (не опубликован): состояние портретов (`image_refs[].state`, `looks[].image_ref.state`)
+  считает порт runtime; имя файла с обликом (`base.m-1-1.png`) больше не даёт ложный `missing`.
+- **backend**:
+  - workflow `img-qwen-edit-portrait` (= `img-qwen-image` 2512, выходной узел `SaveImageAnimastorReference`) и
+    коннектор `conn-image-reference.json` (без коннектора загрузчик останавливает backend);
+  - `src/image/image-references.js`: кандидаты `build_<id>/refs/images/<hero>/<look>.<candidate>.<ext>` + `.json`,
+    `imageCandidateVerdict` (политика 1 из `check` узла), каноничный PNG (без text-чанков), ручная серия
+    `m-<серия>-<n>` (≤ 2 кандидата последовательно, ≤ 2 серии в сутки на облик и внешность), закрепление / снятие,
+    `auto-reset`, загрузка без проверки лица (`review`), отказы 409 с причиной;
+  - `orchestration-v2/image-ref-ports.js`, маршрутизация kind в хосте, `_image_refs` не сцена в прогрессе;
+  - маршруты `…/heroes/:heroId/image-refs…` (§6.4 ADR + индексные маршруты web / Android) и
+    `…/looks/:lookId/image`; запись — только вошедший пользователь;
+  - «Очистить кэш» сохраняет `refs/` (как `voices/`);
+  - пакеты ядра, runtime и editor подключены как `file:../packages/…` до публикации.
+- **Манифест `image/qwen-image-edit` r3**: зависимость Turbo-LoRA Wuli (та же запись и файл, что в `image/qwen-image`)
+  для портрета; бюджет диска 37 823 807 347 Б; новые байты на ноде с `image/qwen-image` не изменились.
+- Тесты: `backend/tests/image-references.test.js` (54), ядро `test/gen/image-reference.test.js` (10), runtime
+  `test/image-refs.test.js` (12), editor `hero-routes.test.js` (+1), installer `installer-image-edit-profile.test.js`
+  (Turbo-LoRA, r3); `workflow-model-names-manifest.test.js`: `img-qwen-edit-portrait` убран из `PLANNED_WORKFLOWS`.
+
 ## 2026-12-11 — манифест установки `image/qwen-image-edit`, энкодер Mungert в `image/qwen-image` (IMAGE_REFERENCES, этап 0; ветка `feat/image-refs-stage0`)
 
 Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §0 (Р4, Р16–Р19), §2.2, §5.3, §8, §9; отчёты

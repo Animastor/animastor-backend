@@ -44,8 +44,9 @@ const KNOWN_EXCEPTIONS = {};
 //   image/qwen-image-edit — IMAGE_REFERENCES stage 0: the manifest ships before the canonical
 //   workflows, which need connectors (stage 2). TODO stage 2, see
 //   reports/2026-12-11/image-refs-stage0-prep.md and animastor-docs architecture/IMAGE_REFERENCES.md §9.
+//   img-qwen-edit-portrait landed in stage 1 (with conn-image-reference) — checked as usual.
 const PLANNED_WORKFLOWS = {
-    'image/qwen-image-edit.json': ['img-qwen-edit-quality', 'img-qwen-edit-draft', 'img-qwen-edit-portrait'],
+    'image/qwen-image-edit.json': ['img-qwen-edit-quality', 'img-qwen-edit-draft'],
 };
 
 const MODEL_FILE_RE = /\.(safetensors|gguf|pt|pth|ckpt|bin)$/;

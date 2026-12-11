@@ -1,0 +1,90 @@
+{
+  "connectorVersion": "2.0.0",
+  "workflow": "img-qwen-edit-portrait",
+  "workflowHash": "",
+  "label": "Hero portrait reference (Qwen-Image 2512 + face check)",
+  "description": "IMAGE_REFERENCES.md §3, §5.3 (Р3, Р16, Р17): one portrait candidate of a (hero, look) — Qwen-Image 2512 txt2img on the portrait prompt v2 (look appearance without clothes + close-up suffix), then SaveImageAnimastorReference: PNG + YuNet face check in tEXt animastor (schema animastor.image_ref.v2)",
+  "type": "image",
+  "profile": {
+    "imageProfile": "qwen-image"
+  },
+  "metadata": {
+    "author": "Animastor",
+    "updated": "2026-12-11",
+    "category": "image-reference"
+  },
+  "compatibility": {
+    "nodeClasses": {
+      "108": "CLIPTextEncode",
+      "109": "CLIPTextEncode",
+      "110": "EmptySD3LatentImage",
+      "120": "KSampler",
+      "130": "VAEDecode",
+      "1012": "SaveImageAnimastorReference"
+    }
+  },
+  "inputs": {
+    "positivePrompt": {
+      "nodeId": "108",
+      "field": "inputs.text",
+      "expectedClass": "CLIPTextEncode",
+      "entityType": "positivePrompt",
+      "label": "Portrait Prompt",
+      "required": true
+    },
+    "negativePrompt": {
+      "nodeId": "109",
+      "field": "inputs.text",
+      "expectedClass": "CLIPTextEncode",
+      "entityType": "negativePrompt",
+      "label": "Negative Prompt",
+      "required": true
+    }
+  },
+  "outputs": {
+    "generatedImage": {
+      "nodeId": "1012",
+      "field": "inputs.images",
+      "expectedClass": "SaveImageAnimastorReference",
+      "entityType": "generatedImage",
+      "label": "Portrait candidate (PNG + tEXt check)"
+    }
+  },
+  "parameters": {
+    "width": {
+      "nodeId": "110",
+      "field": "inputs.width",
+      "expectedClass": "EmptySD3LatentImage",
+      "entityType": "width",
+      "label": "Width",
+      "default": 768,
+      "min": 256,
+      "max": 2048
+    },
+    "height": {
+      "nodeId": "110",
+      "field": "inputs.height",
+      "expectedClass": "EmptySD3LatentImage",
+      "entityType": "height",
+      "label": "Height",
+      "default": 1024,
+      "min": 256,
+      "max": 2048
+    },
+    "seed": {
+      "nodeId": "120",
+      "field": "inputs.seed",
+      "expectedClass": "KSampler",
+      "entityType": "seed",
+      "label": "Seed"
+    },
+    "outputFilenamePrefix": {
+      "nodeId": "1012",
+      "field": "inputs.filename_prefix",
+      "expectedClass": "SaveImageAnimastorReference",
+      "entityType": "outputFilenamePrefix",
+      "label": "Output Filename Prefix",
+      "default": "image_refs/ref"
+    }
+  }
+}
