@@ -29,6 +29,7 @@ const lazyBook = require('@animastor/vbook-runtime/lazy-book');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const ip = require('@animastor/vbook-runtime/imagined-passports');
 const { validateCharacterFile } = require('@animastor/vbook-runtime/bundle-validator.cjs');
+const { MARK_RULES_VERSION } = require('@animastor/vbook-runtime/appearance-marks.cjs');
 const { configureBooksRoot } = require('@animastor/vbook-runtime/books-root');
 const {
     resolveImaginedPassports, generateVoices, charactersTask, characterPrompt, formatKnownHeroes,
@@ -453,6 +454,7 @@ describe('imagined passports — stage 1 (VBOOK_FORMAT_V4 §4b)', function () {
             const petr = w.read('characters/petr.json');
             expect(petr.passport).to.deep.equal({
                 appearance: 'A lean old man with a white beard.',
+                appearance_rules_version: MARK_RULES_VERSION,
                 clothes: 'A patched sheepskin coat.',
                 video_tokens: ['white beard'],
                 provenance: { appearance: { origin: 'imagined', basis: 'inferred' }, clothes: { origin: 'imagined', basis: 'inferred' }, video_tokens: { origin: 'imagined', basis: 'inferred' } },

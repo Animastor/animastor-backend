@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.4 (2026-12-11, unpublished)
+## 0.10.4 (2026-12-11, published)
 
 Clothes and marks of an analysis passport (animastor-docs `architecture/IMAGE_REFERENCES.md` §11;
 `reports/2026-12-10/image-refs-spike-2.md` §3.2–3.3).
