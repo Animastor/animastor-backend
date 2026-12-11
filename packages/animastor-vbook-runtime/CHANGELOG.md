@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.0 (2026-12-11, unpublished)
+
+Image references of a hero (animastor-docs `architecture/IMAGE_REFERENCES.md` §3, §6.2, §7; stage 1).
+
+- New port `./image-refs.cjs` (also `imageRefs` in the entry point) — the one way to read and write the portrait of a
+  look: `lookAppearance` / `portraitLookOf` (the appearance of a look without a scene, Р10: a look that keeps the
+  base appearance uses the base portrait), `appearanceSha256` (sha256 of the normalised appearance: NFC, collapsed
+  whitespace, final punctuation cut), `getLookImageRef` / `resolveLookImageRef` / `setLookImageRef` (base → the
+  first `image_refs[]` element with `kind: "portrait"`, a look → `looks[].image_ref`), `imageRefProblem` /
+  `normaliseImageRef`, `resolveImageRefFile` (only `refs/images/<hero>/<name>`, no `..`, no absolute path, no
+  backslash or NUL, not another hero's folder), `imageRefState` → `ok | missing | mismatch | outdated`
+  (computed on reading; `outdated` — the file is fine but the look's appearance changed since the portrait was
+  drawn: `appearance_sha256` ≠; an upload without `appearance_sha256` is never outdated).
+- New fields of `imageRef` (§6.2): `origin: "auto"`, `auto_verdict: "approved" | "review"`, `appearance_sha256`
+  (64 hex). Validator and schema `animastor.character/1` accept them (no unknown-key warnings);
+  `normaliseImageRef` keeps them (the lesson of `verification_override` in 0.8.0). A file name with `..` is a
+  schema error in the validator as in the schema.
+- Schema copy in animastor-docs updated, sha256 pin in `character-validator.test.js` follows it.
+- Tests `test/image-refs.test.js` (12).
+
 ## 0.10.4 (2026-12-11, published)
 
 Clothes and marks of an analysis passport (animastor-docs `architecture/IMAGE_REFERENCES.md` §11;

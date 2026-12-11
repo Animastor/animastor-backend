@@ -1194,6 +1194,8 @@ module.exports = {
 
     // mark cleanup of an analysis appearance (also at ./appearance-marks.cjs)
     appearanceMarks: require('./appearance-marks.cjs'),
+    // hero image references (IMAGE_REFERENCES.md §6, 0.11.0) — also at ./image-refs.cjs
+    imageRefs: require('./image-refs.cjs'),
 
     // hero-look resolver (also at ./looks.cjs) — VBOOK_FORMAT_V4 §4a.5
     looks,

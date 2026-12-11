@@ -109,6 +109,7 @@ const TIMEOUT_MS = Object.freeze({
     audio_merge: 10 * 60_000,
     video_merge: 20 * 60_000,
     voice_reference: 15 * 60_000,
+    image_reference: 15 * 60_000,      // 2.2.0 — IMAGE_REFERENCES.md §4.4 (≥ 5 min: cold start ≈ 4 min)
 });
 function defaultTimeoutFor(kind) { return TIMEOUT_MS[kind]; }
 

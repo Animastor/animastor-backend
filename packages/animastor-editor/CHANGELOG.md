@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.0 (2026-12-11, unpublished)
+
+Image references (animastor-docs `architecture/IMAGE_REFERENCES.md` §6.2, §7; stage 1). Needs
+`@animastor/vbook-runtime` ≥ 0.11.0 (until it is published the dependency is `file:../animastor-vbook-runtime`).
+
+- `image_refs[].state` and, new, `looks[].image_ref.state` are computed by the runtime port
+  (`@animastor/vbook-runtime/image-refs.cjs`): `ok | missing | mismatch | outdated`. The file name may carry
+  the look (`base.auto-1-1.png`) — the former local regex took a dotted name for `missing`. `outdated`: the
+  portrait remembers `appearance_sha256` and the look's appearance is another one now (the base portrait —
+  `kind: "portrait"` — is compared with the base appearance, a look's portrait with the look's own).
+- `stripComputed` also drops `looks[].image_ref.state`; never stored.
+- Test: `hero-routes.test.js` — state of a dotted portrait name, mismatch, outdated after a passport edit, the
+  new `imageRef` fields survive a hero PATCH.
+
 ## 0.9.0 (2026-12-07, unpublished)
 
 VBook 5 step 4c (animastor-docs `architecture/VBOOK_FORMAT_V5.md`, решения 20–22; `05-frontend/VBOOK_V5_API.md`).

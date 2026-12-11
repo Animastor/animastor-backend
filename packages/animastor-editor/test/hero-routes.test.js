@@ -72,6 +72,42 @@ describe('@animastor/editor 0.5.0 — hero API (VBOOK_FORMAT_V4 §8.2)', functio
             expect(onDisk.reference.source_timbre_sha256).to.equal(timbreSha);
         });
 
+        it('image refs: state ok | missing | mismatch | outdated for image_refs[] and looks[].image_ref (0.10.0, IMAGE_REFERENCES §6.2, §7)', async () => {
+            const png = Buffer.from('\x89PNG fake portrait');
+            const sha = h.SHA(png);
+            const { appearanceSha256 } = require('@animastor/vbook-runtime/image-refs.cjs');
+            const yura = JSON.parse(fs.readFileSync(t.heroFile(B, 'yura'), 'utf8'));
+            // the file name carries the look (base.auto-1-1.png) — the dot must not make it «missing»
+            yura.image_refs = [{ file: 'refs/images/yura/base.auto-1-1.png', sha256: sha, kind: 'portrait', source: 'generated', locked: true,
+                origin: 'auto', auto_verdict: 'approved', appearance_sha256: appearanceSha256(yura.passport.appearance) }];
+            yura.looks = [{ id: 'beard', label: 'С бородой', fields: { appearance: 'A man with a beard' },
+                image_ref: { file: 'refs/images/yura/beard.m1.png', sha256: sha, kind: 'portrait', locked: true, appearance_sha256: appearanceSha256('A man with a beard') } }];
+            fs.writeFileSync(t.heroFile(B, 'yura'), JSON.stringify(yura, null, 2));
+            const get = async () => (await t.api('GET', `/api/v1/book/${B}`)).body.heroes.find((x) => x.id === 'yura');
+
+            let y = await get();
+            expect(y.image_refs[0].state).to.equal('missing');
+            expect(y.looks[0].image_ref.state).to.equal('missing');
+            const dir = path.join(t.outputDir, `build_${B}`, 'refs', 'images', 'yura');
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'base.auto-1-1.png'), png);
+            fs.writeFileSync(path.join(dir, 'beard.m1.png'), png);
+            y = await get();
+            expect(y.image_refs[0]).to.include({ state: 'ok', origin: 'auto', auto_verdict: 'approved' });
+            expect(y.looks[0].image_ref.state).to.equal('ok');
+            fs.appendFileSync(path.join(dir, 'beard.m1.png'), 'x');
+            expect((await get()).looks[0].image_ref.state).to.equal('mismatch');
+
+            // the base appearance changes → the base portrait is outdated; nothing is regenerated
+            const p = await t.api('PATCH', `/api/v1/book/${B}/heroes/yura`, { fields: { 'passport.appearance': 'A stout old man.' } });
+            expect(p.status).to.equal(200);
+            expect((await get()).image_refs[0].state).to.equal('outdated');
+            const onDisk = t.readHero(B, 'yura');
+            expect(onDisk.image_refs[0]).to.not.have.property('state');
+            expect(onDisk.looks[0].image_ref).to.not.have.property('state');
+            expect(onDisk.image_refs[0]).to.include({ origin: 'auto', auto_verdict: 'approved' });
+        });
+
         it('PUT /book strips the computed fields before saving; a 3.1 body is refused', async () => {
             const book = (await t.api('GET', `/api/v1/book/${B}`)).body;
             const put = await t.api('PUT', `/api/v1/book/${B}`, book);

@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.2.0 (2026-12-11, не опубликован)
+
+Minor: kind `image_reference` — портрет-референс облика героя (animastor-docs `architecture/IMAGE_REFERENCES.md`,
+этап 1, решения владельца Р1–Р19). Миграция `007-image-reference` (только CHECK-ограничения, без данных).
+
+- **Kind `image_reference`:** executor `gpu:image`, слой `image`, **не** ассет сцены (`NON_SCENE_KINDS`, как
+  `voice_reference`): приём не пишет `scene_assets`. Таймаут по умолчанию 15 мин (`TIMEOUT_MS`, ADR §4.4 — не меньше
+  5 мин из-за холодного старта). Результат проверяется как PNG (`validatePng`, тот же порог яркости, что у `iu_image`).
+- **Команда `image_reference`:** `layers` строго `['image']`, `scope = {level: 'book', image: {…}}` (`image` —
+  непрозрачные данные хоста ≤ 16 КиБ, как `scope.voice`); layer-config книги не применяется
+  (`util.REFERENCE_COMMAND_KINDS`). Такая команда планирует только единицы `image_reference`; любая другая команда
+  единицы `image_reference` планировать не может (автопортрет в команде картинок — этап 3).
+- **Переход «серия»:** задача `image_reference` принята **или окончательно провалилась** → каждая активная связанная
+  команда `image_reference` перепланирует свой scope на той же транзакции:
+  `planUnits(book, scope, 'image', {db, kind, afterRef: <hero.look>, afterUnit: <unit_key>})`. Хост возвращает
+  следующего кандидата серии (2-й — только если 1-й не `approved`, Р14) или ничего. Берутся только единицы
+  `image_reference` того же `scene_id`. Ошибка планировщика — событие `error code=image_ref_stage_plan_failed`
+  (SAVEPOINT), приём / провал задачи она не откатывает. Повтор попытки (retry) переходом не считается.
+- Миграция 007 переопределяет `gen_jobs_kind_check`, `gen_jobs_kind_executor_check`, `gen_jobs_layer_kind_check`,
+  `gen_commands_kind_check` с теми же именами (приём 005); идемпотентна.
+- Тесты `test/gen/image-reference.test.js` (10): задача и команда, проверка слоёв и scope, запрет чужих единиц,
+  claim / приём без `scene_assets`, переход серии после приёма и после окончательного провала, ошибка планировщика,
+  невалидный PNG, миграция 007, константы. `default-v2.test.js`: 007 идёт сразу за 006.
+
 ## 2.1.1 (2026-12-06, не опубликован)
 
 Patch: гонка присоединения к auto-задаче голоса (reports/2026-12-06/auto-voice-reference-stage1.md, «Известные

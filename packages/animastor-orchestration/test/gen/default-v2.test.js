@@ -39,7 +39,8 @@ describe('gen v2 — 006-default-v2 (v2 is the default orchestration)', function
 
     it('is registered as the migration after 005', () => {
         const ids = gen.MIGRATIONS.map((m) => m.id);
-        assert.equal(ids[ids.length - 1], '006-default-v2');
+        // 2.2.0: 007-image-reference comes after it (constraints only, no data)
+        assert.equal(ids.indexOf('007-image-reference'), ids.indexOf('006-default-v2') + 1);
         assert.equal(ids.indexOf('006-default-v2'), ids.indexOf('005-voice-reference') + 1);
     });
 
