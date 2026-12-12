@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0 (2026-12-12, unpublished)
+
+Staleness of hero references (animastor-docs `architecture/IMAGE_REFERENCES.md` §7.1).
+
+- New `./reference-freshness.cjs`: `referenceFreshness({source, sourceSha, currentSha})` → `{state: fresh | stale |
+  user_uploaded, warning: reference_passport_changed | null}` — one rule for portraits and voices.
+- `./image-refs.cjs`: `imageRefFreshness`, `imageRefSourceSha` (the stored hash, else the candidate metadata on disk: its
+  hash or the prompt text), `usableLookImageRef` (what generation may take: never a stale portrait), `PORTRAIT_SUFFIX`.
+  `imageRefState` is `outdated` exactly when the portrait is stale — never for an upload.
+- `./voice`: `voiceReferenceFreshness`, `voiceSourceSha256` (narrator: timbre + manner); `isReferenceOutdated(voice,
+  {id, buildDir})` reads the candidate metadata too.
+- Schema `character-1`: only the descriptions of `appearance_sha256` and `source_timbre_sha256`.
+
 ## 0.11.2 (2026-12-12, unpublished)
 
 - `./prompt-lang-lint`: quoted text is skipped in `image.prompt` of a unit too, not only in the prompt of a page

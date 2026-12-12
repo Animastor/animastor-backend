@@ -447,7 +447,60 @@ describe('image references — the service (content folder, no PG)', () => {
         expect(svc.referenceOf(book, 'yura', 'base').state).to.equal('missing');
     });
 
-    it('upload: a ready candidate u…, source uploaded, NOT checked (verdict review, warning uploaded_not_checked); pinned without appearance_sha256', () => {
+    it('§7.1 staleness: an appearance edit → stale, not used by generation, the file stays; notes / name → fresh; base and look are independent; an old candidate pinned again stays stale', async () => {
+        await made('base', 1, nodeMeta(0.42));
+        await made('beard', 1, nodeMeta(0.42));
+        svc.pinCandidate(book, hero(), 'base', 'm-1-1');
+        svc.pinCandidate(book, hero(), 'beard', 'm-1-1');
+        const of = (look) => svc.referenceOf(book, 'yura', look).freshness;
+        const file = svc.paths.candidateFile(buildId, 'yura', 'base', 'm-1-1');
+        expect(svc.usableReference(book, 'yura', 'base')).to.include({ ref_look: 'base', path: file });
+        Object.assign(hero(), { name: 'Юрий', notes: 'другая заметка' });
+        expect([of('base'), of('beard')]).to.deep.equal(['fresh', 'fresh']);
+
+        hero().passport.appearance = 'Athletic man, short light-blond hair, blue eyes';
+        expect([of('base'), of('beard'), of('coat')]).to.deep.equal(['stale', 'fresh', 'stale']);
+        expect(svc.referenceOf(book, 'yura', 'base').warning).to.equal('reference_passport_changed');
+        expect(svc.usableReference(book, 'yura', 'base')).to.equal(null);
+        expect(svc.usableReference(book, 'yura', 'coat')).to.equal(null);
+        expect(svc.usableReference(book, 'yura', 'beard')).to.include({ ref_look: 'beard' });
+        // the old file is not deleted and stays among the candidates
+        expect(fs.existsSync(file)).to.equal(true);
+        expect(svc.listCandidates(book, 'yura', 'base').map((c) => c.candidate_id)).to.deep.equal(['m-1-1']);
+        // a person pins the old candidate again → still stale
+        port.setLookImageRef(hero(), 'base', null);
+        svc.pinCandidate(book, hero(), 'base', 'm-1-1');
+        expect([of('base'), svc.usableReference(book, 'yura', 'base')]).to.deep.equal(['stale', null]);
+        // «Перегенерировать»: a manual series is allowed without unpinning; its portrait is fresh
+        const [u] = await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'base' }, provider(), { db: fakeDb([]) });
+        expect(u.unit_key).to.equal('m-2-1');
+        const out = svc.paths.candidateFile(buildId, 'yura', 'base', 'm-2-1');
+        fs.writeFileSync(out, picture(30, 96, 128, nodeMeta(0.42)));
+        svc.onCandidatePlaced({ ...u, job_id: crypto.randomUUID(), book_id: 'b1' }, out);
+        svc.pinCandidate(book, hero(), 'base', 'm-2-1');
+        expect(of('base')).to.equal('fresh');
+        expect(svc.usableReference(book, 'yura', 'base').path).to.equal(out);
+        // the edit of a look does not touch the base
+        hero().looks[0].fields.appearance = 'A man with a long grey beard';
+        expect([of('base'), of('beard')]).to.deep.equal(['fresh', 'stale']);
+    });
+
+    it('§7.1 an old pin without appearance_sha256: by the candidate metadata on disk; no text → fresh', async () => {
+        await made('base', 1, nodeMeta(0.42));
+        svc.pinCandidate(book, hero(), 'base', 'm-1-1');
+        delete hero().image_refs[0].appearance_sha256;
+        const json = svc.paths.candidateJson(buildId, 'yura', 'base', 'm-1-1');
+        const meta = JSON.parse(fs.readFileSync(json, 'utf8'));
+        delete meta.appearance_sha256;                                     // only the prompt text is left
+        fs.writeFileSync(json, JSON.stringify(meta));
+        expect(svc.referenceOf(book, 'yura', 'base').freshness).to.equal('fresh');
+        hero().passport.appearance = 'Blond man';
+        expect(svc.referenceOf(book, 'yura', 'base').freshness).to.equal('stale');
+        fs.unlinkSync(json);
+        expect(svc.referenceOf(book, 'yura', 'base').freshness).to.equal('fresh');
+    });
+
+    it('upload: a ready candidate u…, source uploaded, NOT checked (verdict review, warning uploaded_not_checked); never stale, a passport edit → a warning only (§7.1)', () => {
         const c = svc.storeUpload(book, 'yura', 'base', JPEG);
         expect(c).to.include({ status: 'ready', source: 'uploaded', verdict: 'review', check: null, sha256: sha(JPEG) });
         expect(c.candidate_id).to.match(ir.UPLOAD_KEY_RE);
@@ -455,8 +508,11 @@ describe('image references — the service (content folder, no PG)', () => {
         expect(c.warnings).to.deep.equal(['uploaded_not_checked']);
         const r = svc.pinCandidate(book, hero(), 'base', c.candidate_id).reference;
         expect(r).to.include({ source: 'uploaded', kind: 'portrait', locked: true });
-        expect(r).to.not.have.property('appearance_sha256');
-        expect(svc.referenceOf(book, 'yura', 'base').state).to.equal('ok');
+        expect(r.appearance_sha256).to.equal(port.appearanceSha256(hero().passport.appearance));
+        expect(svc.referenceOf(book, 'yura', 'base')).to.include({ state: 'ok', freshness: 'user_uploaded', warning: null });
+        hero().passport.appearance = 'Blond man with blue eyes';
+        expect(svc.referenceOf(book, 'yura', 'base')).to.include({ state: 'ok', freshness: 'user_uploaded', warning: 'reference_passport_changed' });
+        expect(svc.usableReference(book, 'yura', 'base').reference.file).to.equal(c.file);
         expect(() => svc.storeUpload(book, 'yura', 'base', Buffer.from('GIF89a........'))).to.throw().with.property('status', 415);
         expect(() => svc.storeUpload(book, 'yura', 'base', Buffer.alloc(0))).to.throw().with.property('status', 400);
     });

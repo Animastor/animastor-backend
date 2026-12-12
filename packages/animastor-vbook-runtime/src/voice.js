@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const { findHero, isValidHeroId } = require('./heroes.cjs');
 const { CHARACTER_SCHEMA, VOICE_REFERENCE_FILE_RE } = require('./character-validator.cjs');
 const { joinInside, assertInside } = require('./safe-paths');
+const { referenceFreshness, readSidecar } = require('./reference-freshness.cjs');
 
 const NARRATOR_ID = 'narrator';
 const TIMBRE_SOURCES = Object.freeze(['cleaned', 'user', 'analysis']);
@@ -149,17 +150,48 @@ function timbreSha256(timbre) {
 }
 
 /**
- * Was the reference made from another timbre than the one the hero has now?
- * Only a DESIGNED reference (synthesised from the timbre text) that remembers
- * its timbre (source_timbre_sha256, written on pinning since 18.11) can be
- * outdated; an uploaded recording does not come from the timbre text, so it
- * never is (owner's decision 18.11, step 5). Without the hash → false.
- * Nothing is regenerated automatically — the API only reports it.
+ * sha256 of the text a reference of this voice is designed from now: timbre, for the
+ * narrator timbre + manner (voiceDesignDescription). Stored on pinning as
+ * reference.source_timbre_sha256 (for a character it is timbreSha256(timbre)).
+ * @param {{id:string, timbre?:string, manner?:string}} voice
  */
-function isReferenceOutdated(voice) {
+function voiceSourceSha256(voice) {
+    return timbreSha256(voiceDesignDescription({ id: voice.id, timbre: str(voice.timbre), manner: str(voice.manner) }));
+}
+
+/**
+ * fresh | stale | user_uploaded of the voice reference (IMAGE_REFERENCES.md §7.1).
+ * The text it was made from: the candidate metadata on disk (source_sha256 or the
+ * description VoiceDesign got), else source_timbre_sha256. References pinned before
+ * vbook-runtime 0.12.0 keep there the timbre alone, the narrator's too — so without the
+ * metadata a narrator's hash is compared with both texts.
+ * @param {object} voice  the stored voice block or getCharacterVoice()
+ * @param {{id?:string, buildDir?:string|null}} [opts]  id — needed when `voice` has none
+ * @returns {null|{state:string, warning:string|null}} null — no reference
+ */
+function voiceReferenceFreshness(voice, { id, buildDir = null } = {}) {
     const ref = voice && isPlainObject(voice.reference) ? voice.reference : null;
-    if (!ref || ref.source !== 'designed' || typeof ref.source_timbre_sha256 !== 'string') return false;
-    return ref.source_timbre_sha256 !== timbreSha256(voice.timbre);
+    if (!ref) return null;
+    const heroId = id || voice.id || referenceDir(ref);
+    const current = voiceSourceSha256({ id: heroId, timbre: voice.timbre, manner: voice.manner });
+    let meta = null;
+    if (buildDir) {
+        try { meta = readSidecar(resolveReferenceFile(buildDir, ref, heroId), ref.sha256); } catch (_) { meta = null; }
+    }
+    let sourceSha = null;
+    if (meta && typeof meta.source_sha256 === 'string' && SHA256_RE.test(meta.source_sha256)) sourceSha = meta.source_sha256;
+    else if (meta && str(meta.description)) sourceSha = timbreSha256(meta.description);
+    if (sourceSha) return referenceFreshness({ source: ref.source, sourceSha, currentSha: current });
+    return referenceFreshness({ source: ref.source, sourceSha: ref.source_timbre_sha256, currentSha: [current, timbreSha256(voice.timbre)] });
+}
+
+/**
+ * Is the DESIGNED reference stale (voiceReferenceFreshness)? An uploaded recording does
+ * not come from the timbre text, so it never is (owner's decision 18.11, step 5).
+ */
+function isReferenceOutdated(voice, opts = {}) {
+    const ref = voice && isPlainObject(voice.reference) ? voice.reference : null;
+    return !!ref && ref.source === 'designed' && voiceReferenceFreshness(voice, opts).state === 'stale';
 }
 
 /**
@@ -650,5 +682,7 @@ module.exports = {
     resolveReferenceFile,
     referenceState,
     timbreSha256,
+    voiceSourceSha256,
+    voiceReferenceFreshness,
     isReferenceOutdated,
 };

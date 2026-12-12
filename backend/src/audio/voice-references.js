@@ -592,7 +592,11 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
 
     /**
      * Status of the locked reference of a voice:
-     * ok | missing_voice | missing | malformed | unlocked | not_verified | file_missing | sha_mismatch
+     * ok | missing_voice | missing | malformed | stale | unlocked | not_verified | file_missing | sha_mismatch
+     *
+     * stale (IMAGE_REFERENCES.md §7.1) — made from another description than the hero has now:
+     * not used, whoever pinned it; an uploaded sample never is. It goes before the checks of
+     * the file: a stale reference is replaced anyway, its file does not matter.
      *
      * One layer (VBook 4, В9): the port decides whether the reference is
      * verified (isReferenceVerified) and what state its file is in
@@ -607,11 +611,12 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
         if (v.reference_problem) return { status: 'malformed', problem: v.reference_problem };
         const r = v.reference;
         if (!r) return { status: 'missing' };
+        const dir = paths.buildDir(buildIdOf(loadedBook));
+        if (voicePort.voiceReferenceFreshness(v, { buildDir: dir }).state === 'stale') return { status: 'stale', reference: r };
         if (!r.locked) return { status: 'unlocked', reference: r };
         // designed → the automatic check passed; uploaded → passed or confirmed
         // by a person ('user'). One rule, owned by the port (В1).
         if (!voicePort.isReferenceVerified(r)) return { status: 'not_verified', reference: r };
-        const dir = paths.buildDir(buildIdOf(loadedBook));
         const state = voicePort.referenceState(dir, r, voiceId);
         if (state === 'missing') return { status: 'file_missing', reference: r };
         if (state === 'mismatch') return { status: 'sha_mismatch', reference: r };
@@ -733,6 +738,8 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
                 created_at: new Date().toISOString(), upload: { file: up.file, sha256: up.sha256, bytes: up.bytes },
                 // the text said in the sample, typed by the person at upload (HERO_CARD §6)
                 ...(userText ? { ref_text_user: userText } : {}),
+                // the description at this moment: a later edit → warning reference_passport_changed (never stale)
+                source_sha256: voicePort.voiceSourceSha256(voicePort.getCharacterVoice(loadedBook, id) || { id }),
             });
             return units;
         }
@@ -918,6 +925,11 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
             language: c.language || qwenLanguage(loadedBook),
         };
         if (overridden) reference.verification_override = true;
+        // the text it was made from, NOT the current one: an old candidate pinned after an edit
+        // of the voice stays stale (IMAGE_REFERENCES.md §7.1). Unknown — the current text.
+        if (typeof c.source_sha256 === 'string') reference.source_timbre_sha256 = c.source_sha256;
+        else if (typeof c.description === 'string' && c.description.trim()) reference.source_timbre_sha256 = voicePort.timbreSha256(c.description);
+        else reference.source_timbre_sha256 = voicePort.voiceSourceSha256(voicePort.getCharacterVoice(loadedBook, voiceId) || { id: voiceId });
         // AUTO_VOICE_REFERENCE.md: pinned by the backend itself, with the verdict of its check
         if (origin === 'auto') {
             reference.origin = 'auto';
@@ -985,17 +997,16 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
 
     /**
      * What an audio command does about one voice:
-     *   ok     — a usable reference (pinned by a person, or an auto one made from the current timbre)
-     *   auto   — no reference, or an auto reference whose timbre changed since (В1): make one
+     *   ok     — a usable reference (made from the current description, or uploaded by a person)
+     *   auto   — no reference, or a stale one (IMAGE_REFERENCES.md §7.1; В1 — since 2026-12-12 also
+     *            one generated and pinned by a person): make one
      *   broken — a pinned reference that cannot be used (file_missing, sha_mismatch, malformed,
      *            unlocked, not_verified, missing_voice): 409, the card offers «Создать заново» (В6)
      */
     function classifyVoice(loadedBook, voiceId) {
         const st = referenceStatus(loadedBook, voiceId);
-        if (st.status === 'missing') return { kind: 'auto', status: st.status };
+        if (st.status === 'missing' || st.status === 'stale') return { kind: 'auto', status: st.status };
         if (st.status !== 'ok') return { kind: 'broken', status: st.status };
-        const v = voicePort.getCharacterVoice(loadedBook, voiceId);
-        if (st.reference.origin === 'auto' && voicePort.isReferenceOutdated(v)) return { kind: 'auto', status: 'auto_outdated' };
         return { kind: 'ok', status: 'ok' };
     }
 
@@ -1132,17 +1143,17 @@ function createVoiceReferences({ outputDir, log = () => {} } = {}) {
 
     /**
      * Pin an auto candidate through the hero store (point write of the hero, like the
-     * pin route). A reference pinned by a person in the meantime wins: nothing is written.
+     * pin route). A usable reference pinned by a person in the meantime wins: nothing is
+     * written; a stale one is replaced (its file stays among the candidates).
      * @returns {{pinned:boolean, reason?:string, reference?:object}}
      */
     function pinAuto(loadedBook, heroStore, voiceId, candId) {
         let out = { pinned: false, reason: 'hero_not_found' };
         heroStore.update(voiceId, (hero) => {
             const cur = hero.voice && hero.voice.reference;
-            if (cur && cur.origin !== 'auto') { out = { pinned: false, reason: 'pinned_by_person' }; return hero; }
             const one = { manifest: loadedBook.manifest, book: loadedBook.book, heroes: [hero] };
+            if (cur && cur.origin !== 'auto' && referenceStatus(one, voiceId).status !== 'stale') { out = { pinned: false, reason: 'pinned_by_person' }; return hero; }
             selectCandidate(one, voiceId, candId, { origin: 'auto' });
-            hero.voice.reference.source_timbre_sha256 = voicePort.timbreSha256(hero.voice.timbre);
             out = { pinned: true, reference: hero.voice.reference };
             return hero;
         });

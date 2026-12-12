@@ -343,7 +343,7 @@
         },
         "source_timbre_sha256": {
           "$ref": "#/$defs/sha256",
-          "description": "sha256 текста voice.timbre (UTF-8, без пробелов по краям) в момент закрепления. API отдаёт voice.reference_outdated = true, когда текущий timbre даёт другой хэш (решение владельца 18.11)."
+          "description": "sha256 текста, по которому создан референс: voice.timbre, у диктора — timbre + manner (UTF-8, без пробелов по краям); до vbook-runtime 0.12.0 — только timbre. Другой текст сейчас → референс устарел (stale, генерация его не берёт); у загруженного образца — только предупреждение reference_passport_changed."
         }
       },
       "description": "Закреплённый референс голоса. Поля и проверки — те же, что у порта @animastor/vbook-runtime/voice (решение владельца 14.11, В1): файл только .wav; обязательны file, sha256, ref_text, source, locked; verification обязательна для source=designed (passed | failed), для uploaded допустима и может быть user — транскрипт подтвердил человек.",
@@ -542,7 +542,7 @@
         },
         "appearance_sha256": {
           "$ref": "#/$defs/sha256",
-          "description": "sha256 нормализованного appearance облика, по которому нарисован портрет; другой appearance сейчас → state outdated."
+          "description": "sha256 нормализованного appearance облика, по которому сделан портрет (у загруженного — на момент загрузки); другой appearance сейчас → stale (state outdated), у загруженного — только предупреждение reference_passport_changed."
         }
       },
       "additionalProperties": true
