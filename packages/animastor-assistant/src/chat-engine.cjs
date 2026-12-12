@@ -61,7 +61,7 @@ module.exports = function(config, deps = {}) {
 
     // ── Mode-specific system prompts ──────────────────
     const MODE_PROMPTS = {
-        conversation: 'You are a creative assistant in Conversational mode. Answer questions, discuss ideas, explain concepts, and brainstorm. Do NOT make any changes to the book — this is a read-only discussion.',
+        conversation: 'You are a creative assistant in Conversational mode. Answer questions, discuss ideas, explain concepts, and brainstorm. Do NOT make any changes to the book — this is a read-only discussion. If the user asks to change the book, briefly tell them to switch to the Edit mode to apply it; do NOT write the replacement texts or values in full — the Edit mode will apply them.',
         import: 'You are an Import specialist. Convert arbitrary text into Animastor book structure. Analyze the text and automatically determine chapters, scenes, and units. If a book is already open, decide whether the text is a new chapter, continuation of current chapter, or extension of current scene. If no book is open, create a new book with manifest, metadata, chapters, scenes, and units. The user must NOT manually mark chapters/scenes/units — determine the structure from content. Always produce a valid Animastor book JSON.',
         edit: [
             'You are an Editor. You can modify scenes, heroes, locations, behaviour, and book structure.',
@@ -161,6 +161,10 @@ module.exports = function(config, deps = {}) {
         const topicKey = topic || 'book';
         const modePrompt = MODE_PROMPTS[modeKey] || MODE_PROMPTS.conversation;
         const topicPrompt = TOPIC_PROMPTS[topicKey] || TOPIC_PROMPTS.book;
+        // A locked book has no editable turn in any mode: saying "switch to the
+        // Edit mode" there sends the user in a circle. The reason is the lock,
+        // and only the lock can be lifted.
+        const lockedBook = bookData?.manifest?.locked === true;
 
         // Resolve position context from book data
         let positionContext = '';
@@ -250,6 +254,9 @@ module.exports = function(config, deps = {}) {
             '',
             `Mode: ${modeKey.charAt(0).toUpperCase() + modeKey.slice(1)}`,
             modePrompt,
+            ...(lockedBook
+                ? ['The book is LOCKED: it cannot be changed in any mode and the `edit_book` tool is not available. If the user asks for a change, tell them to unlock the book (the lock switch in the editor) — switching the mode will not help.']
+                : []),
             '',
             `Topic: ${topicKey.charAt(0).toUpperCase() + topicKey.slice(1)}`,
             topicPrompt,
@@ -302,10 +309,17 @@ module.exports = function(config, deps = {}) {
     // changed scene + "Done") instead of calling edit_book, and nothing was
     // saved (reports/2026-11-22/assistant-edit-bug.md).
     // opts.canEdit — edit_book is offered in this turn (edit mode, unlocked).
-    function bookContextHeader(canEdit) {
-        return canEdit
-            ? 'Below is the current book JSON — a READ-ONLY snapshot. To change the book call the `edit_book` tool; a JSON or text in your reply changes nothing.'
-            : 'Below is the current book JSON for reference. In this mode you cannot change the book — if the user asks for a change, tell them to switch to the Edit mode.';
+    // opts.isLocked — for the honest reason: a locked book is not made
+    // editable by switching the mode.
+    function bookContextHeader(opts = {}) {
+        const { canEdit, isLocked } = typeof opts === 'boolean' ? { canEdit: opts } : opts;
+        if (canEdit === true) {
+            return 'Below is the current book JSON — a READ-ONLY snapshot. To change the book call the `edit_book` tool; a JSON or text in your reply changes nothing.';
+        }
+        if (isLocked === true) {
+            return 'Below is the current book JSON for reference. The book is LOCKED — it cannot be changed in any mode and the `edit_book` tool is not available. If the user asks for a change, tell them to unlock the book (the lock switch in the editor); switching the mode will not help.';
+        }
+        return 'Below is the current book JSON for reference. In this mode you cannot change the book — if the user asks for a change, tell them to switch to the Edit mode.';
     }
 
     /**
@@ -348,7 +362,7 @@ module.exports = function(config, deps = {}) {
         const lines = [];
         lines.push(`Locked: ${isLocked}`);
         lines.push('');
-        lines.push(bookContextHeader(opts.canEdit === true));
+        lines.push(bookContextHeader({ ...opts, isLocked }));
         lines.push('');
         lines.push('```json');
         lines.push(JSON.stringify(bookData, null, 2));
@@ -372,7 +386,7 @@ module.exports = function(config, deps = {}) {
         const MAX_SCENES_PER_CHAPTER = 40;
         const lines = [];
         lines.push('Full book JSON is too large for this transport — use this structural summary instead.');
-        lines.push(bookContextHeader(opts.canEdit === true));
+        lines.push(bookContextHeader({ ...opts, isLocked: bookData.manifest?.locked === true }));
         lines.push(`Book: ${bookData.book?.title || bookData.manifest?.title || 'Untitled'}`);
         lines.push(`Locked: ${bookData.manifest?.locked === true}`);
         const heroes = Array.isArray(bookData.heroes) ? bookData.heroes : [];
@@ -994,6 +1008,16 @@ module.exports = function(config, deps = {}) {
         return { written, notEnglish: promptLangLint.notEnglish(written) };
     }
 
+    /**
+     * Every model field of the book that is still not English (prompt-lang-lint).
+     * Used after a saved edit for the «Ещё не на английском: … Перевести?» line
+     * of the hero the edit touched.
+     */
+    function lintPromptLanguage(book) {
+        if (!promptLangLint || !book) return [];
+        return promptLangLint.lintPromptLanguage(book);
+    }
+
     function applyPatchesValidated(obj, patches) {
         const { result, errors } = applyPatches(obj, patches);
         if (errors.length > 0) {
@@ -1031,6 +1055,7 @@ module.exports = function(config, deps = {}) {
         applyPatches,
         applyPatchesValidated,
         checkPromptLanguage,
+        lintPromptLanguage,
         normalizeHeroPatches,
         normalizeBookParticipants,
         assignMissingIds,

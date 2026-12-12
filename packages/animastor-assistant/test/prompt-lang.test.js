@@ -152,7 +152,7 @@ describe('PL2: an edit with model fields (cloud model)', () => {
             expect(c.saves).to.equal(1);
             expect(c.yura().passport.appearance).to.equal(EN_APPEARANCE);
             expect(r).to.include({ edit_outcome: 'applied', patches_applied: 1 });
-            expect(r.reply).to.equal('✅ Изменения внесены в книгу: 1.\n\nОписание для моделей генерации записано по-английски (внешность).');
+            expect(r.reply).to.equal('✅ Изменения внесены в книгу: 1.\n\nОписание для моделей генерации записано по-английски (внешность).\n\nЕщё не на английском: одежда. Перевести?');
         });
 
         it(`${route}: Russian twice → refused: nothing saved, the reason in the interface language`, async () => {
@@ -172,7 +172,7 @@ describe('PL2: an edit with model fields (cloud model)', () => {
         let c = contour([answer('', call(appearance(RU_APPEARANCE))), answer('', call(appearance(RU_APPEARANCE)))]);
         expect((await c.chat('сделай', 'en')).reply).to.match(/^⚠️ The book was NOT changed: the fields for the generation models must be in English.*\(appearance\)/);
         c = contour([answer('', call(appearance(EN_APPEARANCE)))]);
-        expect((await c.chat('make', 'en')).reply).to.equal('✅ Changes applied: 1 change(s) to the book.\n\nThe description for the generation models was written in English (appearance).');
+        expect((await c.chat('make', 'en')).reply).to.equal('✅ Changes applied: 1 change(s) to the book.\n\nThe description for the generation models was written in English (appearance).\n\nStill not in English: clothes. Translate?');
     });
 
     it('English at once (with diacritics) → no retry; the line follows the text of the model', async () => {
@@ -218,7 +218,7 @@ describe('PL2: an edit with model fields (cloud model)', () => {
         expect(r.edit_outcome).to.equal('applied');
     });
 
-    it('fields in the language of the book are free; no line about the models', async () => {
+    it('fields in the language of the book are free; no written-in-English line, the old Russian clothes are named', async () => {
         const c = contour([answer('', call(
             { op: 'replace', path: '/heroes/yura/name', value: 'Юрий' },
             { op: 'add', path: '/heroes/yura/notes', value: 'Заметка' },
@@ -226,7 +226,7 @@ describe('PL2: an edit with model fields (cloud model)', () => {
             { op: 'replace', path: '/chapters/0/scenes/0/units/0/text', value: 'Новый текст' },
         ))]);
         const r = await c.chat('измени', 'ru');
-        expect(r.reply).to.equal('✅ Изменения внесены в книгу: 4.');
+        expect(r.reply).to.equal('✅ Изменения внесены в книгу: 4.\n\nЕщё не на английском: одежда. Перевести?');
         expect(c.requests).to.have.length(1); // the old Russian clothes of yura do not block either
     });
 
