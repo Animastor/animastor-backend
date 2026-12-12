@@ -1,6 +1,6 @@
 {
     "name": "@animastor/vbook-runtime",
-    "version": "0.11.2",
+    "version": "0.12.0",
     "description": "VBook Runtime — canonical VBook 5 book model: pages (cover, part title and epigraph, chapter title), real chapters and scenes, playback order and labels; one file per hero (characters/<id>.json), atomic hero store, bundle import/export by whitelist, draft/import lifecycle, bootstrap windows by segment_index, validation, canonical id grammar and path layout. Owns bundle/book canonical state; the host owns the filesystem root (booksRoot), snapshots, deletion orchestration and Redis/PG/GPU Hub.",
     "main": "src/index.js",
     "exports": {
@@ -20,6 +20,7 @@
         "./stemmer": "./src/stemmer.cjs",
         "./voice": "./src/voice.js",
         "./image-refs.cjs": "./src/image-refs.cjs",
+        "./reference-freshness.cjs": "./src/reference-freshness.cjs",
         "./appearance-marks.cjs": "./src/appearance-marks.cjs",
         "./books-root": "./src/books-root.js",
         "./safe-paths": "./src/safe-paths.js",

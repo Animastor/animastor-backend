@@ -8,6 +8,7 @@
 //   GET    /image-refs/candidates?look=        → {candidates:[{name, candidate_id, status, source, file, sha256,
 //                                                 verdict, problems, warnings, score, check, width, height, seed,
 //                                                 pinned, origin, auto, …}], pending, reference, reference_state,
+//                                                 reference_freshness, reference_warning,
 //                                                 ref_look, episodic, series: {in_window, per_day}}
 //   POST   /image-refs/candidates              {look, client_action:{action_id}} — a manual series (command
 //                                                 kind=image_reference): m-<s>-1, then m-<s>-2 only when the
@@ -227,6 +228,9 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
                 ref_look: info.ref_look || cur.ref_look || null,
                 reference: cur.reference,
                 reference_state: cur.state,
+                // §7.1: fresh | stale | user_uploaded; warning reference_passport_changed | null
+                reference_freshness: cur.freshness,
+                reference_warning: cur.warning,
                 reference_origin: cur.reference && cur.reference.origin === 'auto' ? 'auto' : null,
                 reference_auto_verdict: cur.reference && cur.reference.origin === 'auto' ? cur.reference.auto_verdict || null : null,
                 reference_broken: BROKEN_STATES.includes(cur.state),
@@ -413,10 +417,16 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
                     e.kind = fields.kind;
                     if (fields.kind === 'portrait') {
                         // THE base portrait is the first portrait (runtime basePortraitIndex): move it first,
-                        // the former base portrait becomes «other». It was not drawn from the appearance.
+                        // the former base portrait becomes «other». An own picture becomes a
+                        // portrait now: it remembers the appearance of this moment (§7.1).
                         for (const r of list) if (r !== e && r.kind === 'portrait') r.kind = 'other';
                         list.splice(i, 1);
                         list.unshift(e);
+                        if (e.source === 'uploaded' && !e.appearance_sha256) {
+                            const a = imageRefsPort.lookAppearance(h, 'base');
+                            const sha = a && imageRefsPort.appearanceSha256(a.appearance);
+                            if (sha) e.appearance_sha256 = sha;
+                        }
                     }
                 }
                 h.image_refs = list;

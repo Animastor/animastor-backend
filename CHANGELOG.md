@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-12 — устаревание референсов героя (ветка `feat/hero-reference-staleness`)
+
+Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §7.1; отчёт — `reports/2026-12-12/hero-reference-staleness.md`.
+
+- Состояние референса `fresh | stale | user_uploaded` — одна функция `referenceFreshness` (`@animastor/vbook-runtime` 0.12.0).
+- Голос: статус `stale` в `referenceStatus`; `classifyVoice` → `auto` (раньше только у `origin: auto`), `referenceInput` /
+  `requireReferences` его отказывают, `pinAuto` заменяет. `selectCandidate` пишет `source_timbre_sha256` от текста
+  кандидата, не от текущего тембра; загруженный образец помнит текст на момент загрузки (`source_sha256`).
+- Портреты: `usableReference` — единственный отбор для генерации; загруженный портрет получает `appearance_sha256`.
+- Списки кандидатов: `reference_freshness`, `reference_warning`.
+- **До публикации** `vbook-runtime` 0.12.0 и `editor` 0.11.0 зависимости backend — `file:../packages/…`: образ с ними
+  не запустится, а `tests/packages-published.test.js` падает. После публикации — вернуть `^0.12.0` / `^0.11.0` и обновить lock.
+
 ## 2026-12-12 — выпуск: `@animastor/assistant` 0.7.2 из реестра, пин backend
 
 - `@animastor/assistant` 0.7.2 опубликован владельцем. `backend/package.json`: `assistant` `^0.7.2`;

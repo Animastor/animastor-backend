@@ -716,14 +716,19 @@ describe('voice references — auto reference (AUTO_VOICE_REFERENCE.md)', () => 
     });
     afterEach(() => { fs.rmSync(out, { recursive: true, force: true }); });
 
-    it('classifyVoice: missing → auto; a person\'s outdated reference stays ok; an outdated AUTO one → auto; unusable → broken', () => {
+    it('classifyVoice: missing → auto; a stale reference → auto, whoever pinned it (§7.1); an uploaded one stays ok; unusable → broken', () => {
         expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'missing' });
         const ref = lockReference(book, out, 'narrator');
         const v = voiceOf(book, 'narrator');
         v.reference.source_timbre_sha256 = require('@animastor/vbook-runtime/voice').timbreSha256('Old timbre.');
-        expect(svc.classifyVoice(book, 'narrator').kind).to.equal('ok');              // pinned by a person: never replaced
+        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'stale' });
+        expect(() => svc.referenceInput(book, 'narrator')).to.throw().with.property('code', 'voice_reference_required');
         v.reference.origin = 'auto';
-        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'auto_outdated' });   // В1
+        expect(svc.classifyVoice(book, 'narrator')).to.deep.equal({ kind: 'auto', status: 'stale' });   // В1
+        delete v.reference.origin;
+        v.reference.source = 'uploaded';
+        expect(svc.classifyVoice(book, 'narrator').kind).to.equal('ok');              // a person's file is always used
+        v.reference.source = 'designed';
         v.reference.source_timbre_sha256 = require('@animastor/vbook-runtime/voice').timbreSha256(v.timbre);
         expect(svc.classifyVoice(book, 'narrator').kind).to.equal('ok');
         fs.appendFileSync(ref.path, Buffer.from([1]));
@@ -809,10 +814,33 @@ describe('voice references — auto reference (AUTO_VOICE_REFERENCE.md)', () => 
         const r = svc.pinAuto(book, store, 'narrator', 'auto-1-1');
         expect(r.pinned).to.equal(true);
         expect(voiceOf(book, 'narrator').reference).to.include({ candidate_id: 'auto-1-1', origin: 'auto', verdict: 'review', verification: 'passed', locked: true });
-        expect(voiceOf(book, 'narrator').reference.source_timbre_sha256).to.equal(require('@animastor/vbook-runtime/voice').timbreSha256('Calm.'));
+        expect(voiceOf(book, 'narrator').reference.source_timbre_sha256).to.equal(require('@animastor/vbook-runtime/voice').timbreSha256('Calm. Slow.'));
         lockReference(book, out, 'narrator', { candidateId: 'cmanual' });
         expect(svc.pinAuto(book, store, 'narrator', 'auto-1-1')).to.deep.equal({ pinned: false, reason: 'pinned_by_person' });
         expect(voiceOf(book, 'narrator').reference.candidate_id).to.equal('cmanual');
+        // the timbre was edited after a person pinned it: stale → the auto candidate takes its place, the file stays
+        voiceOf(book, 'narrator').reference.source_timbre_sha256 = vr.sha256(Buffer.from('Old timbre.'));
+        expect(svc.pinAuto(book, store, 'narrator', 'auto-1-1').pinned).to.equal(true);
+        expect(voiceOf(book, 'narrator').reference.candidate_id).to.equal('auto-1-1');
+        expect(fs.existsSync(path.join(dir, 'cmanual.wav'))).to.equal(true);
+    });
+
+    it('selectCandidate remembers the text the candidate was MADE from: an old one pinned after a timbre edit stays stale (§7.1)', () => {
+        const dir = path.join(out, 'build_b', 'voices', 'narrator');
+        fs.mkdirSync(dir, { recursive: true });
+        const wav = toneWav(5);
+        fs.writeFileSync(path.join(dir, 'cold1.wav'), wav);
+        fs.writeFileSync(path.join(dir, 'cold1.json'), JSON.stringify({
+            candidate_id: 'cold1', status: 'ready', source: 'designed', verification: 'passed', verdict: 'approved', sha256: vr.sha256(wav),
+            description: 'Calm. Slow.', ref_text: 'Фраза.', model: 'm', seed: 7, language: 'Russian', comparison_policy_version: vr.COMPARISON_POLICY_VERSION,
+        }));
+        svc.selectCandidate(book, 'narrator', 'cold1');
+        expect(svc.referenceStatus(book, 'narrator').status).to.equal('ok');
+        voiceOf(book, 'narrator').manner = 'Fast.';                                   // the narrator: timbre + manner
+        expect(svc.referenceStatus(book, 'narrator').status).to.equal('stale');
+        delete voiceOf(book, 'narrator').reference;
+        svc.selectCandidate(book, 'narrator', 'cold1');
+        expect(svc.referenceStatus(book, 'narrator').status).to.equal('stale');
     });
 
     it('progress: voices_preparing lists the live auto voices of an audio command (narrator without a name)', () => {

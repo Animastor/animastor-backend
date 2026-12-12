@@ -40,7 +40,7 @@ const { joinInside } = require('@animastor/vbook-runtime/safe-paths');
 const IMAGE_REFS_CHAPTER = '_image_refs';          // gen_jobs.chapter_id of image_reference jobs
 const WORKFLOW_NAME = 'img-qwen-image-portrait';    // ADR §2.2, §3.2 (Р16): Qwen-Image 2512 txt2img
 const PORTRAIT_MODEL = 'qwen-image-2512-Q4_K_M';
-const PORTRAIT_SUFFIX = 'close-up portrait, head and shoulders, face fills the frame, neutral grey background, soft even light';
+const { PORTRAIT_SUFFIX } = imageRefs;              // §3.1 — owned by the runtime port (it also reads old prompts back)
 const PORTRAIT_NEGATIVE = 'blurry, low quality, artifacts';
 const PORTRAIT_WIDTH = 768;
 const PORTRAIT_HEIGHT = 1024;
@@ -318,12 +318,28 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
      */
     function referenceOf(loadedBook, heroId, lookId = 'base') {
         const hero = findHero(loadedBook, heroId);
-        if (!hero) return { reference: null, ref_look: null, state: null };
+        if (!hero) return { reference: null, ref_look: null, state: null, freshness: null, warning: null };
         const r = imageRefs.resolveLookImageRef(hero, lookId);
-        if (!r) return { reference: null, ref_look: null, state: null };
+        if (!r) return { reference: null, ref_look: null, state: null, freshness: null, warning: null };
         const a = imageRefs.lookAppearance(hero, r.ref_look);
         const state = imageRefs.imageRefState(paths.buildDir(buildIdOf(loadedBook)), r.ref, heroId, a ? { appearance: a.appearance } : {});
-        return { reference: r.ref, ref_look: r.ref_look, state };
+        const f = imageRefs.imageRefFreshness(paths.buildDir(buildIdOf(loadedBook)), r.ref, heroId, a ? a.appearance : null);
+        return { reference: r.ref, ref_look: r.ref_look, state, freshness: f.state, warning: f.warning };
+    }
+
+    /**
+     * THE portrait generation may take for a look (§7.1), or null — the hero is a hero
+     * without a reference: a stale portrait is not used, an uploaded one always is. The
+     * frames of stage 2 and the auto series of stage 3 choose ONLY here.
+     * @returns {null|{reference:object, ref_look:string, path:string}}
+     */
+    function usableReference(loadedBook, heroId, lookId = 'base') {
+        const hero = findHero(loadedBook, heroId);
+        if (!hero) return null;
+        const dir = paths.buildDir(buildIdOf(loadedBook));
+        const r = imageRefs.usableLookImageRef(dir, hero, lookId);
+        if (!r || imageRefs.imageRefFileState(dir, r.ref, heroId) !== 'ok') return null;
+        return { reference: r.ref, ref_look: r.ref_look, path: imageRefs.resolveImageRefFile(dir, r.ref, heroId) };
     }
 
     // ── candidates on disk ──
@@ -627,11 +643,13 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
             file: paths.relative(heroId, paths.candidateName(lookId, candId, ext)),
             sha256: c.sha256, kind: 'portrait', source: c.source === 'uploaded' ? 'uploaded' : 'generated', locked: true,
         };
+        // the appearance it was made from, NOT the current one: an old candidate pinned after
+        // a passport edit stays stale (§7.1). An upload that remembers nothing — the current.
+        if (typeof c.appearance_sha256 === 'string') reference.appearance_sha256 = c.appearance_sha256;
+        else if (c.source === 'uploaded' && info.appearance_sha256) reference.appearance_sha256 = info.appearance_sha256;
         if (c.source !== 'uploaded') {
             if (typeof c.model === 'string') reference.model = c.model;
             if (Number.isSafeInteger(c.seed)) reference.seed = c.seed;
-            // the appearance it was drawn from: a later edit makes it «outdated» (§7)
-            if (typeof c.appearance_sha256 === 'string') reference.appearance_sha256 = c.appearance_sha256;
         }
         if (origin === 'auto') {
             reference.origin = 'auto';
@@ -676,13 +694,11 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
     function storeUpload(loadedBook, heroId, lookId, buf) {
         const buildId = buildIdOf(loadedBook);
         if (!findHero(loadedBook, heroId)) throw new ImageReferenceError('hero_not_found', 404, `hero ${heroId} not found`);
-        if (lookId !== 'base') {
-            const info = lookInfo(loadedBook, heroId, lookId);
-            if (!info.episodic && info.ref_look !== lookId) {
-                throw new ImageReferenceError('image_reference_uses_base', 409,
-                    `look ${lookId} keeps the base appearance — upload the base portrait instead`,
-                    { character_id: heroId, look: lookId, ref_look: info.ref_look });
-            }
+        const info = lookInfo(loadedBook, heroId, lookId);
+        if (lookId !== 'base' && !info.episodic && info.ref_look !== lookId) {
+            throw new ImageReferenceError('image_reference_uses_base', 409,
+                `look ${lookId} keeps the base appearance — upload the base portrait instead`,
+                { character_id: heroId, look: lookId, ref_look: info.ref_look });
         }
         const ext = checkUpload(buf);
         const candId = newUploadId();
@@ -695,6 +711,8 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
             status: 'ready', source: 'uploaded', origin: null,
             file: paths.relative(heroId, paths.candidateName(lookId, candId, ext)), sha256: sha256(buf), bytes: buf.length,
             width: size ? size.width : null, height: size ? size.height : null,
+            // the appearance at this moment: a later edit → warning reference_passport_changed (never stale)
+            ...(info.appearance_sha256 ? { appearance_sha256: info.appearance_sha256 } : {}),
             check: null, verdict: 'review', problems: [], warnings: ['uploaded_not_checked'], score: null, verdict_policy: VERDICT_POLICY_VERSION,
             created_at: new Date().toISOString(),
         });
@@ -752,6 +770,7 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
         buildIdOf,
         lookInfo,
         referenceOf,
+        usableReference,
         listCandidates,
         readCandidate,
         seriesState,

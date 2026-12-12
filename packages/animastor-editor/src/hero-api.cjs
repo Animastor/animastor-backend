@@ -2,7 +2,7 @@
 // @animastor/editor — hero API helpers (VBOOK_FORMAT_V4 §8.2)
 // ======================================================
 // Pure functions behind the hero routes: computed fields of a hero in the API
-// (rev, voice.reference_state, voice.reference_outdated, image_refs[].state),
+// (rev, voice.reference_state, voice.reference_freshness, image_refs[].state …),
 // the PATCH white list, looks and rules. No HTTP, no host: the routes call
 // these and write through the hero store of the editor model.
 
@@ -51,6 +51,13 @@ function legacyBodyKeys(body) {
 }
 
 // ── computed fields ──────────────────────────────────────────────────────
+function stripRefComputed(ref) {
+    if (!isPlainObject(ref)) return;
+    delete ref.state;
+    delete ref.freshness;
+    delete ref.warning;
+}
+
 /** A hero as stored: the computed API fields removed (they are never written). */
 function stripComputed(hero) {
     if (!isPlainObject(hero)) return hero;
@@ -59,12 +66,14 @@ function stripComputed(hero) {
     if (isPlainObject(out.voice)) {
         delete out.voice.reference_state;
         delete out.voice.reference_outdated;
+        delete out.voice.reference_freshness;
+        delete out.voice.reference_warning;
     }
     if (Array.isArray(out.image_refs)) {
-        for (const ref of out.image_refs) if (isPlainObject(ref)) delete ref.state;
+        for (const ref of out.image_refs) stripRefComputed(ref);
     }
     if (Array.isArray(out.looks)) {
-        for (const look of out.looks) if (isPlainObject(look) && isPlainObject(look.image_ref)) delete look.image_ref.state;
+        for (const look of out.looks) if (isPlainObject(look)) stripRefComputed(look.image_ref);
     }
     return out;
 }
@@ -91,8 +100,11 @@ function imageRefState(buildDir, ref, heroId, appearance) {
  * (VBOOK_FORMAT_V4 §8.2) — `rev`; `voice.reference_state` (ok | missing |
  * mismatch) and `voice.reference_outdated` when there is a reference;
  * `image_refs[].state` and `looks[].image_ref.state` (ok | missing | mismatch |
- * outdated, 0.10.0). `buildDir` = <output>/<build_id>, null when unknown
- * (then every file state is `missing`).
+ * outdated, 0.10.0). Since 0.11.0 every portrait (`image_refs[]` of kind portrait,
+ * `looks[].image_ref`) also has `freshness` (fresh | stale | user_uploaded) and `warning`
+ * (reference_passport_changed | null), the voice — `reference_freshness` and
+ * `reference_warning` (IMAGE_REFERENCES.md §7.1). `buildDir` = <output>/<build_id>, null
+ * when unknown (then every file state is `missing`).
  */
 function enrichHero(hero, buildDir) {
     const stored = stripComputed(hero);
@@ -102,7 +114,10 @@ function enrichHero(hero, buildDir) {
         out.voice.reference_state = buildDir
             ? voicePort.referenceState(buildDir, out.voice.reference, out.id)
             : 'missing';
-        out.voice.reference_outdated = voicePort.isReferenceOutdated(out.voice);
+        const voiceOpts = { id: out.id, buildDir };
+        out.voice.reference_outdated = voicePort.isReferenceOutdated(out.voice, voiceOpts);
+        const f = voicePort.voiceReferenceFreshness(out.voice, voiceOpts);
+        if (f) { out.voice.reference_freshness = f.state; out.voice.reference_warning = f.warning; }
     }
     // the base portrait (kind portrait) is compared with the base appearance, a look's
     // portrait with the look's own; other pictures carry no appearance_sha256
@@ -110,16 +125,23 @@ function enrichHero(hero, buildDir) {
         const a = imageRefsPort.lookAppearance(out, lookId);
         return a ? a.appearance : undefined;
     };
+    const enrichPortrait = (ref, lookId) => {
+        const appearance = appearanceOf(lookId);
+        ref.state = imageRefState(buildDir, ref, out.id, appearance);
+        const f = imageRefsPort.imageRefFreshness(buildDir, ref, out.id, appearance);
+        ref.freshness = f.state;
+        ref.warning = f.warning;
+    };
     if (Array.isArray(out.image_refs)) {
         for (const ref of out.image_refs) {
-            if (isPlainObject(ref)) ref.state = imageRefState(buildDir, ref, out.id, ref.kind === 'portrait' ? appearanceOf('base') : undefined);
+            if (!isPlainObject(ref)) continue;
+            if (ref.kind === 'portrait') enrichPortrait(ref, 'base');
+            else ref.state = imageRefState(buildDir, ref, out.id);
         }
     }
     if (Array.isArray(out.looks)) {
         for (const look of out.looks) {
-            if (isPlainObject(look) && isPlainObject(look.image_ref)) {
-                look.image_ref.state = imageRefState(buildDir, look.image_ref, out.id, appearanceOf(look.id));
-            }
+            if (isPlainObject(look) && isPlainObject(look.image_ref)) enrichPortrait(look.image_ref, look.id);
         }
     }
     return out;

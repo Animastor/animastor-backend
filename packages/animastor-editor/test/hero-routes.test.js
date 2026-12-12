@@ -65,10 +65,10 @@ describe('@animastor/editor 0.5.0 — hero API (VBOOK_FORMAT_V4 §8.2)', functio
             // owner's decision 18.11: a different timbre → reference_outdated, nothing regenerated
             const p = await t.api('PATCH', `/api/v1/book/${B}/heroes/yura`, { fields: { 'voice.timbre': 'Husky tenor.' } });
             expect(p.status).to.equal(200);
-            expect((await get()).reference_outdated).to.equal(true);
+            expect(await get()).to.include({ reference_outdated: true, reference_freshness: 'stale', reference_warning: 'reference_passport_changed' });
             const onDisk = t.readHero(B, 'yura').voice;
             expect(onDisk).to.not.have.property('reference_state');
-            expect(onDisk).to.not.have.property('reference_outdated');
+            for (const k of ['reference_outdated', 'reference_freshness', 'reference_warning']) expect(onDisk).to.not.have.property(k);
             expect(onDisk.reference.source_timbre_sha256).to.equal(timbreSha);
         });
 
@@ -95,14 +95,24 @@ describe('@animastor/editor 0.5.0 — hero API (VBOOK_FORMAT_V4 §8.2)', functio
             y = await get();
             expect(y.image_refs[0]).to.include({ state: 'ok', origin: 'auto', auto_verdict: 'approved' });
             expect(y.looks[0].image_ref.state).to.equal('ok');
+            expect(y.image_refs[0]).to.include({ freshness: 'fresh', warning: null });
+            expect(y.looks[0].image_ref).to.include({ freshness: 'fresh', warning: null });
             fs.appendFileSync(path.join(dir, 'beard.m1.png'), 'x');
             expect((await get()).looks[0].image_ref.state).to.equal('mismatch');
 
             // the base appearance changes → the base portrait is outdated; nothing is regenerated
             const p = await t.api('PATCH', `/api/v1/book/${B}/heroes/yura`, { fields: { 'passport.appearance': 'A stout old man.' } });
             expect(p.status).to.equal(200);
-            expect((await get()).image_refs[0].state).to.equal('outdated');
+            y = await get();
+            expect(y.image_refs[0]).to.include({ state: 'outdated', freshness: 'stale', warning: 'reference_passport_changed' });
+            expect(y.looks[0].image_ref.freshness).to.equal('fresh');          // a look has its own appearance
+            // name / notes do not touch a reference; a full save with the computed fields does not store them
+            const back = await t.api('PATCH', `/api/v1/book/${B}/heroes/yura`, { fields: { 'passport.appearance': yura.passport.appearance, name: 'Юрий Новый', notes: 'Заметка' } });
+            expect(back.status, JSON.stringify(back.body)).to.equal(200);
+            y = await get();
+            expect(y.image_refs[0]).to.include({ state: 'ok', freshness: 'fresh' });
             const onDisk = t.readHero(B, 'yura');
+            for (const k of ['freshness', 'warning']) { expect(onDisk.image_refs[0]).to.not.have.property(k); expect(onDisk.looks[0].image_ref).to.not.have.property(k); }
             expect(onDisk.image_refs[0]).to.not.have.property('state');
             expect(onDisk.looks[0].image_ref).to.not.have.property('state');
             expect(onDisk.image_refs[0]).to.include({ origin: 'auto', auto_verdict: 'approved' });

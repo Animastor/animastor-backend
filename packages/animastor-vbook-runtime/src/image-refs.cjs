@@ -11,7 +11,8 @@
 //   origin "auto"        — pinned by the backend itself (stage 3); a person's pin has none
 //   auto_verdict         — the verdict it was auto-pinned with: approved | review
 //   appearance_sha256    — sha256 of the normalised `appearance` the portrait was drawn
-//                          from (Р10: the key «same face»; §7: outdated after an edit)
+//                          from (Р10: the key «same face»; §7.1: stale after an edit); of an
+//                          upload — the appearance at the moment it was uploaded / pinned
 //
 // The picture itself is content, not part of the .vbook: it lives in
 // build_<book_id>/refs/images/<hero id>/. resolveImageRefFile is the only way a
@@ -25,6 +26,7 @@ const crypto = require('crypto');
 const { isValidHeroId } = require('./heroes.cjs');
 const { IMAGE_REF_FILE_RE } = require('./character-validator.cjs');
 const { joinInside, assertInside } = require('./safe-paths');
+const { referenceFreshness, readSidecar } = require('./reference-freshness.cjs');
 
 const BASE_LOOK_ID = 'base';
 const IMAGE_REF_KINDS = Object.freeze(['portrait', 'full_body', 'other']);
@@ -33,6 +35,8 @@ const IMAGE_REF_ORIGINS = Object.freeze(['auto']);
 const IMAGE_REF_AUTO_VERDICTS = Object.freeze(['approved', 'review']);
 const IMAGE_REF_STATES = Object.freeze(['ok', 'missing', 'mismatch', 'outdated']);
 const SHA256_RE = /^[0-9a-f]{64}$/;
+/** what follows the appearance in the portrait prompt (§3.1) — also cut off to get the appearance back */
+const PORTRAIT_SUFFIX = 'close-up portrait, head and shoulders, face fills the frame, neutral grey background, soft even light';
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -262,14 +266,61 @@ function imageRefFileState(buildDir, ref, heroId) {
 }
 
 /**
+ * Hash of the appearance a portrait was made from: the one it remembers, else (an old
+ * reference) from the candidate metadata on disk — its hash, or the text of its prompt.
+ * null — nothing is known.
+ */
+function imageRefSourceSha(buildDir, ref, heroId) {
+    if (!isPlainObject(ref)) return null;
+    if (typeof ref.appearance_sha256 === 'string' && SHA256_RE.test(ref.appearance_sha256)) return ref.appearance_sha256;
+    if (!buildDir) return null;
+    let meta = null;
+    try { meta = readSidecar(resolveImageRefFile(buildDir, ref, heroId), ref.sha256); } catch (_) { return null; }
+    if (!meta) return null;
+    if (typeof meta.appearance_sha256 === 'string' && SHA256_RE.test(meta.appearance_sha256)) return meta.appearance_sha256;
+    const tail = `, ${PORTRAIT_SUFFIX}`;
+    const prompt = str(meta.prompt);
+    return prompt.endsWith(tail) ? appearanceSha256(prompt.slice(0, -tail.length)) : null;
+}
+
+/**
+ * fresh | stale | user_uploaded of a portrait (§7.1) against the CURRENT appearance text
+ * of the look it belongs to. The clothes are not compared: they are not in the prompt.
+ */
+function imageRefFreshness(buildDir, ref, heroId, appearance) {
+    return referenceFreshness({
+        source: ref && ref.source,
+        sourceSha: imageRefSourceSha(buildDir, ref, heroId),
+        currentSha: appearanceSha256(appearance),
+    });
+}
+
+/**
+ * The portrait generation may use for a look: as resolveLookImageRef, but a stale one
+ * does not exist — a look back on the base appearance then takes the base portrait (Р10).
+ * The file itself is not checked (imageRefFileState).
+ * @returns {null|{ref:object, ref_look:string}}
+ */
+function usableLookImageRef(buildDir, hero, lookId = BASE_LOOK_ID) {
+    const usable = (id) => {
+        const ref = getLookImageRef(hero, id);
+        const a = ref && lookAppearance(hero, id);
+        return a && imageRefFreshness(buildDir, ref, hero.id, a.appearance).state !== 'stale' ? { ref, ref_look: id } : null;
+    };
+    const look = lookId || BASE_LOOK_ID;
+    const own = usable(look);
+    if (own || look === BASE_LOOK_ID) return own;
+    const p = portraitLookOf(hero, look);
+    return p && p.ref_look === BASE_LOOK_ID ? usable(BASE_LOOK_ID) : null;
+}
+
+/**
  * Computed state of a reference (never stored):
  *   ok       — the file is there and its sha256 matches;
  *   missing  — no link, a bad link, no regular file;
  *   mismatch — the file changed;
- *   outdated — the file is fine, but the reference remembers the appearance it was
- *              drawn from (appearance_sha256) and the look's appearance is another one
- *              now (IMAGE_REFERENCES.md §7). A reference without appearance_sha256 (an
- *              upload) is never outdated. File problems win over outdated.
+ *   outdated — the file is fine, but the portrait is stale (imageRefFreshness); an upload
+ *              never is. File problems win over outdated.
  * @param {object} [opts] { appearance } — the CURRENT appearance of the look (text);
  *        omitted → outdated is not checked
  */
@@ -277,10 +328,7 @@ function imageRefState(buildDir, ref, heroId, opts = {}) {
     const fileState = imageRefFileState(buildDir, ref, heroId);
     if (fileState !== 'ok') return fileState;
     if (opts && Object.prototype.hasOwnProperty.call(opts, 'appearance')
-        && typeof ref.appearance_sha256 === 'string' && ref.appearance_sha256
-        && appearanceSha256(opts.appearance) !== ref.appearance_sha256) {
-        return 'outdated';
-    }
+        && imageRefFreshness(buildDir, ref, heroId, opts.appearance).state === 'stale') return 'outdated';
     return 'ok';
 }
 
@@ -291,6 +339,7 @@ module.exports = {
     IMAGE_REF_ORIGINS,
     IMAGE_REF_AUTO_VERDICTS,
     IMAGE_REF_STATES,
+    PORTRAIT_SUFFIX,
     normaliseAppearance,
     appearanceSha256,
     lookAppearance,
@@ -304,4 +353,7 @@ module.exports = {
     resolveImageRefFile,
     imageRefFileState,
     imageRefState,
+    imageRefSourceSha,
+    imageRefFreshness,
+    usableLookImageRef,
 };
