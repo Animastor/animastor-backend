@@ -10,8 +10,9 @@
 // or French text — this is a script check, not a language detector.
 //
 // Exception: the prompt of a PAGE carries the inscription in quotes
-// (`text on the page: "ГЛАВА ПЕРВАЯ"`) — quoted text of a page prompt is not
-// checked. Fields in the language of the book (name, aliases, notes, titles,
+// (`text on the page: "ГЛАВА ПЕРВАЯ"`), and the prompt of a UNIT carries the
+// sign in the frame (`a sign "Аптека"`) — quoted text of these two prompts is
+// not checked. Fields in the language of the book (name, aliases, notes, titles,
 // unit.text, audio.text, page.text, behaviour.profile) are not collected.
 //
 // Pure: reads the book, reports, changes nothing.
@@ -38,7 +39,7 @@ function hasNonLatinLetter(text) {
  *   field — the kind of the field, the same for a passport, a look and a scene
  *           override ('passport.appearance', 'voice.timbre', 'image.prompt' …);
  *   path  — where it is, by ids;
- *   text  — what is checked (a page prompt — without the quoted inscription).
+ *   text  — what is checked (a page or unit prompt — without the quoted inscription).
  */
 function collectPromptFields(book) {
     const out = [];
@@ -131,7 +132,11 @@ function collectPromptFields(book) {
             list(scene.units).forEach((unit, ui) => {
                 if (!isObj(unit)) return;
                 const unitPath = `${path}/units/${unit.id || ui}`;
-                if (isObj(unit.image)) for (const key of UNIT_IMAGE_FIELDS) add(`image.${key}`, `${unitPath}/image/${key}`, unit.image[key]);
+                if (isObj(unit.image)) for (const key of UNIT_IMAGE_FIELDS) {
+                    const value = unit.image[key];
+                    // the sign in the frame is the inscription of the unit, as on a page
+                    add(`image.${key}`, `${unitPath}/image/${key}`, key === 'prompt' && typeof value === 'string' ? value.replace(QUOTED, '""') : value);
+                }
                 addNegatives(unit, unitPath);
                 if (isObj(unit.video)) add('video.action', `${unitPath}/video/action`, unit.video.action);
                 addStates(unit.state, `${unitPath}/state`);

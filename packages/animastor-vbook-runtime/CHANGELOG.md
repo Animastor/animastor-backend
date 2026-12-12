@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.2 (2026-12-12, unpublished)
+
+- `./prompt-lang-lint`: quoted text is skipped in `image.prompt` of a unit too, not only in the prompt of a page
+  (animastor-docs `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8): `a sign "Аптека"` is a lawful sign in the
+  frame; Russian text outside the quotes is still reported. The other `unit.image` fields are unchanged.
+
 ## 0.11.1 (2026-12-12, unpublished)
 
 The fields read by the models are English (animastor-docs `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8).
