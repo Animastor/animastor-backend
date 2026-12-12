@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-12 — история чата ИИ-ассистента (ветка `fix/assistant-chat-history`)
+
+Нормативно — `animastor-docs` `architecture/AI_ASSISTANT_HISTORY.md` (создан в этой задаче); разведка —
+`reports/2026-12-12/assistant-chat-history-and-prompt-lang-recon.md` §1.7–1.8.
+
+- `middleware/no-store.js` — `GET /ai/sessions` и `GET /ai/sessions/:id/messages` в `NO_STORE_PATHS`: без
+  `Cache-Control: no-store` браузер/прокси отдавал старый пустой список, и клиент создавал новую пустую сессию
+  вместо восстановления истории.
+- `chat-session-repo.js` `listSessionsForBook` — только сессии с сообщениями (`jsonb_array_length(messages) > 0`),
+  порядок `updated_at DESC`, новое поле `preview` (первые 40 символов первого сообщения пользователя). Сессии
+  из БД не удаляются, пустые просто скрыты.
+- `chat-session-repo.js` `setMessages` — необязательный `mode`; `@animastor/assistant` 0.7.1 передаёт режим
+  последнего хода (успех, неудача, таймаут), поэтому `mode` сессии больше не заморожен на создании.
+- Тесты: `tests/no-store-headers.test.js` (новые пути), `tests/chat-session-list.test.js` (порядок, скрытие
+  пустых, `preview`, `mode`).
+
 ## 2026-12-12 — ассистент пишет поля для моделей по-английски (ветка `feat/assistant-prompt-lang`)
 
 Нормативно — `animastor-docs` `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8.

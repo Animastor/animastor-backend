@@ -16,15 +16,35 @@ const { query } = require('../database');
 
 /**
  * List session metadata for a book (messages live behind /messages).
+ *
+ * Only sessions with messages are returned: a session created before its
+ * first turn (old clients) stays in the DB but is hidden from the list
+ * (reports/2026-12-12/assistant-chat-history-fix.md). Ordering is by last
+ * change, so the session the user just talked in comes first.
+ *
+ * `preview` — the first ~40 chars of the first user message; the list row
+ * shows it instead of the identical mode label.
+ *
  * @returns {Promise<Array>} rows: id, book_id, mode, topic_id, created_at,
- *   updated_at, title (COALESCE'd to ''), message_count.
+ *   updated_at, title (COALESCE'd to ''), message_count, preview.
  */
 async function listSessionsForBook(bookId) {
     const result = await query(
         `SELECT id, book_id, mode, topic_id, created_at, updated_at,
                 COALESCE(title, '') AS title,
-                jsonb_array_length(messages) AS message_count
-         FROM ai_chat_sessions WHERE book_id = $1 ORDER BY created_at DESC`,
+                jsonb_array_length(messages) AS message_count,
+                COALESCE((
+                    SELECT LEFT(m->>'content', 40)
+                    FROM jsonb_array_elements(messages) WITH ORDINALITY AS e(m, ord)
+                    WHERE m->>'role' = 'user'
+                      AND jsonb_typeof(m->'content') = 'string'
+                      AND m->>'content' <> ''
+                    ORDER BY ord
+                    LIMIT 1
+                ), '') AS preview
+         FROM ai_chat_sessions
+         WHERE book_id = $1 AND jsonb_array_length(messages) > 0
+         ORDER BY updated_at DESC, created_at DESC`,
         [bookId]
     );
     return result.rows;
@@ -86,14 +106,20 @@ async function createSession(session) {
 /**
  * Replace the stored message history of a session (the route owns the
  * merge semantics: full stored history + user + assistant turn).
+ * `mode` follows the last turn: the same chat can switch between
+ * Conversation and Edit, and the old value (fixed at creation) made every
+ * list row look the same.
  * @param {string} id
  * @param {Array} messages
  * @param {number} [updatedAt=Date.now()]
+ * @param {string|null} [mode=null] — null keeps the stored mode.
  */
-async function setMessages(id, messages, updatedAt = Date.now()) {
+async function setMessages(id, messages, updatedAt = Date.now(), mode = null) {
     await query(
-        'UPDATE ai_chat_sessions SET messages = $1, updated_at = $2 WHERE id = $3',
-        [JSON.stringify(messages), updatedAt, id]
+        `UPDATE ai_chat_sessions
+         SET messages = $1, updated_at = $2, mode = COALESCE($4, mode)
+         WHERE id = $3`,
+        [JSON.stringify(messages), updatedAt, id, mode]
     );
 }
 

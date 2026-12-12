@@ -183,8 +183,10 @@ module.exports = function(app, redis, deps) {
             const sessions = await sessionRepo.listSessionsForBook(book_id);
             res.json({ sessions });
         } catch (err) {
+            // A storage error is NOT an empty history: the clients show it and
+            // create nothing (before this an error looked like "no chats").
             console.error('[AI SESSIONS LIST] Error:', err.message);
-            res.json({ sessions: [] });
+            res.status(500).json({ error: err.message });
         }
     });
 
@@ -246,7 +248,7 @@ module.exports = function(app, redis, deps) {
     app.get('/api/v1/ai/sessions/:id/messages', async (req, res) => {
         try {
             const session = await sessionRepo.getSession(req.params.id);
-            if (!session) return res.json({ messages: [] });
+            if (!session) return res.status(404).json({ error: 'Session not found' });
             const msgs = session.messages || [];
             const formatted = msgs.map((m, i) => ({
                 id: i + 1,
@@ -259,8 +261,9 @@ module.exports = function(app, redis, deps) {
             }));
             res.json({ messages: formatted });
         } catch (err) {
+            // Never disguise a storage failure as an empty chat.
             console.error('[AI SESSION MESSAGES] Error:', err.message);
-            res.json({ messages: [] });
+            res.status(500).json({ error: err.message });
         }
     });
 
@@ -302,6 +305,10 @@ module.exports = function(app, redis, deps) {
         // (messages live behind the sessionRepo port — PG is host-side).
         let activeSessionId = null;
         let userContent = '';
+        // Mode of the last turn — persisted with the history so the session
+        // list reflects what the user actually did (creation-time mode was
+        // frozen and every row read "Conversation").
+        let turnMode = null;
         // Consumer-side AI source provenance (Phase 2): 'private-local' |
         // 'shared' | 'cloud' | 'system' — a safe token for the UI badge,
         // never endpoint/owner detail.
@@ -348,6 +355,7 @@ module.exports = function(app, redis, deps) {
 
             const isLocked = bookData?.manifest?.locked === true;
             const sessionMode = mode || session.mode || 'chat';
+            turnMode = sessionMode;
             const tools = chatEngine.getToolsForMode(sessionMode, bookId, isLocked);
 
             const ai = await resolveChatAI(bookId);
@@ -514,7 +522,7 @@ module.exports = function(app, redis, deps) {
                 { role: 'assistant', content: replyText, tool_calls: toolCalls, timestamp: Date.now() },
             ];
 
-            await sessionRepo.setMessages(activeSessionId, updatedMessages);
+            await sessionRepo.setMessages(activeSessionId, updatedMessages, Date.now(), turnMode);
 
             // Structured validation info for the assistant/API: names the exact
             // file/resource that failed the bundle contract, so a corrective
@@ -548,7 +556,7 @@ module.exports = function(app, redis, deps) {
                             content: '⚠️ AI не ответил за отведённое время. Попробуйте отправить более короткий запрос или повторить позже.',
                             error: true, timestamp: Date.now(),
                         });
-                        await sessionRepo.setMessages(activeSessionId, msgs);
+                        await sessionRepo.setMessages(activeSessionId, msgs, Date.now(), turnMode);
                     }
                 } catch (persistErr) {
                     console.error('[AI CHAT] Failed to persist timeout turn:', persistErr.message);
@@ -667,6 +675,9 @@ module.exports = function(app, redis, deps) {
         let activeSessionId = null;
         let userContent = '';
         let storedMessages = [];
+        // Mode of the last turn — persisted with the history (see the
+        // non-streaming route).
+        let turnMode = null;
         const aiSource = { value: null };
         // Terminal-event contract: exactly one terminal frame, ever.
         let terminalSent = false;
@@ -683,7 +694,7 @@ module.exports = function(app, redis, deps) {
                 if (assistantText) {
                     msgs.push({ role: 'assistant', content: assistantText, error: true, timestamp: Date.now() });
                 }
-                await sessionRepo.setMessages(activeSessionId, msgs);
+                await sessionRepo.setMessages(activeSessionId, msgs, Date.now(), turnMode);
             } catch (persistErr) {
                 console.error('[AI STREAM] Failed to persist failed turn:', persistErr.message);
             }
@@ -728,6 +739,7 @@ module.exports = function(app, redis, deps) {
 
             const isLocked = bookData?.manifest?.locked === true;
             const sessionMode = mode || session.mode || 'chat';
+            turnMode = sessionMode;
             const tools = chatEngine.getToolsForMode(sessionMode, bookId, isLocked);
 
             // The SAME resolver seam as the non-streaming route — shared AI,
@@ -1006,7 +1018,7 @@ module.exports = function(app, redis, deps) {
                     ...(userText ? [{ role: 'user', content: userText, timestamp: Date.now() }] : []),
                     { role: 'assistant', content: replyText, tool_calls: toolCalls || [], timestamp: Date.now() },
                 ];
-                await sessionRepo.setMessages(activeSessionId, updatedMessages);
+                await sessionRepo.setMessages(activeSessionId, updatedMessages, Date.now(), turnMode);
             } catch (persistErr) {
                 console.error('[AI STREAM] Failed to persist turn:', persistErr.message);
             }

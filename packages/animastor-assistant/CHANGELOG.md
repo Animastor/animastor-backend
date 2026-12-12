@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (2026-12-12, unpublished)
+## 0.7.1 (2026-12-12, unpublished)
 
 The assistant writes the model fields in English only (animastor-docs
 `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8, `architecture/ai-assistant-extraction.md` §14).
@@ -16,6 +16,15 @@ The assistant writes the model fields in English only (animastor-docs
   (`lang` of the request; `auto` or none — by the message of the user).
 - `voice.timbre` written by the assistant gets `timbre_source: 'user'`, as in the hero card.
 - Tests `test/prompt-lang.test.js`.
+
+Chat history fix (animastor-docs `architecture/AI_ASSISTANT_HISTORY.md`; report
+`reports/2026-12-12/assistant-chat-history-fix.md`).
+
+- `GET /ai/sessions` contract: the host repository now returns only sessions with messages, sorted by
+  `updated_at DESC`, plus `preview` (first ~40 chars of the first user message). The route itself is unchanged;
+  the contract in `session-repo-contract.cjs` documents the new row fields.
+- The stored session `mode` follows the last turn: both chat routes pass `mode` to `setMessages` (success, failed
+  turn and timeout), so a session started in Conversation and used in Edit shows Edit.
 
 ## 0.6.0 (2026-12-09, unpublished)
 
