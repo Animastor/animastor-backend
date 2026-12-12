@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-12 — выпуск: пакеты из npm, пин backend
+
+- **`@animastor/assistant` 0.7.1** и **`@animastor/vbook-runtime` 0.11.2** опубликованы. `backend/package.json`:
+  `assistant` `^0.7.1`, `vbook-runtime` `^0.11.2`; `backend/package-lock.json` обновлён из реестра
+  (`resolved` на `registry.npmjs.org`), затем `npm ci`.
+- `./scripts/test-backend.sh` (без `--install-packages`): backend 3571 passing, 0 failing; пакеты 10/10,
+  включая `tests/packages-published.test.js` (установленный `src` совпадает с `packages/<pkg>/src`).
+- Дальше: образ backend (`backend-ghcr-release`, `APPROVED_COMMIT`) → digest в `animastor-deploy` → web → APK.
+
 ## 2026-12-12 — история чата ИИ-ассистента (ветка `fix/assistant-chat-history`)
 
 Нормативно — `animastor-docs` `architecture/AI_ASSISTANT_HISTORY.md` (создан в этой задаче); разведка —
