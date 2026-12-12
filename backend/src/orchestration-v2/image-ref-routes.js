@@ -87,7 +87,9 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
     const prefix = '/api/v1/book/:bookId/heroes/:heroId';
 
     function userIdOf(req) {
-        const u = req.user && (req.user.user_id || req.user.id);
+        // the session user of @animastor/auth is {userId, username, role} (core.js resolveSession);
+        // user_id / id are kept for older callers
+        const u = req.user && (req.user.userId || req.user.user_id || req.user.id);
         return u && UUID_RE.test(String(u)) ? String(u) : null;
     }
 
