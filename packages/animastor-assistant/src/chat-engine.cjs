@@ -19,6 +19,7 @@
 // pure Assistant logic only.
 
 const requestExtras = require('./request-extras.cjs');
+const promptLang = require('./prompt-lang.cjs');
 
 module.exports = function(config, deps = {}) {
     const { validateBundleObject } = deps;
@@ -47,6 +48,11 @@ module.exports = function(config, deps = {}) {
     // pages.pagePrompt(kind, text, style) — rebuilds a page prompt after an
     // edit of its text or style, like the editor page panel (injected).
     const pagePrompt = typeof deps.pagePrompt === 'function' ? deps.pagePrompt : null;
+
+    // The lint of the model fields (@animastor/vbook-runtime/prompt-lang-lint:
+    // { writtenPromptFields, notEnglish }), injected by the composition root.
+    // Not injected → the language of an edit is not checked or reported.
+    const promptLangLint = deps.promptLangLint || null;
 
     /** Token budget + thinking switch of the model, with the provider's reasoning settings on top. */
     function chatRequestExtras(input, ai) {
@@ -98,6 +104,8 @@ module.exports = function(config, deps = {}) {
             'The narrator (`/heroes/narrator`) cannot be removed.',
             'The paths `/characters`, `/voices`, `/behaviors`, `/mentions` do not exist any more — they are refused.',
             '',
+            ...promptLang.FIELD_LANGUAGE_RULES,
+            '',
             '## Scene Participants',
             '`scene.participants` is ALWAYS a JSON array of hero ids (character_id) taken from `heroes` — never display names, never a bare string, never an object like {"item": ...}.',
             'Example: `["yura", "svetlana"]` — NOT `["Юра", "yura"]` and NOT `{"item": ["yura", "svetlana"]}`.',
@@ -124,7 +132,7 @@ module.exports = function(config, deps = {}) {
             '1. Find the hero by id (or by `name` / `aliases`) in `heroes`.',
             '2. Study the passport (appearance, clothes) and notes to understand the personality.',
             '3. Create behaviour that matches the personality — distinct, specific, believable.',
-            '4. Use `edit_book` with `add /heroes/<hero_id>/behaviour/profile` and the full profile object (add creates or replaces).',
+            '4. Use `edit_book` with `add /heroes/<hero_id>/behaviour/profile` and the full profile object (add creates or replaces), in the language of the book.',
             '5. Do NOT create a new hero. Do NOT modify passport or voice unless asked.',
             '',
             'Example user request: "Придумай поведение для Юры и Светланы."',
@@ -214,18 +222,20 @@ module.exports = function(config, deps = {}) {
             }
         }
 
-        // Language instruction
+        // Language instruction — the TEXT OF THE REPLY only; the language of
+        // the book fields is the «Language of the fields» section.
+        const REPLY_ONLY = ' This is about the text of your reply only, never about the values you write into the book.';
         let langInstruction = '';
         switch (lang) {
             case 'ru':
-                langInstruction = '\n\nIMPORTANT: Always reply in Russian. Use Russian for all responses regardless of the user\'s language.';
+                langInstruction = '\n\nIMPORTANT: Always reply in Russian. Use Russian for all responses regardless of the user\'s language.' + REPLY_ONLY;
                 break;
             case 'en':
                 langInstruction = '';
                 break;
             case 'auto':
             default:
-                langInstruction = '\n\nIMPORTANT: Always reply in the user\'s language. If they write in Russian, reply in Russian. If they write in English, reply in English.';
+                langInstruction = '\n\nIMPORTANT: Always reply in the user\'s language. If they write in Russian, reply in Russian. If they write in English, reply in English.' + REPLY_ONLY;
                 break;
         }
 
@@ -391,7 +401,7 @@ module.exports = function(config, deps = {}) {
         type: 'function',
         function: {
             name: 'edit_book',
-            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, pages, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile); pages (cover, title pages, epigraphs) by id: /pages/{page_id}/{field}. Do NOT call if the book is locked.',
+            description: 'Apply changes to the current book. Call this when the user asks to edit the book content (title, author, heroes, scenes, pages, text, behaviour, etc.). Heroes are addressed by id: /heroes/{hero_id}/... (for example /heroes/yura/behaviour/profile); pages (cover, title pages, epigraphs) by id: /pages/{page_id}/{field}. ' + promptLang.FIELD_LANGUAGE_TOOL_NOTE + ' Do NOT call if the book is locked.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -962,12 +972,35 @@ module.exports = function(config, deps = {}) {
         return [];
     }
 
+    // A timbre the assistant wrote is the user's, like an edit in the hero card
+    // (editor hero-api `voice.timbre`): the analysis never overwrites it.
+    function markUserTimbre(before, after) {
+        for (const hero of Array.isArray(after && after.heroes) ? after.heroes : []) {
+            if (!isObj(hero) || !isObj(hero.voice)) continue;
+            const old = (Array.isArray(before && before.heroes) ? before.heroes : []).find((h) => h && h.id === hero.id);
+            const oldTimbre = (old && isObj(old.voice) && old.voice.timbre) || '';
+            if ((hero.voice.timbre || '') !== oldTimbre) hero.voice.timbre_source = 'user';
+        }
+    }
+
+    /**
+     * The model fields an edit wrote and those of them that are not English
+     * (LANGUAGE_ARCHITECTURE §8). Only what the edit changed: an old book with
+     * Russian fields stays editable.
+     */
+    function checkPromptLanguage(before, after) {
+        if (!promptLangLint) return { written: [], notEnglish: [] };
+        const written = promptLangLint.writtenPromptFields(before, after);
+        return { written, notEnglish: promptLangLint.notEnglish(written) };
+    }
+
     function applyPatchesValidated(obj, patches) {
         const { result, errors } = applyPatches(obj, patches);
         if (errors.length > 0) {
             return { result: null, errors, validation_errors: [] };
         }
         assignMissingIds(result);
+        markUserTimbre(obj, result);
         // Deterministic guard: unwrap {"item": x}, map names → character_id,
         // dedupe — across ALL scenes, not just the ones the model patched.
         normalizeBookParticipants(result);
@@ -997,6 +1030,7 @@ module.exports = function(config, deps = {}) {
         resolvePath,
         applyPatches,
         applyPatchesValidated,
+        checkPromptLanguage,
         normalizeHeroPatches,
         normalizeBookParticipants,
         assignMissingIds,
@@ -1012,5 +1046,7 @@ module.exports = function(config, deps = {}) {
         // handed to the routes through the engine (the route file holds no
         // require() calls).
         requestExtras,
+        // Language of the model fields: retry turn, messages (prompt-lang.cjs).
+        promptLang,
     };
 };

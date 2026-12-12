@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.0 (2026-12-12, unpublished)
+
+The assistant writes the model fields in English only (animastor-docs
+`07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8, `architecture/ai-assistant-extraction.md` §14).
+
+- Edit prompt and `edit_book`: the list of the fields that are always English and of those in the language of the book;
+  «Always reply in …» is about the text of the reply only.
+- New optional engine dependency `promptLangLint` (`@animastor/vbook-runtime/prompt-lang-lint`, vbook-runtime ≥ 0.11.1);
+  without it the language is not checked. An edit that writes a non-English model field is not saved: one more call of
+  the model with the list of the fields (cloud and connector), then a refusal — `edit_outcome: rejected`,
+  `tool_results[].code: prompt_field_not_english`.
+- A saved edit with model fields ends with «Описание для моделей генерации записано по-английски (…)». This line,
+  «Changes applied», «Some changes were NOT applied» and «The book was NOT changed» are in the interface language
+  (`lang` of the request; `auto` or none — by the message of the user).
+- `voice.timbre` written by the assistant gets `timbre_source: 'user'`, as in the hero card.
+- Tests `test/prompt-lang.test.js`.
+
 ## 0.6.0 (2026-12-09, unpublished)
 
 VBook 5 step 6 — the prompt (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §5, §8).

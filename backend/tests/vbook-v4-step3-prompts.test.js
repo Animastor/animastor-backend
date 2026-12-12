@@ -56,7 +56,8 @@ describe('VBook 4 step 3 — image and video prompts of a v4 book equal the 3.1 
     });
 
     it('the participant that is not a hero id is a non-blocking warning of the book', () => {
-        const issues = collectSceneHeroIssues(fx.bookV4());
+        // the fixture has Russian model fields: their warning (vbook-runtime 0.11.1) is not this test's
+        const issues = collectSceneHeroIssues(fx.bookV4()).filter((i) => i.code !== 'prompt_field_not_english');
         expect(issues.map((i) => [i.code, i.participant, i.blocking])).to.deep.equal([['unknown_participant', 'berlioz', false]]);
     });
     for (const key of Object.keys(golden.video)) {

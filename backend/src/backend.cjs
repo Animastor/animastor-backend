@@ -327,6 +327,8 @@ const chatEngine = createChatEngine(config, {
     collectPlaybackOrder: require('@animastor/vbook-runtime').collectPlaybackOrder,
     // page prompt template (pages /pages/<page_id>/text|style patches, §8)
     pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
+    // the fields read by the models are English (LANGUAGE_ARCHITECTURE §8)
+    promptLangLint: require('@animastor/vbook-runtime/prompt-lang-lint'),
 });
 const windowGenerator = require('./services/window-generator.cjs')({
     redis, txtImporter, genSessionRepo, config,

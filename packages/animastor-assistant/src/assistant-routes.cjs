@@ -28,6 +28,7 @@ module.exports = function(app, redis, deps) {
         MAX_TOKENS_WITH_TOOLS, MAX_TOKENS_PLAIN,
         describeUpstreamError, fetchChatCompletion,
     } = chatEngine.requestExtras;
+    const { MESSAGES, interfaceLang, fieldLabels, languageRetryPrompt } = chatEngine.promptLang;
     // The ports seam is the single host contract of the Assistant contour.
     const {
         loadBook, persistBook, resolveChatAI,
@@ -421,6 +422,7 @@ module.exports = function(app, redis, deps) {
                 ];
             }
 
+            const uiLang = interfaceLang(req.body?.lang, userContent);
             let aiResponse;
             let processed = null;
             let retried = false;
@@ -451,13 +453,21 @@ module.exports = function(app, redis, deps) {
                     onConnClosed = () => { if (!res.writableEnded) abort.abort(); };
                     res.on('close', onConnClosed);
                 }
+                const params = { max_tokens: tokenBudget, temperature: 0.3 };
+                const deadline = Date.now() + AI_FETCH_TIMEOUT_MS;
                 let cres;
                 try {
                     cres = await sharedPool.runSharedInference(ai, {
                         model: ai.model,
                         messages: apiMessages,
-                        params: { max_tokens: tokenBudget, temperature: 0.3 },
+                        params,
                     }, { timeoutMs: AI_FETCH_TIMEOUT_MS, signal: disconnectSignal });
+                    if (cres.ok) {
+                        ({ processed, aiResponse, retried } = await settleConnectorTurn(ai, cres, {
+                            messages: apiMessages, params, deadline, signal: disconnectSignal,
+                            bookData, bookId, canEdit, logTag: '[AI]', lang: uiLang,
+                        }));
+                    }
                 } finally {
                     if (onConnClosed) res.removeListener('close', onConnClosed);
                 }
@@ -471,14 +481,6 @@ module.exports = function(app, redis, deps) {
                         code,
                     });
                 }
-                aiResponse = {
-                    choices: [{
-                        index: 0,
-                        message: { role: 'assistant', content: cres.content },
-                        finish_reason: cres.finishReason || 'stop',
-                    }],
-                    usage: cres.usage || undefined,
-                };
                 // Consumer-side source provenance (Phase 2, minimal):
                 // 'private-local' | 'shared' — safe token only, no endpoint
                 // or owner detail rides the API response.
@@ -488,7 +490,7 @@ module.exports = function(app, redis, deps) {
                 // retry when the model claimed a change without calling
                 // edit_book) — shared with the stream route.
                 const turn = await runCloudTurn(ai, apiMessages, tools, bookData, bookId, {
-                    canEdit, logTag: '[AI]', timeoutMs: AI_FETCH_TIMEOUT_MS,
+                    canEdit, logTag: '[AI]', timeoutMs: AI_FETCH_TIMEOUT_MS, lang: uiLang,
                 });
                 if (turn.error) {
                     const upstreamError = describeUpstreamError(turn.error.status, turn.error.errText); // key-masked
@@ -498,14 +500,6 @@ module.exports = function(app, redis, deps) {
                 processed = turn.processed;
                 retried = turn.retried;
                 aiResponse = turn.aiResponse;
-            }
-            if (!processed) {
-                // Connector reply: no structured tool_calls (Phase-4 contract) —
-                // content-embedded tool calls are extracted by processChatReply.
-                const aiMessage = aiResponse.choices?.[0]?.message;
-                processed = await processChatReply(aiMessage?.content || '', aiMessage?.tool_calls || [], bookData, bookId, {
-                    canEdit, logTag: '[AI]', finishReason: aiResponse.choices?.[0]?.finish_reason || null,
-                });
             }
             logTurn('[AI]', {
                 sessionId: activeSessionId, mode: sessionMode, ai, processed, retried,
@@ -841,6 +835,7 @@ module.exports = function(app, redis, deps) {
                 model: ai.model || undefined,
             });
 
+            const uiLang = interfaceLang(req.body?.lang, userContent);
             let finalReply = '';
             let terminalPayload = null;
             try {
@@ -850,12 +845,15 @@ module.exports = function(app, redis, deps) {
                         : MAX_TOKENS_PLAIN;
                     const filter = makeThinkFilter();
                     let streamedLen = 0;
+                    const params = { max_tokens: tokenBudget, temperature: 0.3 };
+                    const timeoutMs = clampStreamTimeoutMs(req.body?.timeout_ms);
+                    const deadline = Date.now() + timeoutMs;
                     const cres = await sharedPool.runSharedInference(ai, {
                         model: ai.model,
                         messages: apiMessages,
-                        params: { max_tokens: tokenBudget, temperature: 0.3 },
+                        params,
                     }, {
-                        timeoutMs: clampStreamTimeoutMs(req.body?.timeout_ms),
+                        timeoutMs,
                         signal: abort.signal,
                         onDelta: (delta) => {
                             const visible = filter(delta);
@@ -892,12 +890,13 @@ module.exports = function(app, redis, deps) {
                     // canonical text replaces any streamed approximation
                     // client-side (converge-on-terminal semantics — the same
                     // contract as OpenAI SSE clients).
-                    const processed = await processChatReply(cres.content || '', [], bookData, bookId, {
-                        canEdit, logTag: '[AI STREAM]', finishReason: cres.finishReason || null,
+                    const { processed, aiResponse, retried } = await settleConnectorTurn(ai, cres, {
+                        messages: apiMessages, params, deadline, signal: abort.signal,
+                        bookData, bookId, canEdit, logTag: '[AI STREAM]', lang: uiLang,
                     });
+                    const finishReason = aiResponse.choices[0].finish_reason;
                     logTurn('[AI STREAM]', {
-                        sessionId: activeSessionId, mode: sessionMode, ai, processed, retried: false,
-                        finishReason: cres.finishReason || null,
+                        sessionId: activeSessionId, mode: sessionMode, ai, processed, retried, finishReason,
                     });
                     finalReply = processed.replyText;
                     terminalPayload = {
@@ -909,8 +908,8 @@ module.exports = function(app, redis, deps) {
                         edit_outcome: processed.editOutcome,
                         session_id: activeSessionId,
                         ai_source: aiSource.value,
-                        finish_reason: cres.finishReason || 'stop',
-                        ...(cres.usage ? { usage: cres.usage } : {}),
+                        finish_reason: finishReason,
+                        ...(aiResponse.usage ? { usage: aiResponse.usage } : {}),
                     };
                     await persistSuccessTurn(storedMessages, userContent, finalReply, processed.toolCalls);
                 } else {
@@ -920,7 +919,7 @@ module.exports = function(app, redis, deps) {
                     // except the one corrective retry of an edit turn whose
                     // reply claimed a change without calling edit_book.
                     const turn = await runCloudTurn(ai, apiMessages, tools, bookData, bookId, {
-                        canEdit, logTag: '[AI STREAM]',
+                        canEdit, logTag: '[AI STREAM]', lang: uiLang,
                         timeoutMs: clampStreamTimeoutMs(req.body?.timeout_ms),
                         signal: abort.signal,
                     });
@@ -1033,10 +1032,18 @@ module.exports = function(app, redis, deps) {
     //   'none'                — no edit involved.
     // edit_book outside an edit-capable turn (other mode, locked book) is
     // refused — before 0.3.1 a content-embedded call was applied in any mode.
+    //
+    // Language of the model fields (0.7.0, LANGUAGE_ARCHITECTURE §8): an
+    // edit_book call that writes a non-English model field is refused as a
+    // whole. With opts.langRetry the turn can still be repeated: nothing at all
+    // is saved and the result carries `languageRetry` (the findings and every
+    // operation of the turn) for withLanguageRetry.
     async function processChatReply(rawContent, structuredToolCalls, bookData, bookId, opts = {}) {
         const canEdit = opts.canEdit === true;
         const logTag = opts.logTag || '[AI]';
         const finishReason = opts.finishReason || null;
+        const lang = opts.lang === 'ru' ? 'ru' : 'en';
+        const text = MESSAGES[lang];
         let replyText = rawContent || '';
         replyText = replyText.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
         replyText = replyText.replace(/<tool_call>[\s\S]*?<\/tool_call>/g, '').trim();
@@ -1062,6 +1069,9 @@ module.exports = function(app, redis, deps) {
         const toolResults = [];
         const editErrors = [];
         const appliedPatches = [];
+        const writtenFields = [];
+        const notEnglish = [];
+        const sentPatches = [];
         let editCalled = false;
         // Every edit_book call of the turn applies on top of the previous
         // one (cumulative), validated each time; the book is saved ONCE.
@@ -1076,6 +1086,7 @@ module.exports = function(app, redis, deps) {
             editCalled = true;
             let err = null;
             let validationErrors = [];
+            let languageFindings = [];
             if (!canEdit) {
                 err = 'the book cannot be changed in this mode (switch to the Edit mode; a locked book cannot be edited)';
             } else if (!bookData) {
@@ -1086,13 +1097,22 @@ module.exports = function(app, redis, deps) {
                     if (list.length === 0) {
                         err = 'edit_book was called without patches';
                     } else {
+                        sentPatches.push(...list);
                         const patchResult = chatEngine.applyPatchesValidated(workingBook, list);
+                        const language = patchResult.result
+                            ? chatEngine.checkPromptLanguage(workingBook, patchResult.result)
+                            : { written: [], notEnglish: [] };
+                        languageFindings = language.notEnglish;
                         if (patchResult.errors.length > 0 || !patchResult.result) {
                             err = patchResult.errors.join('; ') || 'the patches were rejected';
                             validationErrors = patchResult.validation_errors || [];
+                        } else if (languageFindings.length > 0) {
+                            notEnglish.push(...languageFindings);
+                            err = text.notEnglish(fieldLabels(languageFindings, lang));
                         } else {
                             workingBook = patchResult.result;
                             appliedPatches.push(...list);
+                            writtenFields.push(...language.written);
                             toolResults.push({ tool: 'edit_book', applied: list.length, book_id: bookId });
                         }
                     }
@@ -1102,9 +1122,14 @@ module.exports = function(app, redis, deps) {
             }
             if (err) {
                 editErrors.push(err);
-                toolResults.push({ tool: 'edit_book', error: err, validation_errors: validationErrors });
+                toolResults.push({
+                    tool: 'edit_book', error: err, validation_errors: validationErrors,
+                    ...(languageFindings.length > 0 ? { code: 'prompt_field_not_english', findings: languageFindings } : {}),
+                });
             }
         }
+        // The caller repeats the turn once; a part of it must not be saved before that.
+        const languageRetry = opts.langRetry === true && notEnglish.length > 0 ? { findings: notEnglish, patches: sentPatches } : null;
 
         // ONE save through the AssistantPorts seam (full bundle save when the
         // chapters are intact, targeted file save on a corrupted load).
@@ -1112,7 +1137,7 @@ module.exports = function(app, redis, deps) {
         // (diff → dirty scenes → purge of removed ones, VBook 5 step 4c) and the
         // reply waits for it, so «applied» means saved AND reconciled.
         let patches = [];
-        if (appliedPatches.length > 0) {
+        if (appliedPatches.length > 0 && !languageRetry) {
             try {
                 await persistBook(bookId, workingBook);
                 patches = appliedPatches;
@@ -1131,10 +1156,11 @@ module.exports = function(app, redis, deps) {
         else if (canEdit && chatEngine.looksLikeChangeClaim(replyText)) editOutcome = 'claimed_not_applied';
 
         if (editOutcome === 'applied') {
-            if (!replyText) replyText = `✅ Changes applied: ${patches.length} change(s) to the book.`;
-            if (editErrors.length > 0) replyText += `\n\n⚠️ Some changes were NOT applied: ${editErrors.join('; ')}`;
+            if (!replyText) replyText = text.applied(patches.length);
+            if (writtenFields.length > 0) replyText += `\n\n${text.written(fieldLabels(writtenFields, lang))}`;
+            if (editErrors.length > 0) replyText += `\n\n${text.partly(editErrors.join('; '))}`;
         } else if (editOutcome === 'rejected') {
-            replyText = `⚠️ The book was NOT changed: ${editErrors.join('; ')}`;
+            replyText = text.rejected(editErrors.join('; '));
         } else if (editOutcome === 'claimed_not_applied') {
             replyText = '⚠️ The book was NOT changed: the assistant described the edit but did not apply it. Please repeat the request.';
         } else if (!replyText && toolCalls.length > 0) {
@@ -1148,7 +1174,7 @@ module.exports = function(app, redis, deps) {
         }
 
         const validationErrors = toolResults.flatMap(tr => tr.validation_errors || []);
-        return { replyText, toolCalls, toolResults, patches, validationErrors, editOutcome, editErrors };
+        return { replyText, toolCalls, toolResults, patches, validationErrors, editOutcome, editErrors, languageRetry };
     }
 
     // One cloud /chat/completions call (SSRF-guarded fetch, the provider's
@@ -1187,45 +1213,110 @@ module.exports = function(app, redis, deps) {
     // Minimum time left in the request window for the corrective retry.
     const EDIT_RETRY_MIN_MS = 5_000;
 
-    // A cloud chat turn: the call, the post-processing and — when edit_book
-    // was offered, NOT called, and the reply claims a change — ONE corrective
-    // call ("you did not call edit_book…") inside the same time window. If
-    // the retry still applies nothing, the honest "NOT changed" reply of the
-    // first pass stays.
-    async function runCloudTurn(ai, apiMessages, tools, bookData, bookId, { canEdit, logTag, timeoutMs, signal }) {
-        const deadline = Date.now() + timeoutMs;
-        const first = await cloudChatCompletion(ai, apiMessages, tools, { timeoutMs, signal });
-        if (!first.ok) return { error: first };
-        const msg1 = first.aiResponse.choices?.[0]?.message;
-        const processed = await processChatReply(msg1?.content || '', msg1?.tool_calls || [], bookData, bookId, {
-            canEdit, logTag, finishReason: first.aiResponse.choices?.[0]?.finish_reason || null,
+    const processCompletion = (aiResponse, bookData, bookId, opts) => {
+        const choice = aiResponse.choices?.[0];
+        return processChatReply(choice?.message?.content || '', choice?.message?.tool_calls || [], bookData, bookId, {
+            ...opts, finishReason: choice?.finish_reason || null,
         });
-        if (processed.editOutcome !== 'claimed_not_applied') {
-            return { processed, aiResponse: first.aiResponse, retried: false };
-        }
+    };
+
+    // The one language retry of a turn, for every transport. `turn` is a
+    // processed completion ({ processed, aiResponse, retried }) of `messages`;
+    // `complete(messages, timeoutMs)` → { ok, aiResponse } calls the same model
+    // again. Still not English, no edit in the answer, no time or an upstream
+    // error → the edit is refused: the first answer is processed as final, with
+    // the reason in the interface language.
+    async function withLanguageRetry(turn, { messages, complete, deadline, bookData, bookId, opts }) {
+        const { languageRetry } = turn.processed;
+        if (!languageRetry) return turn;
+        const finalOpts = { ...opts, langRetry: false };
+        const refuse = async (retried) => ({
+            processed: await processCompletion(turn.aiResponse, bookData, bookId, finalOpts),
+            aiResponse: turn.aiResponse, retried,
+        });
         const left = deadline - Date.now();
         if (left < EDIT_RETRY_MIN_MS) {
-            log(`${logTag} edit retry skipped for ${bookId}: ${left} ms left in the request window`);
-            return { processed, aiResponse: first.aiResponse, retried: false };
+            log(`${opts.logTag} language retry skipped for ${bookId}: ${left} ms left in the request window`);
+            return refuse(turn.retried);
         }
-        const retryMessages = [
-            ...apiMessages,
-            { role: 'assistant', content: msg1?.content || '' },
-            { role: 'user', content: chatEngine.EDIT_RETRY_PROMPT },
-        ];
-        const second = await cloudChatCompletion(ai, retryMessages, tools, { timeoutMs: left, signal });
+        log(`${opts.logTag} language retry for ${bookId}: ${[...new Set(languageRetry.findings.map((f) => f.field))].join(', ')}`);
+        const second = await complete([
+            ...messages,
+            { role: 'assistant', content: turn.aiResponse.choices?.[0]?.message?.content || '(called edit_book)' },
+            { role: 'user', content: languageRetryPrompt(languageRetry.findings, languageRetry.patches) },
+        ], left);
         if (!second.ok) {
-            console.error(`${logTag} edit retry failed upstream: ${second.status}`);
-            return { processed, aiResponse: first.aiResponse, retried: true };
+            console.error(`${opts.logTag} language retry failed upstream: ${second.status || second.code}`);
+            return refuse(true);
         }
-        const msg2 = second.aiResponse.choices?.[0]?.message;
-        const again = await processChatReply(msg2?.content || '', msg2?.tool_calls || [], bookData, bookId, {
-            canEdit, logTag, finishReason: second.aiResponse.choices?.[0]?.finish_reason || null,
-        });
+        const again = await processCompletion(second.aiResponse, bookData, bookId, finalOpts);
         if (again.editOutcome === 'applied' || again.editOutcome === 'rejected') {
             return { processed: again, aiResponse: second.aiResponse, retried: true };
         }
-        return { processed, aiResponse: first.aiResponse, retried: true };
+        return refuse(true);
+    }
+
+    // A cloud chat turn: the call, the post-processing and the corrective
+    // calls inside the same time window, each at most once:
+    //   - edit_book was offered, NOT called, and the reply claims a change
+    //     ("you did not call edit_book…"); if it still applies nothing, the
+    //     honest "NOT changed" reply of the first pass stays;
+    //   - the edit wrote non-English model fields (withLanguageRetry).
+    async function runCloudTurn(ai, apiMessages, tools, bookData, bookId, { canEdit, logTag, timeoutMs, signal, lang }) {
+        const deadline = Date.now() + timeoutMs;
+        const opts = { canEdit, logTag, lang, langRetry: true };
+        const complete = (messages, ms) => cloudChatCompletion(ai, messages, tools, { timeoutMs: ms, signal });
+        const settle = (turn, messages) => withLanguageRetry(turn, { messages, complete, deadline, bookData, bookId, opts });
+
+        const first = await complete(apiMessages, timeoutMs);
+        if (!first.ok) return { error: first };
+        const processed = await processCompletion(first.aiResponse, bookData, bookId, opts);
+        const firstTurn = { processed, aiResponse: first.aiResponse, retried: false };
+        if (processed.editOutcome !== 'claimed_not_applied') return settle(firstTurn, apiMessages);
+        const left = deadline - Date.now();
+        if (left < EDIT_RETRY_MIN_MS) {
+            log(`${logTag} edit retry skipped for ${bookId}: ${left} ms left in the request window`);
+            return firstTurn;
+        }
+        const retryMessages = [
+            ...apiMessages,
+            { role: 'assistant', content: first.aiResponse.choices?.[0]?.message?.content || '' },
+            { role: 'user', content: chatEngine.EDIT_RETRY_PROMPT },
+        ];
+        const second = await complete(retryMessages, left);
+        if (!second.ok) {
+            console.error(`${logTag} edit retry failed upstream: ${second.status}`);
+            return { ...firstTurn, retried: true };
+        }
+        const again = await processCompletion(second.aiResponse, bookData, bookId, opts);
+        if (again.editOutcome === 'applied' || again.editOutcome === 'rejected') {
+            return settle({ processed: again, aiResponse: second.aiResponse, retried: true }, retryMessages);
+        }
+        return { ...firstTurn, retried: true };
+    }
+
+    // The connector (Local AI / shared pool) answer in the shape of a cloud one.
+    const connectorResponse = (cres) => ({
+        choices: [{
+            index: 0,
+            message: { role: 'assistant', content: cres.content || '' },
+            finish_reason: cres.finishReason || 'stop',
+        }],
+        usage: cres.usage || undefined,
+    });
+
+    // Post-processing of a connector answer, with the language retry over the
+    // same connector. The retry is not streamed: the terminal event carries the
+    // final text.
+    async function settleConnectorTurn(ai, cres, { messages, params, deadline, signal, bookData, bookId, canEdit, logTag, lang }) {
+        const opts = { canEdit, logTag, lang, langRetry: true };
+        const aiResponse = connectorResponse(cres);
+        const processed = await processCompletion(aiResponse, bookData, bookId, opts);
+        const complete = async (retryMessages, timeoutMs) => {
+            const r = await sharedPool.runSharedInference(ai, { model: ai.model, messages: retryMessages, params }, { timeoutMs, signal });
+            return r.ok ? { ok: true, aiResponse: connectorResponse(r) } : { ok: false, code: r.code };
+        };
+        return withLanguageRetry({ processed, aiResponse, retried: false }, { messages, complete, deadline, bookData, bookId, opts });
     }
 
     // One diagnostic line per chat turn — no prompt or reply text, only the

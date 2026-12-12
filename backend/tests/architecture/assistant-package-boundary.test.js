@@ -317,6 +317,7 @@ describe('PB8: npm pack surface and clean-consumer load', function () {
         'src/assistant-routes.cjs',
         'src/chat-engine.cjs',
         'src/index.cjs',
+        'src/prompt-lang.cjs',
         'src/request-extras.cjs',
         'src/session-repo-contract.cjs',
     ].sort();
