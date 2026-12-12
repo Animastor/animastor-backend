@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — hotfix: команды от вошедшего пользователя (ветка `fix/image-refs-user-id`)
+
+- `orchestration-v2/image-ref-routes.js`, `voice-routes.js`, `routes.js` — `userIdOf` читает `req.user.userId`. Это
+  форма сессии `@animastor/auth` (`resolveSession` → `{userId, username, displayName, role}`); `user_id`/`id` оставлены.
+- Было: `POST …/heroes/:heroId/image-refs/candidates` (ручная серия портрета) отдавал вошедшему пользователю
+  **401 «no user for the command»** — прод 12.12, deploy-3e8ffb1. Generate, cancel, stop и голос работали через
+  запасной вариант — владельца пространства, поэтому команда приписывалась владельцу, а не вошедшему участнику.
+- Тест `image-references.test.js` теперь ставит настоящую форму сессии и проверяет `gen_commands.user_id`. Без
+  исправления падают 6 тестов серии.
+
 ## 2026-12-11 — референсы облика героя, этап 1 (IMAGE_REFERENCES; ветка `feat/image-refs-stage1`)
 
 Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §3, §5, §6, §9 (строка «1. Референсы облика»).

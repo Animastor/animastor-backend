@@ -191,7 +191,9 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
 
     // ── book handlers (v2 books) ────────────────────────────────────────
     function userIdOf(req) {
-        const u = req.user && (req.user.user_id || req.user.id);
+        // the session user of @animastor/auth is {userId, username, role} (core.js resolveSession);
+        // user_id / id are kept for older callers
+        const u = req.user && (req.user.userId || req.user.user_id || req.user.id);
         if (u && UUID_RE.test(String(u))) return String(u);
         const g = req.guest && req.guest.guestId;
         if (g && UUID_RE.test(String(g))) return String(g);

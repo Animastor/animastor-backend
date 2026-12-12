@@ -517,7 +517,8 @@ describe('image references — routes and the manual series over HTTP (orchestra
         const app = express();
         registerParamGuards(app);
         app.use(express.json());
-        app.use((req, _res, next) => { if (asUser) req.user = { user_id: asUser }; next(); });
+        // the REAL session shape of @animastor/auth (core.js resolveSession): {userId, username, role}
+        app.use((req, _res, next) => { if (asUser) req.user = { userId: asUser, username: `u-${stamp}`, role: 'user' }; next(); });
         const routes = createV2Routes({
             host, config: { GPU_HUB_API_KEY: HUB_KEY, shareFeaturesEnabled: () => false },
             workerRepo: require('../src/storage/postgres/repositories/worker-repo'),
@@ -610,6 +611,8 @@ describe('image references — routes and the manual series over HTTP (orchestra
         expect(r.status, JSON.stringify(r.body)).to.equal(200);
         expect(r.body).to.include({ series: 1 });
         expect(r.body.summary).to.include({ jobs_created: 1 });
+        // the command belongs to the signed-in user of the session (prod 12.12: 401 "no user for the command")
+        expect((await query('SELECT user_id FROM gen_commands WHERE command_id = $1', [r.body.command_id])).rows[0].user_id).to.equal(userId);
         const t1 = (await claim()).body.task;
         expect(t1).to.include({ kind: 'image_reference', scene_id: 'yura.base', unit_key: 'm-1-1' });
         expect(t1.params['1012'].class_type).to.equal('SaveImageAnimastorReference');
