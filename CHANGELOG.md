@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — выпуск: `@animastor/assistant` 0.7.2 из реестра, пин backend
+
+- `@animastor/assistant` 0.7.2 опубликован владельцем. `backend/package.json`: `assistant` `^0.7.2`;
+  `backend/package-lock.json` обновлён из реестра (`resolved` на `registry.npmjs.org`, версия 0.7.2), затем
+  `npm install`; `node_modules/@animastor/assistant/src` совпадает с `packages/animastor-assistant/src`.
+- `./scripts/test-backend.sh` (без `--install-packages`): backend 3576 passing, 0 failing; пакеты 10/10,
+  включая `tests/packages-published.test.js` (`assistant@0.7.2`).
+- Дальше: образ backend (`backend-ghcr-release`, `APPROVED_COMMIT`) → digest в `animastor-deploy` → проверки.
+  Web и APK не менялись.
+
 ## 2026-12-12 — смена режима в истории чата, заблокированная книга (ветка `fix/assistant-mode-switch`)
 
 Нормативно — `animastor-docs` `architecture/AI_ASSISTANT_HISTORY.md` §8 и `architecture/ai-assistant-extraction.md`
