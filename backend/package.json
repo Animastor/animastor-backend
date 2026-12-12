@@ -20,7 +20,7 @@
         "@animastor/assistant": "^0.7.2",
         "@animastor/auth": "^0.1.1",
         "@animastor/contracts": "^0.1.1",
-        "@animastor/editor": "^0.11.0",
+        "@animastor/editor": "^0.12.0",
         "@animastor/generation": "^0.3.1",
         "@animastor/installer": "^0.2.17",
         "@animastor/orchestration": "^2.2.0",

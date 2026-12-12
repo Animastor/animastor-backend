@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — выпуск: `@animastor/editor` 0.12.0 из реестра, пин backend
+
+Отчёт — `reports/2026-12-12/editor-0.12-pin.md`.
+
+- `@animastor/editor` 0.12.0 опубликован; архив npm совпадает с `packages/animastor-editor/src`.
+- `backend/package.json`: `editor` `^0.12.0`; `package-lock.json` — 0.12.0 из реестра.
+- Тесты: `test-backend.sh --install-packages` exit 0 — backend 3580 passing / 33 pending, пакеты 10/10
+  (editor 159); `packages-published` и `editor-route-registration` зелёные.
+- `APPROVED_COMMIT` — отдельным коммитом: merge этого пина в main.
+
 ## 2026-12-12 — ручная правка `audio.full_text` не затирается (ветка `feat/fulltext-protect`)
 
 Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.6; отчёт — `reports/2026-12-12/fulltext-protect.md`.
