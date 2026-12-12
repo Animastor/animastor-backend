@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.2 (2026-12-12, unpublished)
+
+Mode switch in one session, the locked book and the remaining non-English fields
+(animastor-docs `architecture/AI_ASSISTANT_HISTORY.md` §8, `architecture/ai-assistant-extraction.md` §15;
+report `reports/2026-12-12/assistant-mode-switch.md`).
+
+- Every stored assistant message carries the mode of its turn (`mode`). Before the last user message of a turn whose
+  mode differs from the history (the last turn or any earlier answer), the model gets a system note: in Edit it has
+  `edit_book` and must use it, earlier «cannot edit» answers are outdated; in Conversation the reverse. A locked book
+  keeps the honest reason — the note and the refusal name the lock, not the mode.
+- Conversation prompt: a request to change the book is answered with a brief advice to switch to the Edit mode; the
+  assistant does not paste ready replacement texts/values in full.
+- A locked book is named as the reason in the system prompt and in the refusal (`text.locked`), in both modes.
+- A saved edit that touched a hero (paths `/heroes/<id>/…`, `look_patch/<id>/…`) names that hero's other model fields
+  that are still not English: «Ещё не на английском: … Перевести?» / “Still not in English: … Translate?”.
+- New engine export `lintPromptLanguage` (over the injected `promptLangLint`).
+- Tests: `backend/tests/assistant-mode-switch.test.js`; `test/prompt-lang.test.js` updated for the remaining line.
+
 ## 0.7.1 (2026-12-12, unpublished)
 
 The assistant writes the model fields in English only (animastor-docs

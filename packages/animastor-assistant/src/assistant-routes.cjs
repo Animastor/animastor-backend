@@ -66,6 +66,63 @@ module.exports = function(app, redis, deps) {
     // Dropped at the seam by both chat routes via this filter.
     const hasNonEmptyContent = (m) => m && typeof m.content === 'string' && m.content.length > 0;
 
+    // ── Turn mode in the history ───────────────────────
+    // A mode switch used to be invisible to the model: its earlier reply
+    // («I cannot edit, switch to the Edit mode») rode the history, and after
+    // the user switched the mode it repeated that reply word for word instead
+    // of calling the offered edit_book (prod 12.12.2026, book
+    // ba_1796839257586). Every stored assistant message now carries the mode
+    // of its turn; before the last user message of a switched turn the model
+    // gets a system note that the old answers are outdated.
+    const MODE_NAMES = {
+        conversation: 'Conversation', edit: 'Edit', import: 'Import',
+        director: 'Director', extraction: 'Extraction', validation: 'Validation',
+    };
+    const normalizeMode = (m) => (m === 'chat' ? 'conversation' : (m || 'conversation'));
+
+    /** The mode of the previous turn; a pre-0.7.2 message has none — the session mode is the last turn then. */
+    function previousTurnMode(storedMessages, storedSessionMode) {
+        const assistants = (storedMessages || []).filter((m) => m && m.role === 'assistant');
+        if (assistants.length === 0) return null;
+        for (let i = assistants.length - 1; i >= 0; i--) {
+            if (typeof assistants[i].mode === 'string' && assistants[i].mode) {
+                return normalizeMode(assistants[i].mode);
+            }
+        }
+        return storedSessionMode ? normalizeMode(storedSessionMode) : null;
+    }
+
+    /** The system note before the last user message, or null when the history has no other mode. */
+    function modeSwitchNote({ turnMode, storedMessages, storedSessionMode, canEdit, isLocked }) {
+        const current = normalizeMode(turnMode);
+        const previous = previousTurnMode(storedMessages, storedSessionMode);
+        const otherInHistory = (storedMessages || []).some((m) => m && m.role === 'assistant'
+            && typeof m.mode === 'string' && m.mode && normalizeMode(m.mode) !== current);
+        if (!previous && !otherInHistory) return null;
+        if (previous === current && !otherInHistory) return null;
+        if (current === 'edit') {
+            if (isLocked || !canEdit) {
+                return 'Mode changed to Edit, but the book is LOCKED: you do not have the edit_book tool and cannot change the book. Tell the user to unlock the book; earlier replies saying you cannot edit are outdated.';
+            }
+            return 'Mode changed to Edit: you now have the edit_book tool and must use it to apply changes; earlier replies saying you cannot edit are outdated.';
+        }
+        if (current === 'conversation') {
+            return 'Mode changed to Conversation: you no longer have the edit_book tool and cannot change the book; earlier replies saying that the book was changed or that you can edit it are outdated.';
+        }
+        return `Mode changed to ${MODE_NAMES[current] || current}: the edit_book tool is not available in this mode; earlier replies saying you can edit the book are outdated.`;
+    }
+
+    /** Insert the note right before the last user message of the request. */
+    function withModeNote(apiMessages, note) {
+        if (!note) return apiMessages;
+        let at = -1;
+        for (let i = apiMessages.length - 1; i >= 0; i--) {
+            if (apiMessages[i] && apiMessages[i].role === 'user') { at = i; break; }
+        }
+        if (at < 0) return apiMessages;
+        return [...apiMessages.slice(0, at), { role: 'system', content: note }, ...apiMessages.slice(at)];
+    }
+
     // Local AI Connector per-message cap is 32 KB (lib/chat.cjs
     // maxMessageChars, mirrored by transport). The base system prompt plus
     // tool instructions must also fit, so the book context budget is kept
@@ -396,7 +453,10 @@ module.exports = function(app, redis, deps) {
             }
 
             const canEdit = tools.length > 0;
-            const bookContext = chatEngine.buildBookContext(bookData, { canEdit });
+            const modeNote = modeSwitchNote({
+                turnMode: sessionMode, storedMessages, storedSessionMode: session.mode, canEdit, isLocked,
+            });
+            const bookContext = chatEngine.buildBookContext(bookData, { canEdit, mode: sessionMode, isLocked });
             if (bookContext) {
                 // Connector per-message cap is 32 KB (ai-connector
                 // lib/chat.cjs maxMessageChars, mirrored by the transport) —
@@ -406,7 +466,7 @@ module.exports = function(app, redis, deps) {
                 const withinConnectorBudget = bookContext.length <= CONNECTOR_BOOK_CONTEXT_BUDGET;
                 systemPrompt += '\n\n' + (ai.transport !== 'connector' || withinConnectorBudget
                     ? bookContext
-                    : chatEngine.buildCompactBookContext(bookData, { canEdit }));
+                    : chatEngine.buildCompactBookContext(bookData, { canEdit, mode: sessionMode, isLocked }));
             }
 
             // Build API messages for AI call
@@ -414,20 +474,20 @@ module.exports = function(app, redis, deps) {
 
             if (hasMessagesArray) {
                 // Frontend format: full history in `messages` array, `system` as system prompt
-                apiMessages = [
+                apiMessages = withModeNote([
                     { role: 'system', content: systemPrompt },
                     ...messages.filter(hasNonEmptyContent),
-                ];
+                ], modeNote);
                 const lastUser = messages.filter(m => m.role === 'user').pop();
                 userContent = lastUser?.content || '';
             } else {
                 // Legacy format: single `message` string, reconstruct from DB
                 userContent = message;
-                apiMessages = [
+                apiMessages = withModeNote([
                     { role: 'system', content: systemPrompt },
                     ...(storedMessages.slice(-20).map(m => ({ role: m.role, content: m.content }))),
                     { role: 'user', content: message },
-                ];
+                ], modeNote);
             }
 
             const uiLang = interfaceLang(req.body?.lang, userContent);
@@ -473,7 +533,7 @@ module.exports = function(app, redis, deps) {
                     if (cres.ok) {
                         ({ processed, aiResponse, retried } = await settleConnectorTurn(ai, cres, {
                             messages: apiMessages, params, deadline, signal: disconnectSignal,
-                            bookData, bookId, canEdit, logTag: '[AI]', lang: uiLang,
+                            bookData, bookId, canEdit, isLocked, logTag: '[AI]', lang: uiLang,
                         }));
                     }
                 } finally {
@@ -498,7 +558,7 @@ module.exports = function(app, redis, deps) {
                 // retry when the model claimed a change without calling
                 // edit_book) — shared with the stream route.
                 const turn = await runCloudTurn(ai, apiMessages, tools, bookData, bookId, {
-                    canEdit, logTag: '[AI]', timeoutMs: AI_FETCH_TIMEOUT_MS, lang: uiLang,
+                    canEdit, isLocked, logTag: '[AI]', timeoutMs: AI_FETCH_TIMEOUT_MS, lang: uiLang,
                 });
                 if (turn.error) {
                     const upstreamError = describeUpstreamError(turn.error.status, turn.error.errText); // key-masked
@@ -519,7 +579,7 @@ module.exports = function(app, redis, deps) {
             const updatedMessages = [
                 ...storedMessages,
                 { role: 'user', content: userContent, timestamp: Date.now() },
-                { role: 'assistant', content: replyText, tool_calls: toolCalls, timestamp: Date.now() },
+                { role: 'assistant', content: replyText, tool_calls: toolCalls, mode: turnMode, timestamp: Date.now() },
             ];
 
             await sessionRepo.setMessages(activeSessionId, updatedMessages, Date.now(), turnMode);
@@ -554,7 +614,7 @@ module.exports = function(app, redis, deps) {
                         msgs.push({
                             role: 'assistant',
                             content: '⚠️ AI не ответил за отведённое время. Попробуйте отправить более короткий запрос или повторить позже.',
-                            error: true, timestamp: Date.now(),
+                            error: true, mode: turnMode, timestamp: Date.now(),
                         });
                         await sessionRepo.setMessages(activeSessionId, msgs, Date.now(), turnMode);
                     }
@@ -692,7 +752,7 @@ module.exports = function(app, redis, deps) {
                 const msgs = await sessionRepo.getMessages(activeSessionId);
                 if (userContent) msgs.push({ role: 'user', content: userContent, timestamp: Date.now() });
                 if (assistantText) {
-                    msgs.push({ role: 'assistant', content: assistantText, error: true, timestamp: Date.now() });
+                    msgs.push({ role: 'assistant', content: assistantText, error: true, mode: turnMode, timestamp: Date.now() });
                 }
                 await sessionRepo.setMessages(activeSessionId, msgs, Date.now(), turnMode);
             } catch (persistErr) {
@@ -770,33 +830,36 @@ module.exports = function(app, redis, deps) {
             }
 
             const canEdit = tools.length > 0;
-            const bookContext = chatEngine.buildBookContext(bookData, { canEdit });
+            const modeNote = modeSwitchNote({
+                turnMode: sessionMode, storedMessages, storedSessionMode: session.mode, canEdit, isLocked,
+            });
+            const bookContext = chatEngine.buildBookContext(bookData, { canEdit, mode: sessionMode, isLocked });
             if (bookContext) {
                 // Same connector per-message cap as the non-streaming route —
                 // oversized book JSON falls back to the compact summary.
                 const withinConnectorBudget = bookContext.length <= CONNECTOR_BOOK_CONTEXT_BUDGET;
                 systemPrompt += '\n\n' + (ai.transport !== 'connector' || withinConnectorBudget
                     ? bookContext
-                    : chatEngine.buildCompactBookContext(bookData, { canEdit }));
+                    : chatEngine.buildCompactBookContext(bookData, { canEdit, mode: sessionMode, isLocked }));
             }
 
             let apiMessages;
             if (hasMessagesArray) {
                 // Same empty-content guard as the non-streaming route — one
                 // empty turn must not poison the rest of the session.
-                apiMessages = [
+                apiMessages = withModeNote([
                     { role: 'system', content: systemPrompt },
                     ...messages.filter(hasNonEmptyContent),
-                ];
+                ], modeNote);
                 const lastUser = messages.filter(m => m.role === 'user').pop();
                 userContent = lastUser?.content || '';
             } else {
                 userContent = message;
-                apiMessages = [
+                apiMessages = withModeNote([
                     { role: 'system', content: systemPrompt },
                     ...(storedMessages.slice(-20).map(m => ({ role: m.role, content: m.content }))),
                     { role: 'user', content: message },
-                ];
+                ], modeNote);
             }
 
             // ── Stream phase: headers go out; every failure from here on is
@@ -904,7 +967,7 @@ module.exports = function(app, redis, deps) {
                     // contract as OpenAI SSE clients).
                     const { processed, aiResponse, retried } = await settleConnectorTurn(ai, cres, {
                         messages: apiMessages, params, deadline, signal: abort.signal,
-                        bookData, bookId, canEdit, logTag: '[AI STREAM]', lang: uiLang,
+                        bookData, bookId, canEdit, isLocked, logTag: '[AI STREAM]', lang: uiLang,
                     });
                     const finishReason = aiResponse.choices[0].finish_reason;
                     logTurn('[AI STREAM]', {
@@ -931,7 +994,7 @@ module.exports = function(app, redis, deps) {
                     // except the one corrective retry of an edit turn whose
                     // reply claimed a change without calling edit_book.
                     const turn = await runCloudTurn(ai, apiMessages, tools, bookData, bookId, {
-                        canEdit, logTag: '[AI STREAM]', lang: uiLang,
+                        canEdit, isLocked, logTag: '[AI STREAM]', lang: uiLang,
                         timeoutMs: clampStreamTimeoutMs(req.body?.timeout_ms),
                         signal: abort.signal,
                     });
@@ -1016,7 +1079,7 @@ module.exports = function(app, redis, deps) {
                 const updatedMessages = [
                     ...prevMessages,
                     ...(userText ? [{ role: 'user', content: userText, timestamp: Date.now() }] : []),
-                    { role: 'assistant', content: replyText, tool_calls: toolCalls || [], timestamp: Date.now() },
+                    { role: 'assistant', content: replyText, tool_calls: toolCalls || [], mode: turnMode, timestamp: Date.now() },
                 ];
                 await sessionRepo.setMessages(activeSessionId, updatedMessages, Date.now(), turnMode);
             } catch (persistErr) {
@@ -1050,6 +1113,20 @@ module.exports = function(app, redis, deps) {
     // whole. With opts.langRetry the turn can still be repeated: nothing at all
     // is saved and the result carries `languageRetry` (the findings and every
     // operation of the turn) for withLanguageRetry.
+    // Hero ids whose fields the applied patches wrote: /heroes/<id>/… and the
+    // scene override /chapters/<i>/scenes/<j>/look_patch/<id>/… .
+    function heroesTouchedBy(patches) {
+        const ids = new Set();
+        for (const p of patches || []) {
+            const path = p && typeof p.path === 'string' ? p.path : '';
+            let m = /^\/heroes\/([^/]+)(?:\/|$)/.exec(path);
+            if (m) ids.add(m[1]);
+            m = /^\/chapters\/[^/]+\/scenes\/[^/]+\/look_patch\/([^/]+)(?:\/|$)/.exec(path);
+            if (m) ids.add(m[1]);
+        }
+        return ids;
+    }
+
     async function processChatReply(rawContent, structuredToolCalls, bookData, bookId, opts = {}) {
         const canEdit = opts.canEdit === true;
         const logTag = opts.logTag || '[AI]';
@@ -1100,7 +1177,7 @@ module.exports = function(app, redis, deps) {
             let validationErrors = [];
             let languageFindings = [];
             if (!canEdit) {
-                err = 'the book cannot be changed in this mode (switch to the Edit mode; a locked book cannot be edited)';
+                err = opts.isLocked ? text.locked : text.notEditMode;
             } else if (!bookData) {
                 err = 'the book could not be loaded';
             } else {
@@ -1170,6 +1247,17 @@ module.exports = function(app, redis, deps) {
         if (editOutcome === 'applied') {
             if (!replyText) replyText = text.applied(patches.length);
             if (writtenFields.length > 0) replyText += `\n\n${text.written(fieldLabels(writtenFields, lang))}`;
+            // The hero was saved, but some of its other model fields are still
+            // not English (the edit was allowed to leave them — only the fields
+            // it wrote are checked). Name them and offer the translation.
+            const touched = heroesTouchedBy(patches);
+            if (touched.size > 0 && typeof chatEngine.lintPromptLanguage === 'function') {
+                const remaining = chatEngine.lintPromptLanguage(workingBook)
+                    .filter((f) => f.hero_id && touched.has(f.hero_id));
+                if (remaining.length > 0) {
+                    replyText += `\n\n${text.remaining(fieldLabels(remaining, lang))}`;
+                }
+            }
             if (editErrors.length > 0) replyText += `\n\n${text.partly(editErrors.join('; '))}`;
         } else if (editOutcome === 'rejected') {
             replyText = text.rejected(editErrors.join('; '));
@@ -1274,9 +1362,9 @@ module.exports = function(app, redis, deps) {
     //     ("you did not call edit_book…"); if it still applies nothing, the
     //     honest "NOT changed" reply of the first pass stays;
     //   - the edit wrote non-English model fields (withLanguageRetry).
-    async function runCloudTurn(ai, apiMessages, tools, bookData, bookId, { canEdit, logTag, timeoutMs, signal, lang }) {
+    async function runCloudTurn(ai, apiMessages, tools, bookData, bookId, { canEdit, isLocked, logTag, timeoutMs, signal, lang }) {
         const deadline = Date.now() + timeoutMs;
-        const opts = { canEdit, logTag, lang, langRetry: true };
+        const opts = { canEdit, isLocked, logTag, lang, langRetry: true };
         const complete = (messages, ms) => cloudChatCompletion(ai, messages, tools, { timeoutMs: ms, signal });
         const settle = (turn, messages) => withLanguageRetry(turn, { messages, complete, deadline, bookData, bookId, opts });
 
@@ -1320,8 +1408,8 @@ module.exports = function(app, redis, deps) {
     // Post-processing of a connector answer, with the language retry over the
     // same connector. The retry is not streamed: the terminal event carries the
     // final text.
-    async function settleConnectorTurn(ai, cres, { messages, params, deadline, signal, bookData, bookId, canEdit, logTag, lang }) {
-        const opts = { canEdit, logTag, lang, langRetry: true };
+    async function settleConnectorTurn(ai, cres, { messages, params, deadline, signal, bookData, bookId, canEdit, isLocked, logTag, lang }) {
+        const opts = { canEdit, isLocked, logTag, lang, langRetry: true };
         const aiResponse = connectorResponse(cres);
         const processed = await processCompletion(aiResponse, bookData, bookId, opts);
         const complete = async (retryMessages, timeoutMs) => {

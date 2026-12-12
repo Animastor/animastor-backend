@@ -59,6 +59,9 @@ const MESSAGES = {
         rejected: (reasons) => `⚠️ Книга НЕ изменена: ${reasons}`,
         notEnglish: (labels) => `поля для моделей генерации должны быть на английском, а ассистент прислал их на другом языке (${labels}). Повторите просьбу.`,
         written: (labels) => `Описание для моделей генерации записано по-английски (${labels}).`,
+        remaining: (labels) => `Ещё не на английском: ${labels}. Перевести?`,
+        notEditMode: 'книга не меняется в этом режиме — переключитесь в режим «Редактор»',
+        locked: 'книга заблокирована — снимите блокировку, чтобы вносить правки',
     },
     en: {
         applied: (n) => `✅ Changes applied: ${n} change(s) to the book.`,
@@ -66,6 +69,9 @@ const MESSAGES = {
         rejected: (reasons) => `⚠️ The book was NOT changed: ${reasons}`,
         notEnglish: (labels) => `the fields for the generation models must be in English, but the assistant sent them in another language (${labels}). Please repeat the request.`,
         written: (labels) => `The description for the generation models was written in English (${labels}).`,
+        remaining: (labels) => `Still not in English: ${labels}. Translate?`,
+        notEditMode: 'the book cannot be changed in this mode — switch to the Edit mode',
+        locked: 'the book is locked — unlock it to make changes',
     },
 };
 
