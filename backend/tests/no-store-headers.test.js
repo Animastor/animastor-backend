@@ -24,6 +24,10 @@ const POLL_PATHS = [
     // book structure (2026-12-02, book-structure-refresh)
     '/book/ba_1',
     '/book/ba_1/',
+    // AI assistant history (2026-12-12, assistant-chat-history-fix)
+    '/ai/sessions',
+    '/ai/sessions/',
+    '/ai/sessions/ai-session-1/messages',
 ];
 const CACHEABLE_PATHS = [
     // media / downloads under /book/:id/ keep the default caching
@@ -42,6 +46,10 @@ const CACHEABLE_PATHS = [
     // removed 2026-11-28 (ORCHESTRATION_V2 §11.3) — no longer polling paths
     '/book/ba_1/progress-panel',
     '/book/ba_1/generation-state',
+    // the session itself is not a restore path; only the list and messages are
+    '/ai/sessions/ai-session-1',
+    '/ai/chat',
+    '/ai/sessions-history',
 ];
 
 function buildApp() {
@@ -56,6 +64,9 @@ function buildApp() {
     });
     app.get('/api/v1/book/:id/generate/progress', (req, res) => res.json({ book_id: req.params.id, active: false, commands: [] }));
     app.get('/api/v1/book/:id', (req, res) => res.json({ book_id: req.params.id }));
+    app.get('/api/v1/ai/sessions', (req, res) => res.json({ sessions: [] }));
+    app.get('/api/v1/ai/sessions/:id/messages', (req, res) => res.json({ messages: [] }));
+    app.get('/api/v1/ai/sessions/:id', (req, res) => res.json({ session: { id: req.params.id } }));
     app.get('/api/v1/book/:id/cover', (req, res) => res.json({ cover: req.params.id }));
     app.post('/api/v1/book/:id/assets-state', (req, res) => res.json({ ok: true }));
     return app;
@@ -130,6 +141,16 @@ describe('О1 no-store for polling endpoints', () => {
         const r2 = await get('/api/v1/book/b1', { 'If-None-Match': '*' });
         expect(r2.status).to.equal(200);
         expect(JSON.parse(r2.text)).to.deep.equal({ book_id: 'b1' });
+    });
+
+    it('GET /ai/sessions and /ai/sessions/:id/messages → no-store, no ETag', async () => {
+        for (const p of ['/api/v1/ai/sessions', '/api/v1/ai/sessions/ai-session-1/messages']) {
+            const r = await get(p);
+            expect(r.status, p).to.equal(200);
+            expect(r.headers['cache-control'], p).to.equal('no-store');
+            expect(r.headers.pragma, p).to.equal('no-cache');
+            expect(r.headers.etag, p).to.equal(undefined);
+        }
     });
 
     it('other GETs and non-GET methods keep Express defaults (ETag, no Cache-Control)', async () => {

@@ -18,11 +18,14 @@
  * composition root fails fast on a bad adapter instead of at request time.
  *
  * Required surface (the exact historical usage of the contour):
- *   listSessionsForBook(bookId)            → Promise<rows>
+ *   listSessionsForBook(bookId)            → Promise<rows with messages
+ *                                            only, updated_at DESC, each
+ *                                            carrying preview + message_count>
  *   getSession(id)                          → Promise<row|null>
  *   getMessages(id)                         → Promise<Array>
  *   createSession(session)                  → Promise<void>
- *   setMessages(id, messages, updatedAt?)   → Promise<void>
+ *   setMessages(id, messages, updatedAt?, mode?) → Promise<void>
+ *                                            (mode null keeps the stored one)
  *   renameSession(id, title, updatedAt?)    → Promise<id|null>
  *   deleteSession(id)                       → Promise<id|null>
  *   getBookIdForSession(id)                 → Promise<bookId|null>

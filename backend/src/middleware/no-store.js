@@ -32,6 +32,12 @@ const NO_STORE_PATHS = [
     // book-scoped generate API v2 (ADR ORCHESTRATION_V2 §11.1): /book/:id/generate,
     // /generate/progress, /generate/stream, …
     /^\/book\/[^/]+\/generate(?:\/|$)/,
+    // AI assistant history (reports/2026-12-12/assistant-chat-history-fix.md):
+    // a cached empty session list made the client create a new empty session,
+    // and the old chat then looked lost. GET /ai/sessions and
+    // GET /ai/sessions/:id/messages must never be cached or revalidated.
+    /^\/ai\/sessions\/?$/,
+    /^\/ai\/sessions\/[^/]+\/messages\/?$/,
 ];
 
 /** `true` when `path` (relative to /api/v1, without query) is a polling path. */
