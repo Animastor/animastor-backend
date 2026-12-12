@@ -2,8 +2,7 @@
 
 ## 0.11.0 (2026-12-12, unpublished)
 
-Needs `@animastor/vbook-runtime` ≥ 0.12.0 (until it is published the dependency is `file:../animastor-vbook-runtime`:
-replace it with `^0.12.0` BEFORE publishing this package).
+Needs `@animastor/vbook-runtime` ≥ 0.12.0 (`^0.12.0` from the registry).
 
 - Computed hero fields of `GET /book`: `voice.reference_freshness` / `voice.reference_warning`, `freshness` / `warning` of
   the portrait in `image_refs[]` and of `looks[].image_ref` (animastor-docs `architecture/IMAGE_REFERENCES.md` §7.1).
