@@ -90,6 +90,9 @@ function buildComposition({ sessionRepo, order }) {
                 return { IMAGE_PROMPT_MAX_CHARS: 4000 };
             case './middleware/workspace-ownership':
                 return { resolveWorkspaceForBook: async () => null };
+            // EDITOR_LAYOUT_V2 §6.6: editorPorts.requireUser (POST …/full-text/rebuild)
+            case './middleware/input-guard':
+                return { requireUser: (req, res, next) => next() };
             // 2026-11-22: the /regenerate "nothing to generate" guard
             // (422 book_has_no_text) injected into routeDeps.
             case './helpers/book-text.cjs':

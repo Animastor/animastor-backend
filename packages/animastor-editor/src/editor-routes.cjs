@@ -14,7 +14,12 @@
 // PATCH scene/metadata/locations, DELETE book (VBook 4 step 4 removed
 // PATCH characters/voices/behaviors — heroes: ./hero-routes.cjs).
 
-const { setDeep, findUnitInScene, normalizeFieldValue, rebuildFullText } = require('./scene-patch-utils.cjs');
+const { setDeep, findUnitInScene, normalizeFieldValue } = require('./scene-patch-utils.cjs');
+// 0.12.0 (EDITOR_LAYOUT_V2 §6.6): a manual edit of audio.full_text is not overwritten
+const {
+    isNarrationScene, joinUnitTexts, fullTextInSync, fullTextState,
+    rebuildFullText, rebuildIfAuto, applyReplacedScene, fullTextReport,
+} = require('./full-text.cjs');
 // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
 const { createAfterCommit } = require('./after-commit.cjs');
 // VBook 4 (VBOOK_FORMAT_V4): the model is { manifest, book, bible, locations,
@@ -22,9 +27,9 @@ const { createAfterCommit } = require('./after-commit.cjs');
 // hero routes (./hero-routes.cjs); the 3.1 routes /characters, /voices,
 // /behaviors are gone (step 4).
 const { legacyBodyKeys, enrichHero, stripComputed } = require('./hero-api.cjs');
-const { decorateBook, stripView } = require('./book-view.cjs');
+const { decorateBook, stripView, stripSceneView } = require('./book-view.cjs');
 const { registerPageRoutes } = require('./page-routes.cjs');
-const { joinInside, isValidBuildId } = require('@animastor/vbook-runtime/safe-paths');
+const { joinInside, isValidBuildId, isValidBookId, isSafeChapterFile } = require('@animastor/vbook-runtime/safe-paths');
 const {
     isUnsupportedVersionError, unsupportedVersionBody,
 } = require('@animastor/vbook-runtime/vbook-version.cjs');
@@ -57,6 +62,9 @@ module.exports = function(app, redis, deps) {
     const afterCommit = createAfterCommit({ editorPorts, bookDiff, storage, sceneAssetsRepo });
     const sourceCoverageAudit = editorPorts.auditCoverage;
     const IMAGE_PROMPT_MAX_CHARS = editorPorts.promptLimit;
+    // 0.12.0: the host middleware; without it the route is closed to everyone
+    const requireUser = editorPorts.requireUser
+        || ((req, res) => res.status(401).json({ error: 'Sign in required', code: 'login_required' }));
     const PROMPT_PATH_KEYS = new Set(['image.prompt', 'visual.prompt', 'video.action']);
 
     // <outputRoot>/<build_id> — where a hero's reference files live (read only).
@@ -65,6 +73,22 @@ module.exports = function(app, redis, deps) {
         const buildId = bookData && bookData.manifest && bookData.manifest.build_id;
         if (!root || !isValidBuildId(buildId)) return null;
         try { return joinInside(root, buildId); } catch (_) { return null; }
+    }
+
+    /** Read a book for a write route; answers 404 / 409 itself and returns null. */
+    function readBookForWrite(req, res, bookId) {
+        let data;
+        try {
+            data = editorModel.read(bookId);
+        } catch (readErr) {
+            if (isUnsupportedVersionError(readErr)) {
+                res.status(409).json(unsupportedVersionBody(readErr, requestLanguage(req)));
+                return null;
+            }
+            throw readErr;
+        }
+        if (!data) { res.status(404).json({ error: 'Book not found' }); return null; }
+        return data;
     }
 
     function promptLengthError(field, value) {
@@ -323,6 +347,8 @@ module.exports = function(app, redis, deps) {
 
             const bookBeforePatch = JSON.parse(JSON.stringify(oldBook));
 
+            stripSceneView(incomingScene); // computed fields of GET /book are never stored
+
             let targetScene = null;
             let targetChapter = null;
             let sceneIndex = -1;
@@ -343,6 +369,10 @@ module.exports = function(app, redis, deps) {
             if (!targetScene) {
                 return res.status(404).json({ error: 'Scene not found in book' });
             }
+
+            // §6.6: who owns full_text is decided before anything is applied
+            const fullTextBefore = fullTextState(targetScene);
+            let fullTextRebuilt = false;
 
             if (fields) {
                 // F8: flat dotted-path fields — server merges using setDeep().
@@ -368,8 +398,9 @@ module.exports = function(app, redis, deps) {
                         setDeep(unit, key, value === '' ? null : value);
                     }
                     // Rebuild audio.full_text when unit text or type changes so narration
-                    // audio generation uses the current unit structure.
-                    if (textChanged) rebuildFullText(targetScene);
+                    // audio generation uses the current unit structure — unless the
+                    // text was edited by hand.
+                    if (textChanged) fullTextRebuilt = rebuildIfAuto(targetScene, fullTextBefore);
                     log(`[PATCH BOOK] ${bookId}/${chapterId}/${sceneId}/${unit_id}: fields=${Object.keys(fields).join(', ')}`);
                 } else {
                     // VBook 4 (§4a): a scene overrides a hero's look by
@@ -387,6 +418,7 @@ module.exports = function(app, redis, deps) {
                         if (lookProblem) return res.status(400).json({ error: 'invalid_look_field', field: key, message: lookProblem });
                     }
                     for (const [key, value] of Object.entries(fields)) {
+                        if (key === 'full_text_in_sync') continue; // computed, never stored
                         if (key.startsWith('looks.') || key.startsWith('look_patch.')) {
                             setSceneLookField(targetScene, key, value);
                             continue;
@@ -429,7 +461,7 @@ module.exports = function(app, redis, deps) {
                 for (const [key, value] of Object.entries(unitFields)) {
                     setDeep(unit, key, value);
                 }
-                if (textChangedLegacy) rebuildFullText(targetScene);
+                if (textChangedLegacy) fullTextRebuilt = rebuildIfAuto(targetScene, fullTextBefore);
                 log(`[PATCH BOOK] ${bookId}/${chapterId}/${sceneId}/${unit_id}: ${Object.keys(unitFields).join(', ')}`);
             } else {
                 const oversized = findOversizedPromptInScene(incomingScene);
@@ -437,7 +469,8 @@ module.exports = function(app, redis, deps) {
                     return res.status(400).json({ error: promptLengthError(oversized.path, oversized) });
                 }
                 oldBook.chapters.find(ch => ch.chapter_id === chapterId).scenes[sceneIndex] = incomingScene;
-                rebuildFullText(incomingScene);
+                fullTextRebuilt = applyReplacedScene(targetScene, incomingScene);
+                targetScene = incomingScene;
                 log(`[PATCH BOOK] ${bookId}/${chapterId}/${sceneId}: full scene replaced`);
             }
 
@@ -453,9 +486,57 @@ module.exports = function(app, redis, deps) {
             return res.json({
                 saved: true, book_id: bookId, chapter_id: chapterId, scene_id: sceneId,
                 unit_id: unit_id || null, dirty_scenes: diff.dirty_scenes.length,
+                full_text: fullTextReport(targetScene, fullTextBefore, fullTextRebuilt),
             });
         } catch (err) {
             console.error('[PATCH BOOK] Error:', err.message);
+            return res.status(err.statusCode || 500).json({ error: err.message });
+        }
+    });
+
+    // ======================================================
+    // REBUILD audio.full_text FROM THE UNITS (explicit command, §6.6)
+    // ======================================================
+    // The only way a manual voice text is replaced by the unit texts. Already in
+    // step (up to whitespace) → nothing is written, the audio does not go stale.
+    app.post('/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/full-text/rebuild', requireUser, async (req, res) => {
+        try {
+            const { bookId, chapterId, sceneId } = req.params;
+            if (!isValidBookId(bookId)) return res.status(400).json({ error: 'invalid book id', code: 'invalid_book_id' });
+            // both ids are single safe segments (the grammar of a chapter file name)
+            if (![chapterId, sceneId].every((id) => isSafeChapterFile(`${id}.json`))) {
+                return res.status(400).json({ error: 'invalid id', code: 'invalid_id' });
+            }
+            const bookData = readBookForWrite(req, res, bookId);
+            if (!bookData) return undefined;
+            const chapter = (bookData.chapters || []).find((c) => c && c.chapter_id === chapterId);
+            const scene = chapter && (chapter.scenes || []).find((s) => s && s.scene_id === sceneId);
+            if (!scene) return res.status(404).json({ error: 'scene_not_found', chapter_id: chapterId, scene_id: sceneId });
+            if (!isNarrationScene(scene)) {
+                return res.status(409).json({ error: 'not_narration', message: 'a dialogue scene is voiced from its units, full_text is not used' });
+            }
+            if (!joinUnitTexts(scene)) {
+                return res.status(409).json({ error: 'no_unit_text', message: 'every unit of the scene is empty — the voice text is not erased' });
+            }
+
+            const state = fullTextState(scene);
+            let rebuilt = false;
+            let dirty = 0;
+            if (!fullTextInSync(scene)) {
+                const before = JSON.parse(JSON.stringify(bookData));
+                rebuilt = rebuildFullText(scene);
+                editorModel.commit(bookData, null);
+                const after = editorModel.read(bookId) || bookData;
+                const synced = await afterCommit(bookId, before, after, { tag: 'REBUILD FULL TEXT' });
+                dirty = synced.dirty_scenes.length;
+            }
+            log(`[REBUILD FULL TEXT] ${bookId}/${chapterId}/${sceneId}: state=${state} rebuilt=${rebuilt}`);
+            return res.json({
+                saved: true, chapter_id: chapterId, scene_id: sceneId,
+                full_text: fullTextReport(scene, state, rebuilt), dirty_scenes: dirty,
+            });
+        } catch (err) {
+            console.error('[REBUILD FULL TEXT] Error:', err.message);
             return res.status(err.statusCode || 500).json({ error: err.message });
         }
     });
@@ -593,20 +674,7 @@ module.exports = function(app, redis, deps) {
         book, editorModel, bookDiff, storage, sceneAssetsRepo, log, afterCommit,
         promptLimit: IMAGE_PROMPT_MAX_CHARS,
         purge: editorPorts.purge,
-        readBook(req, res, bookId) {
-            let data;
-            try {
-                data = editorModel.read(bookId);
-            } catch (readErr) {
-                if (isUnsupportedVersionError(readErr)) {
-                    res.status(409).json(unsupportedVersionBody(readErr, requestLanguage(req)));
-                    return null;
-                }
-                throw readErr;
-            }
-            if (!data) { res.status(404).json({ error: 'Book not found' }); return null; }
-            return data;
-        },
+        readBook: readBookForWrite,
     });
 
     // ======================================================

@@ -88,6 +88,7 @@ const EDITOR_ROUTES = [
     ['delete', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId'],
     ['post', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units'],
     ['delete', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units/:unitId'],
+    ['post', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/full-text/rebuild'], // editor 0.12.0 (EDITOR_LAYOUT_V2 §6.6)
     // hero-routes.cjs (15) — VBook 4 step 4; the nine 3.1 routes /characters,
     // /voices, /behaviors (3 PATCH in core, 6 POST/DELETE in entity CRUD) are gone
     ['get', '/api/v1/book/:bookId/heroes'],
@@ -175,7 +176,7 @@ describe('E1: editor registrars register exactly the frozen edit surface', () =>
         return registered;
     }
 
-    it('registers exactly the 35 frozen method+path pairs (nothing more)', () => {
+    it('registers exactly the 36 frozen method+path pairs (nothing more)', () => {
         const got = register().map((r) => [r.method, r.path]).sort();
         expect(got, 'edit route surface changed').to.deep.equal([...EDITOR_ROUTES].sort());
     });

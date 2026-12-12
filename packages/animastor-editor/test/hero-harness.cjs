@@ -129,6 +129,8 @@ async function startHeroServer({ ports = {} } = {}) {
             resolveOwnership: async () => 'ws',
             rollbackOwnership: async () => {},
             outputRoot: outputDir,
+            // 0.12.0: a signed-in user = the x-test-user header
+            requireUser: (req, res, next) => (req.headers['x-test-user'] ? next() : res.status(401).json({ code: 'login_required' })),
             ...ports, // 0.9.0: persist / layerConfig (v5-step4c.test.js)
         },
         utils: { log: () => {} },

@@ -78,6 +78,8 @@ const editorPorts = createEditorPorts({
         resolveOwnership,         // workspace-ownership attach (POST /book/blank)
         rollbackOwnership,        // registry-row rollback on failed blank commit
         outputRoot,               // artifact root (read only): state of hero reference files
+        persist, layerConfig,     // book-persist step after a commit; PG layer_config of GET /book
+        requireUser,              // middleware «signed-in user only» (full-text/rebuild; absent → 401)
     },
 });
 createEditorRoutes(app, redis, { ...routeDeps, editorModel, editorPorts });
@@ -85,7 +87,7 @@ createEntityCrudRoutes(app, redis, { ...routeDeps, editorModel, editorPorts });
 createHeroRoutes(app, redis, { ...routeDeps, editorModel, editorPorts });
 ```
 
-## Frozen HTTP surface (32 endpoints)
+## Frozen HTTP surface (36 endpoints)
 
 ```
 GET    /api/v1/book/:bookId                                  PUT    /api/v1/book/:bookId
@@ -98,6 +100,7 @@ POST   /api/v1/book/:bookId/chapters                         DELETE /api/v1/book
 POST   /api/v1/book/:bookId/chapters/:chapterId/scenes       DELETE /api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId
 POST   /api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units
 DELETE /api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units/:unitId
+POST   /api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/full-text/rebuild
 
 hero API (VBook 4, 0.5.0 — animastor-docs architecture/VBOOK_FORMAT_V4.md §8.2):
 GET    /api/v1/book/:bookId/heroes                           GET    /api/v1/book/:bookId/heroes/:heroId
@@ -126,7 +129,7 @@ Guards: [`backend/tests/architecture/editor-route-split.test.js`](https://github
   (`@animastor/editor/...`) throw `ERR_PACKAGE_PATH_NOT_EXPORTED` at runtime and are
   rejected by the PB1 architecture guard.
 - `createEditorPorts` is public through the root: it is the composition-root seam
-  the host fills before route registration (the frozen 9-port contract above).
+  the host fills before route registration (the frozen 10-port contract above).
 - The pure `cyr-latin-map` transliteration module is **internal**. Hosts that need
   Cyrillic→Latin normalization outside the Editor should keep their own copy (the
   Animastor backend carries a byte-parity twin guarded by the PB5 test) — the

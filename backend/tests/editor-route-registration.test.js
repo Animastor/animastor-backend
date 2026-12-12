@@ -13,7 +13,7 @@
 //     (same object, 4 factories) and are NOT callable — the call-site
 //     must destructure the factories (no shim-as-function masking);
 //   - createEditorRoutes + createEntityCrudRoutes + createHeroRoutes register
-//     the frozen 35-endpoint editor surface (8 core + 9 entity/structure CRUD
+//     the frozen 36-endpoint editor surface (9 core + 9 entity/structure CRUD
 //     + 15 hero routes — VBook 4 step 4);
 //   - the composition-root seams fail closed (missing editorPorts /
 //     editorModel / persistBook throw at registration time);
@@ -60,6 +60,7 @@ const EDITOR_ENDPOINTS = [
     ['delete', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId'],
     ['post', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units'],
     ['delete', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/units/:unitId'],
+    ['post', '/api/v1/book/:bookId/chapters/:chapterId/scenes/:sceneId/full-text/rebuild'], // editor 0.12.0 (EDITOR_LAYOUT_V2 §6.6)
     // hero-routes.cjs (15) — VBook 4 step 4 (VBOOK_FORMAT_V4 §8.2); the nine
     // /characters, /voices, /behaviors routes of 3.1 are gone
     ['get', '/api/v1/book/:bookId/heroes'],
@@ -125,7 +126,7 @@ describe('editor registration contract (Phase 4.1 regression)', () => {
         expect(Object.keys(shim).sort()).to.deep.equal(PACKAGE_FACTORIES.slice().sort());
     });
 
-    it('the three registrars freeze the 35-endpoint editor surface', () => {
+    it('the three registrars freeze the 36-endpoint editor surface', () => {
         const { app, routes } = fakeApp();
         pkg.createEditorRoutes(app, {}, fakeDeps());
         pkg.createEntityCrudRoutes(app, {}, fakeDeps());

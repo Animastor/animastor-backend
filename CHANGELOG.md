@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — ручная правка `audio.full_text` не затирается (ветка `feat/fulltext-protect`)
+
+Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.6; отчёт — `reports/2026-12-12/fulltext-protect.md`.
+
+- `@animastor/editor` 0.12.0 (**не опубликован**): состояние `auto | manual` до записи, поле ответа `full_text`,
+  вычисляемое `scene.full_text_in_sync` в `GET /book`, команда `POST …/full-text/rebuild`.
+- `backend.cjs`: порт `editorPorts.requireUser` (старый 0.11.0 его игнорирует).
+- Пин backend пока `^0.11.0`: образ из main собирается и работает **по-старому**. До публикации и обновления lock
+  падают три теста — `packages-published` и два в `editor-route-registration` (маршрута нет в 0.11.0 из реестра).
+
 ## 2026-12-12 — выпуск: `@animastor/vbook-runtime` 0.12.0, `@animastor/editor` 0.11.0 из реестра, пин backend
 
 - Оба пакета опубликованы владельцем; содержимое архивов npm совпадает с `packages/`.

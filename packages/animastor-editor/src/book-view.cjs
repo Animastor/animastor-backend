@@ -10,6 +10,8 @@
 //   chapters[].scenes[].display_label «Сцена N» (N = 1..M within the chapter)
 //   pages (book.cover, structure.parts[].title_page / epigraph_page,
 //   chapters[].title_page) get `display_label` too («Обложка», «Титул: Глава первая»)
+//   chapters[].scenes[].full_text_in_sync  does audio.full_text say the same as the
+//                          units (EDITOR_LAYOUT_V2 §6.6); null for a dialogue scene
 // `display_label`, not `label`: chapter.label is a stored field (the word of
 // the book, «Глава») and must survive a GET → PUT round trip.
 // Labels are in the book language (book.language; en / ru, ru by default).
@@ -21,6 +23,8 @@
 'use strict';
 
 const labels = require('@animastor/vbook-runtime/labels');
+
+const { fullTextInSync } = require('./full-text.cjs');
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -41,7 +45,9 @@ function decorateBook(runtime, bookData) {
         if (!isObj(ch)) continue;
         ch.display_label = chapterLabel.has(ch.chapter_id) ? chapterLabel.get(ch.chapter_id) : null;
         (Array.isArray(ch.scenes) ? ch.scenes : []).forEach((sc, i) => {
-            if (isObj(sc)) sc.display_label = labels.sceneLabel(i + 1, lang);
+            if (!isObj(sc)) return;
+            sc.display_label = labels.sceneLabel(i + 1, lang);
+            sc.full_text_in_sync = fullTextInSync(sc);
         });
     }
     const order = runtime.collectPlaybackOrder(bookData, lang ? { lang } : undefined);
@@ -52,6 +58,15 @@ function decorateBook(runtime, bookData) {
     }
     bookData.playback_order = order;
     return bookData;
+}
+
+/** Drop the computed view fields of one scene (PUT /book, PATCH … {scene}). */
+function stripSceneView(scene) {
+    if (!isObj(scene)) return scene;
+    delete scene.display_label;
+    delete scene.display_index;
+    delete scene.full_text_in_sync;
+    return scene;
 }
 
 /**
@@ -68,7 +83,7 @@ function stripView(runtime, bookData) {
         delete ch.is_special;
         delete ch.display_number;
         for (const sc of Array.isArray(ch.scenes) ? ch.scenes : []) {
-            if (isObj(sc)) { delete sc.display_label; delete sc.display_index; }
+            stripSceneView(sc);
         }
     }
     let pages = [];
@@ -77,4 +92,4 @@ function stripView(runtime, bookData) {
     return bookData;
 }
 
-module.exports = { decorateBook, stripView, bookLang };
+module.exports = { decorateBook, stripView, stripSceneView, bookLang };

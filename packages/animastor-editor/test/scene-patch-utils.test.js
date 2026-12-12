@@ -1,5 +1,6 @@
 const assert = require('assert');
-const { setDeep, findUnitInScene, rebuildFullText } = require('../src/scene-patch-utils.cjs');
+const { setDeep, findUnitInScene } = require('../src/scene-patch-utils.cjs');
+const { rebuildFullText } = require('../src/full-text.cjs');
 
 describe('scene-patch-utils', () => {
     describe('setDeep', () => {
