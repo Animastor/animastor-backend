@@ -39,7 +39,7 @@
         "url": "https://github.com/Animastor/animastor-backend/issues"
     },
     "dependencies": {
-        "@animastor/vbook-runtime": "file:../animastor-vbook-runtime"
+        "@animastor/vbook-runtime": "^0.12.0"
     },
     "devDependencies": {
         "chai": "^6.2.2",
