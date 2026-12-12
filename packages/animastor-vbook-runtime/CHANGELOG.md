@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.1 (2026-12-12, unpublished)
+
+The fields read by the models are English (animastor-docs `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8).
+
+- New `./prompt-lang-lint`: `collectPromptFields(book)` (every filled model field: hero passport, looks, `look_patch`,
+  voice, behaviour rule actions, unit image / video / state, locations, environment, bible, page prompts),
+  `lintPromptLanguage(book)`, `writtenPromptFields(before, after)` (what an edit wrote, compared by text),
+  `notEnglish(entries)`, `hasNonLatinLetter(text)`. A letter that is not Latin — `/(?!\p{Script=Latin})\p{L}/u`;
+  quoted text of a page prompt (the inscription) is skipped.
+- Both loaders add the non-blocking `hero_issues` warning `prompt_field_not_english`: one per hero (`hero_id`, `fields`,
+  `count`, `findings`), one of the book without `hero_id` for the fields outside the hero files. Nothing is changed.
+- Tests `test/prompt-lang-lint.test.js`.
+
 ## 0.11.0 (2026-12-11, unpublished)
 
 Image references of a hero (animastor-docs `architecture/IMAGE_REFERENCES.md` §3, §6.2, §7; stage 1).

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-12 — ассистент пишет поля для моделей по-английски (ветка `feat/assistant-prompt-lang`)
+
+Нормативно — `animastor-docs` `07-agents-and-generators/LANGUAGE_ARCHITECTURE.md` §8.
+
+- **`@animastor/vbook-runtime` 0.11.1** и **`@animastor/assistant` 0.7.0** (оба не опубликованы) — см. CHANGELOG пакетов.
+- `backend.cjs` передаёт в движок чата `promptLangLint` (`@animastor/vbook-runtime/prompt-lang-lint`).
+- **Порядок выпуска:** опубликовать оба пакета → `backend/package.json` (`assistant` `^0.7.0`, `vbook-runtime` `^0.11.1`)
+  и lock → образ. С прежним lock backend не запустится: в 0.11.0 нет `./prompt-lang-lint`; до публикации падает и
+  `tests/packages-published.test.js`.
+
 ## 2026-12-12 — hotfix: команды от вошедшего пользователя (ветка `fix/image-refs-user-id`)
 
 - `orchestration-v2/image-ref-routes.js`, `voice-routes.js`, `routes.js` — `userIdOf` читает `req.user.userId`. Это

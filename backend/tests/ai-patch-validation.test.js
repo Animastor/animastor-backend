@@ -108,6 +108,7 @@ describe('AI Patch Validation — bundle contract guard (VBook 4 heroes)', () =>
 
         bookModule.saveBookBundle({ ...fixed.result, chapters: [] });
         const onDisk = JSON.parse(fs.readFileSync(heroFile('svetlana'), 'utf8'));
+        delete onDisk.voice.timbre_source; // 'user' since assistant 0.7.0 — checked in the package (prompt-lang.test.js)
         expect(onDisk).to.deep.equal({ schema: 'animastor.character/1', name: 'Светлана', voice: { timbre: 'Мягкий женский голос, тёплый тембр.' }, id: 'svetlana' });
         expect(JSON.parse(fs.readFileSync(heroFile('narrator'), 'utf8')).voice.timbre).to.equal('Deep calm voice.');
     });

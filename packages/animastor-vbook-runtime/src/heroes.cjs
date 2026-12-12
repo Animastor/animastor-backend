@@ -15,6 +15,7 @@
 
 const { normalizeForMatch } = require('./character-identity');
 const { lintPassport } = require('./passport-lint.cjs');
+const { lintPromptLanguage } = require('./prompt-lang-lint.cjs');
 
 const CANONICAL_ID_RE = /^[a-z0-9]+(?:_[a-z0-9]+)*$/;
 const MAX_HERO_ID_LENGTH = 64;
@@ -168,6 +169,7 @@ function sortHeroes(heroes, charactersOrder) {
 //                        (there is no narrator voice to clone) — owner, В8
 //   duplicate_rule_id  (non-blocking) — the later rule is not applied (§6.2)
 //   ambiguous_alias    (non-blocking) — the alias is left out of the index (§7)
+//   prompt_field_not_english (non-blocking) — a model field with non-Latin text
 function collectBookHeroIssues(book) {
     const issues = [];
     if (!narrator(book)) {
@@ -185,6 +187,7 @@ function collectBookHeroIssues(book) {
     }
     issues.push(...possibleDuplicateIssues(book));
     issues.push(...passportSituationalIssues(book));
+    issues.push(...heroPromptLanguageIssues(book));
     return issues;
 }
 
@@ -209,6 +212,40 @@ function passportSituationalIssues(book) {
         });
     }
     return out;
+}
+
+// ── model fields are English (LANGUAGE_ARCHITECTURE §1–2, owner 12.12) ────
+// Computed on read like passport_situational, NON-blocking, whoever wrote the
+// field: `prompt_field_not_english`, one per hero (passport, looks, voice,
+// behaviour rules). The fields outside the hero files — locations, scenes,
+// units, pages, the bible — are one issue of the book without hero_id.
+const MAX_PROMPT_LANG_FINDINGS = 50;
+
+function promptLanguageIssue(findings, subject, extra) {
+    const fields = [...new Set(findings.map((f) => f.field))];
+    return {
+        ...extra,
+        code: 'prompt_field_not_english',
+        fields,
+        count: findings.length,
+        findings: findings.slice(0, MAX_PROMPT_LANG_FINDINGS),
+        message: `${subject}: fields for the image, video and voice models are not in English — translate them: ${fields.join(', ')}`,
+        blocking: false,
+    };
+}
+
+function heroPromptLanguageIssues(book) {
+    const byHero = new Map();
+    for (const f of lintPromptLanguage({ heroes: heroList(book) })) {
+        if (!byHero.has(f.hero_id)) byHero.set(f.hero_id, []);
+        byHero.get(f.hero_id).push(f);
+    }
+    return [...byHero].map(([id, findings]) => promptLanguageIssue(findings, `"${id}"`, { hero_id: id }));
+}
+
+function bookPromptLanguageIssues(book) {
+    const findings = lintPromptLanguage({ ...book, heroes: [] });
+    return findings.length ? [promptLanguageIssue(findings, 'the book', {})] : [];
 }
 
 // ── possible duplicates (owner's decision 18.11, step 4) ─────────────────
@@ -277,7 +314,9 @@ function possibleDuplicateIssues(book) {
 // ── scene participants (owner's decision 18.11, step 4) ──────────────────
 // image and video take a participant ONLY by its exact hero id. An id that
 // names no hero (and no broken hero file either — that one is already a
-// blocking problem of its own) is a non-blocking warning of the book.
+// blocking problem of its own) is a non-blocking warning of the book. The
+// non-English model fields outside the heroes join here: this is the pass that
+// sees the chapters.
 function collectSceneHeroIssues(book) {
     const known = new Set(heroList(book).filter(isPlainObject).map((h) => h.id));
     for (const i of Array.isArray(book && book.hero_issues) ? book.hero_issues : []) {
@@ -295,13 +334,14 @@ function collectSceneHeroIssues(book) {
             }
         }
     }
-    return [...unknown].map(([id, scenes]) => ({
+    const issues = [...unknown].map(([id, scenes]) => ({
         code: 'unknown_participant',
         participant: id,
         scenes: scenes.slice(0, 50),
         message: `participant "${id}" is not a hero of this book (${scenes.length} scene${scenes.length === 1 ? '' : 's'}); image and video leave it out`,
         blocking: false,
     }));
+    return [...issues, ...bookPromptLanguageIssues(book)];
 }
 
 module.exports = {

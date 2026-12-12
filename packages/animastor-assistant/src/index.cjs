@@ -38,6 +38,7 @@
 //       validateBundleObject,            // host bundle-validator binding
 //       aiProfile,                      // host persona CONTENT (host reads the file)
 //       aiApiBaseUrl,                   // optional chat fallback base URL (env knob)
+//       promptLangLint,                 // optional lint of the model fields (vbook-runtime/prompt-lang-lint)
 //   });
 //   createAssistantRoutes(app, redis, { chatEngine, assistantPorts, utils });
 //
