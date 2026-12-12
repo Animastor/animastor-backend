@@ -83,6 +83,7 @@ describe('prompt-lang-lint', () => {
         'video.action': (b) => { b.chapters[0].scenes[0].units[0].video.action = RU; },
         state: (b) => { b.chapters[0].scenes[0].units[0].state.yura = RU; },
         'page.prompt (outside the quotes)': (b) => { b.book.cover.image.prompt = 'обложка. text on the page: "Мастер"'; },
+        'image.prompt (outside the quotes)': (b) => { b.chapters[0].scenes[0].units[0].image.prompt = 'витрина, a sign "Аптека"'; },
     };
     for (const key of ['prompt', 'shot', 'style', 'lighting', 'quality', 'negative']) {
         cases[`image.${key}`] = (b) => { b.chapters[0].scenes[0].units[0].image[key] = RU; };
@@ -95,10 +96,17 @@ describe('prompt-lang-lint', () => {
         });
     }
 
-    it('quotes are an exception of PAGE prompts only', () => {
+    it('quotes are the inscription of a page prompt and of a unit image.prompt', () => {
         const book = cleanBook();
         book.chapters[0].scenes[0].units[0].image.prompt = 'a sign "Аптека"';
-        expect(lintPromptLanguage(book)).to.deep.equal([{ field: 'image.prompt', path: '/chapters/ch-1/scenes/sc-1/units/iu-1/image/prompt', fragment: 'a sign "Аптека"' }]);
+        expect(lintPromptLanguage(book)).to.deep.equal([]);
+        // Russian text outside the quotes is still checked
+        book.chapters[0].scenes[0].units[0].image.prompt = 'вывеска "Аптека"';
+        expect(lintPromptLanguage(book)).to.deep.equal([{ field: 'image.prompt', path: '/chapters/ch-1/scenes/sc-1/units/iu-1/image/prompt', fragment: 'вывеска ""' }]);
+        // only image.prompt: the other unit image fields have no inscription
+        book.chapters[0].scenes[0].units[0].image.prompt = 'a sign "Аптека"';
+        book.chapters[0].scenes[0].units[0].image.negative = 'no "Аптека"';
+        expect(lintPromptLanguage(book).map((f) => f.field)).to.deep.equal(['image.negative']);
     });
 
     it('writtenPromptFields: only what the edit changed, not moved neighbours and not a new inscription', () => {
