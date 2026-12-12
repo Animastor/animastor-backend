@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 (2026-12-12, unpublished)
+
+A manual edit of `audio.full_text` is not overwritten (animastor-docs `05-frontend/EDITOR_LAYOUT_V2.md` §6.6).
+
+- `src/full-text.cjs`: the state of a narration scene before a write — `auto` (empty, or equal to the joined
+  `units[].text` up to whitespace) is rebuilt as before, `manual` is left alone. Applies to `PATCH …/scene` with
+  `unit_id` (both bodies), `POST` / `DELETE …/units`. `{scene}`: a different `full_text` is an explicit edit; the same or
+  an absent one follows the state of the old scene. Dialogue scenes — unchanged.
+- These answers carry `full_text: { state, rebuilt, in_sync }` (`null` for a dialogue scene); `rebuilt` — the stored text
+  was changed by the rebuild.
+- `GET /book`: computed `scene.full_text_in_sync`; dropped from `PUT /book`, `{scene}` and `fields`. `{scene}` also drops
+  `display_label` / `display_index`.
+- New `POST …/scenes/:sceneId/full-text/rebuild` (200, 401, 404 `scene_not_found`, 409 `not_narration` / `no_unit_text`).
+- New port `editorPorts.requireUser` — the host middleware; without it the new route answers 401 to everyone.
+
 ## 0.11.0 (2026-12-12, unpublished)
 
 Needs `@animastor/vbook-runtime` ≥ 0.12.0 (`^0.12.0` from the registry).

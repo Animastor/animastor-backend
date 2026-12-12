@@ -38,6 +38,9 @@
 //                       versions → dirty units → purge of removed scenes/pages)
 //   layerConfig       — 0.9.0: (bookId) → Promise<config> — the PG layer_config
 //                       that GET /book returns (book.json never carries it)
+//   requireUser       — 0.12.0: the host middleware «signed-in user only»
+//                       (POST …/full-text/rebuild). Without it the route
+//                       answers 401 to everyone (fail closed)
 //
 // IMPORTANT (behavior-neutral split): the port functions are the SAME host
 // function references the contour previously required directly — no
@@ -66,7 +69,7 @@ module.exports = function createEditorPorts({ deps }) {
         auditCoverage, promptLimit,
         purge, resolveOwnership, rollbackOwnership,
         outputRoot,
-        persist, layerConfig,
+        persist, layerConfig, requireUser,
     } = deps;
 
     // ── PG scene-assets port ────────────────────────────
@@ -91,5 +94,6 @@ module.exports = function createEditorPorts({ deps }) {
         outputRoot,
         persist,
         layerConfig,
+        requireUser,
     };
 };

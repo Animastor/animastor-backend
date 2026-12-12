@@ -30,7 +30,7 @@ const crypto = require('crypto');
 // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
 const { createAfterCommit } = require('./after-commit.cjs');
 const { toEntityId, isCanonicalEntityId } = require('./entity-id.js');
-const { rebuildFullText } = require('./scene-patch-utils.cjs');
+const { fullTextState, rebuildIfAuto, fullTextReport } = require('./full-text.cjs');
 // The project's single hex-id generator (lazy-book paths): ch-<hex8> / sc-<hex8>
 // / iu-<hex8>. No second generator is ever introduced on the clients.
 const { chapterId, sceneId, unitId, generateBookId } = require('@animastor/vbook-runtime/lazy-book/paths');
@@ -401,6 +401,7 @@ module.exports = function (app, redis, deps) {
             const sc = (oldBook.chapters[chIdx].scenes || []).find((s) => s.scene_id === sceneId);
             if (!sc) return res.status(404).json({ error: `Scene ${sceneId} not found` });
 
+            const fullTextBefore = fullTextState(sc); // §6.6: before the change
             const units = sc.units || [];
             const newId = resolveStructureId(
                 String(id || '').trim(),
@@ -413,7 +414,7 @@ module.exports = function (app, redis, deps) {
             if (idx >= 0) units.splice(idx + 1, 0, newUnit);
             else units.push(newUnit);
             sc.units = units;
-            rebuildFullText(sc);
+            const fullTextRebuilt = rebuildIfAuto(sc, fullTextBefore);
 
             await commitAndSync(bookId, oldBook, 'POST /chapters/:chapterId/scenes/:sceneId/units');
             log(`[ADD UNIT] ${bookId}/${chapterId}/${sceneId}/${newId} (after=${after_unit_id || 'end'})`);
@@ -421,6 +422,7 @@ module.exports = function (app, redis, deps) {
                 saved: true, book_id: bookId, chapter_id: chapterId,
                 scene_id: sceneId, unit_id: newId,
                 unit_index: idx >= 0 ? idx + 1 : units.length - 1,
+                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt),
             });
         } catch (err) {
             console.error('[ADD UNIT] Error:', err.message);
@@ -438,6 +440,7 @@ module.exports = function (app, redis, deps) {
             const sc = (oldBook.chapters[chIdx].scenes || []).find((s) => s.scene_id === sceneId);
             if (!sc) return res.status(404).json({ error: `Scene ${sceneId} not found` });
 
+            const fullTextBefore = fullTextState(sc); // §6.6: before the change
             const units = sc.units || [];
             const before = units.length;
             const after = units.filter((u) => !(u && u.id === unitId));
@@ -446,8 +449,9 @@ module.exports = function (app, redis, deps) {
             }
             sc.units = after;
             // Rebuild audio.full_text from remaining units so narration audio
-            // generation does not use stale text that included the deleted unit.
-            rebuildFullText(sc);
+            // generation does not use stale text that included the deleted unit —
+            // unless the text was edited by hand.
+            const fullTextRebuilt = rebuildIfAuto(sc, fullTextBefore);
 
             await commitAndSync(bookId, oldBook, 'DELETE /chapters/:chapterId/scenes/:sceneId/units/:unitId', { purgeRemoved: false });
             // Deep cleanup: PostgreSQL (image_units) + Redis (iu registry, in-flight,
@@ -468,6 +472,7 @@ module.exports = function (app, redis, deps) {
                     complete: cleanupResult.complete,
                     failed_steps: cleanupResult.failed_steps || [],
                 },
+                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt),
             });
         } catch (err) {
             console.error('[DELETE UNIT] Error:', err.message);

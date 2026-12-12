@@ -49,6 +49,7 @@ const EDITOR_REGISTRARS = [
 const EDITOR_PORTS = path.join(EDITOR_DIR, 'editor-ports.cjs');
 const EDITOR_HELPERS = [
     path.join(EDITOR_DIR, 'scene-patch-utils.cjs'),
+    path.join(EDITOR_DIR, 'full-text.cjs'),
     // (read-recovery.cjs — the GET /book read-repair — removed in editor 0.6.0,
     //  2026-11-28, ORCHESTRATION_V2 этап 4)
 ];
@@ -66,6 +67,7 @@ const FROZEN_PORTS = [
     'outputRoot',        // VBook 4 step 4: artifact root, read only (state of hero reference files)
     'persist',           // 0.9.0 (VBook 5 step 4c): host book-persist — the step after every commit
     'layerConfig',       // 0.9.0 (VBook 5 step 4c): PG layer_config of GET /book
+    'requireUser',       // 0.12.0 (EDITOR_LAYOUT_V2 §6.6): signed-in user guard of full-text/rebuild
 ];
 
 /** Strip comments so doc mentions are not legs; keep code structure. */
@@ -92,6 +94,7 @@ describe('E4: dependency matrix — contour deps legs stay frozen', () => {
             'editorPorts.outputRoot',       // VBook 4: computed state of hero reference files (GET book)
             'editorPorts.promptLimit',      // prompt length ceiling
             'editorPorts.purge',            // VBook 5 step 4b: DELETE /cover purges the cover page files
+            'editorPorts.requireUser',      // 0.12.0: POST …/full-text/rebuild (EDITOR_LAYOUT_V2 §6.6)
             'editorPorts.sceneAssetsRepo',  // post-commit fan-out (after-commit fallback)
             // (0.9.0: storage.bookSync is handed to after-commit.cjs, not read here)
             'utils.log',                     // destructured: const { log } = utils
@@ -298,6 +301,8 @@ describe('E7: the editor package is carried by exactly its src files', () => {
             'packages/animastor-editor/src/editor-routes.cjs',
             'packages/animastor-editor/src/entity-crud-routes.cjs',
             'packages/animastor-editor/src/entity-id.js',
+            // 0.12.0: who owns audio.full_text (EDITOR_LAYOUT_V2 §6.6)
+            'packages/animastor-editor/src/full-text.cjs',
             // VBook 4 step 4: the hero API (VBOOK_FORMAT_V4 §8.2)
             'packages/animastor-editor/src/hero-api.cjs',
             'packages/animastor-editor/src/hero-routes.cjs',

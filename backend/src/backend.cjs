@@ -563,6 +563,8 @@ const routeDeps = {
             persist: bookPersist,
             // VBook 5 step 4c (решение 22): layer_config of GET /book comes from PG
             layerConfig: (bookId) => layerConfig.get(bookId),
+            // EDITOR_LAYOUT_V2 §6.6: POST …/full-text/rebuild — signed-in user only (editor ≥ 0.12.0)
+            requireUser: require('./middleware/input-guard').requireUser,
             resolveOwnership: async (bookId, meta) => {
                 const workspaceOwnership = require('./middleware/workspace-ownership');
                 return workspaceOwnership.resolveWorkspaceForBook(bookId, meta);
