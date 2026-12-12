@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-12 — выпуск: `@animastor/vbook-runtime` 0.12.0, `@animastor/editor` 0.11.0 из реестра, пин backend
+
+- Оба пакета опубликованы владельцем; содержимое архивов npm совпадает с `packages/`.
+- `backend/package.json`: `vbook-runtime` `^0.12.0`, `editor` `^0.11.0`; `package-lock.json` — из реестра, зависимостей
+  `file:` больше нет.
+- Дальше: образ backend (`backend-ghcr-release`, `APPROVED_COMMIT`) → digest в `animastor-deploy`; затем web и APK 0.7.3 (34).
+
 ## 2026-12-12 — устаревание референсов героя (ветка `feat/hero-reference-staleness`)
 
 Нормативно — `animastor-docs` `architecture/IMAGE_REFERENCES.md` §7.1; отчёт — `reports/2026-12-12/hero-reference-staleness.md`.
