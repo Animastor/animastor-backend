@@ -31,6 +31,7 @@ const bookModel = require('@animastor/vbook-runtime/book-model.cjs');
 // never through a rewrite of the whole book.
 const characterStore = require('@animastor/vbook-runtime/character-store.cjs');
 const { getBookDir } = require('@animastor/vbook-runtime/lazy-book/paths');
+const { stampRevs } = require('./rev.cjs');
 
 /**
  * Create the Editor model facade.
@@ -50,8 +51,17 @@ function createEditorModel(deps = {}) {
         read(bookId, options) {
             return model.loadBook(bookId, options);
         },
-        // VBook 4 saves the book object only (the raw-files mode is gone).
+        /**
+         * VBook 4 saves the book object only (the raw-files mode is gone).
+         * 0.13.0: the one place that counts `rev` of scenes, pages and
+         * locations (rev.cjs) — against the book still on disk. Synchronous:
+         * no other request gets between the comparison and the write.
+         */
         commit(book) {
+            const bookId = book && book.manifest && book.manifest.book_id;
+            let before = null;
+            if (bookId) { try { before = model.loadBook(bookId); } catch (_) { before = null; } } // a new or an unreadable book
+            stampRevs(before, book);
             return persist(book);
         },
         /**

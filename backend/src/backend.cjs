@@ -83,7 +83,7 @@ const { createBookDeletion } = require('./services/book-deletion.cjs');
 const { createPlayerModel, createPlayerRoutes } = require('@animastor/player');
 // Editor API comes ONLY through the package root (Phase 4.1 — no deep
 // imports): the model facade + the frozen-7-port seam factory.
-const { createEditorModel, createEditorPorts } = require('@animastor/editor');
+const { createEditorModel, createEditorPorts, stampRevs } = require('@animastor/editor');
 // Player package ports (host implementations injected into the playback
 // contour — the player package must not import these directly: they carry
 // generation-domain knowledge: workflows/ alignment tax, ffmpeg/ffprobe,
@@ -351,7 +351,7 @@ const entityCleanup = require('./services/entity-cleanup.cjs')(redis, config, {
 // The editor (editorPorts.persist), the assistant (assistantPorts.persistBook)
 // and the import go through it.
 const bookPersist = require('./services/book-persist.cjs').createBookPersist({
-    book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, log: utils.log,
+    book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, stampRevs, log: utils.log,
 });
 // VBook 5 step 4c: every bootstrap window of a TXT book goes through book-persist
 txtImporter.setBookPersist(bookPersist, { loadBook: (id) => book.loadBook(id) });

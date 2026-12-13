@@ -15,7 +15,8 @@
 // `display_label`, not `label`: chapter.label is a stored field (the word of
 // the book, «Глава») and must survive a GET → PUT round trip.
 // Labels are in the book language (book.language; en / ru, ru by default).
-// Nothing here is stored: PUT /book strips these fields (stripView).
+//   rev of every scene, page and location — stored (rev.cjs), 0 when the file has none
+// Nothing else here is stored: PUT /book strips these fields (stripView).
 // Replaces the VBook 4 fields scene_list, chapters[].is_special,
 // chapters[].display_number, scenes[].display_index and the F7 fill of
 // chapter_title from chapter.intro (gone with v5).
@@ -25,6 +26,7 @@
 const labels = require('@animastor/vbook-runtime/labels');
 
 const { fullTextInSync } = require('./full-text.cjs');
+const { revOf, targetsOf } = require('./rev.cjs');
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
@@ -57,6 +59,8 @@ function decorateBook(runtime, bookData) {
         if (isObj(page) && pageLabel.has(page.page_id)) page.display_label = pageLabel.get(page.page_id);
     }
     bookData.playback_order = order;
+    // 0.13.0: every scene, page and location carries its rev (absent in the file — 0)
+    for (const target of targetsOf(bookData).values()) target.rev = revOf(target);
     return bookData;
 }
 

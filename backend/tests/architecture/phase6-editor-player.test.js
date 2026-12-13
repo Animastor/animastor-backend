@@ -292,10 +292,12 @@ describe('T6: contour routes do not gain new implementation-detail deps', () => 
             './after-commit.cjs',
             // 0.12.0: who owns audio.full_text (EDITOR_LAYOUT_V2 §6.6)
             './full-text.cjs',
+            './rev.cjs',           // 0.13.0 (EDITOR_LAYOUT_V2 §6.3)
         ],
         'packages/animastor-editor/src/entity-crud-routes.cjs': [
             './entity-id.js',
             './full-text.cjs',      // 0.12.0 (EDITOR_LAYOUT_V2 §6.6)
+            './rev.cjs',            // 0.13.0 (EDITOR_LAYOUT_V2 §6.3)
             './after-commit.cjs',   // 0.9.0 (VBook 5 step 4c)
             // The id grammar is the VBook runtime package export (bare
             // specifier — not a relative edge, not scanned here).

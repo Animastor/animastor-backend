@@ -31,6 +31,7 @@ const { artifactNaming } = require('@animastor/generation');
 const sceneAssetsRepo = require('../src/storage/postgres/repositories/scene-assets-repo');
 const { createReadiness } = require('../src/services/readiness');
 const { createBookPersist } = require('../src/services/book-persist.cjs');
+const { stampRevs } = require('../../packages/animastor-editor/src/index.cjs');
 const { createAssistantPorts } = require('../src/services/assistant-ports.cjs');
 const { createPlayerModel, createPlayerRoutes } = require('@animastor/player');
 const { createMockRedis } = require('./mocks/redis-mock');
@@ -71,7 +72,8 @@ describe('VBook 5 step 4c §5 — assistant edits go through book-persist', func
         redis = createMockRedis();
         const bookDiff = require('../src/services/book-diff.cjs')(redis, config, { book, utils: quiet });
         const entityCleanup = require('../src/services/entity-cleanup.cjs')(redis, config, { utils: quiet, storage, bookDiff, book });
-        bookPersist = createBookPersist({ book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup });
+        bookPersist = createBookPersist({
+            stampRevs, book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup });
         assistant = createAssistantPorts({
             bookModel: { loadBook: (id) => book.loadBook(id) },
             book, lazyBook,
@@ -155,6 +157,9 @@ describe('VBook 5 step 4c §5 — assistant edits go through book-persist', func
 
         const r = await assistant.persistBook(bookId, working);
         expect(r.dirty_scenes).to.be.at.least(1);
+        // the rev of the edited scene grows, the others keep theirs (EDITOR_LAYOUT_V2 §6.3)
+        const revs = Object.fromEntries(book.loadBook(bookId).chapters.flatMap((c) => c.scenes).map((x) => [x.scene_id, x.rev || 0]));
+        expect(Object.entries(revs).filter(([, rev]) => rev > 0)).to.deep.equal([[target.scene_id, 1]]);
 
         const sb = await (await fetch(`${base}/api/v1/scene/${bookId}/${target.chapter_id}/${target.scene_id}/storyboard`)).json();
         expect(sb.ius.find((x) => x.unit_id === String(unit.id)).text).to.equal(NEW);

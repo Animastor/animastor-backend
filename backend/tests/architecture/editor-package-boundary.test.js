@@ -130,9 +130,10 @@ describe('PB3: the package root exposes exactly the public API', () => {
         'createEntityCrudRoutes',
         'createHeroRoutes',       // VBook 4 step 4: the hero API registrar
         'createEditorPorts',
+        'stampRevs',              // 0.13.0 (EDITOR_LAYOUT_V2 §6.3): the rev counter for the host book-persist
     ].sort();
 
-    it('exports exactly the five public factories (nothing more)', () => {
+    it('exports exactly the five public factories and stampRevs (nothing more)', () => {
         expect(Object.keys(api).sort()).to.deep.equal(PUBLIC_API);
     });
 
