@@ -53,7 +53,7 @@ describe('VBook 5 step 4c — book Redis keys (no chunk records)', () => {
         const mine = [
             `animastor:book-scenes:${bookId}:total`, `animastor:cancelled-workers:${bookId}`,
             `animastor:video-book-merge-lock:${bookId}`,
-            `animastor:vbook-scene-idx:${bookId}`,
+            `animastor:vbook-scene-idx:${bookId}`, `animastor:book-version:${bookId}`,
             `animastor:chunk:${bookId}_ch-1_sc-1_0001`, `animastor:chunks:${bookId}`,
         ];
         const other = [`animastor:book-scenes:other:total`, `animastor:video-book-merge-lock:other`, 'animastor:vbook-scene-idx:other', 'animastor:chunk:other_ch_sc_0001'];

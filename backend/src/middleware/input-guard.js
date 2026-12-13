@@ -7,6 +7,7 @@
 
 'use strict';
 
+const { AsyncResource } = require('async_hooks');
 const { isValidBookId, isValidBuildId } = require('@animastor/vbook-runtime/safe-paths');
 // Hero ids (VBOOK_FORMAT_V4 §4): ONE grammar — the runtime's canonical
 // snake_case, up to 64 characters, one segment (no dot, no separator). It is
@@ -118,14 +119,16 @@ function singleUpload(field = 'file', options = {}) {
     const fileSize = Number.isSafeInteger(options.fileSize) && options.fileSize > 0
         ? Math.min(options.fileSize, UPLOAD_LIMITS.fileSize) : UPLOAD_LIMITS.fileSize;
     const mw = multer({ limits: { ...UPLOAD_LIMITS, fileSize } }).single(field);
-    return (req, res, next) => mw(req, res, (err) => {
+    // AsyncResource.bind: multer continues from the body stream, outside the async
+    // context of the request (X-Client-Id, services/book-events)
+    return (req, res, next) => mw(req, res, AsyncResource.bind((err) => {
         if (!err) {
             if (req.file) req.file.originalname = decodeUploadFilename(req.file.originalname);
             return next();
         }
         if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'file too large', code: 'file_too_large' });
         return res.status(400).json({ error: 'invalid upload', code: 'invalid_upload' });
-    });
+    }));
 }
 
 /** Signed-in user required (no guest, no anonymous). */

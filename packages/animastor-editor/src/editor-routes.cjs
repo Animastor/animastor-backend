@@ -14,7 +14,7 @@
 // PATCH scene/metadata/locations, DELETE book (VBook 4 step 4 removed
 // PATCH characters/voices/behaviors — heroes: ./hero-routes.cjs).
 
-const { setDeep, findUnitInScene, normalizeFieldValue } = require('./scene-patch-utils.cjs');
+const { setDeep, findUnitInScene, normalizeFieldValue, sceneKeysInUnitPatch } = require('./scene-patch-utils.cjs');
 // 0.12.0 (EDITOR_LAYOUT_V2 §6.6): a manual edit of audio.full_text is not overwritten
 const {
     isNarrationScene, joinUnitTexts, fullTextInSync, fullTextState,
@@ -341,6 +341,16 @@ module.exports = function(app, redis, deps) {
 
             if (!incomingScene && !unit_id && !fields) {
                 return res.status(400).json({ error: 'Provide "scene", "unit_id", or "fields"' });
+            }
+            // 0.14.0: the answer to APK ≤ 0.7.3, which sent its «Scene» and «Audio»
+            // tabs with a unit_id — the fields landed in the unit, where nobody
+            // reads them. Refused as a whole, before anything is read.
+            const misplaced = sceneKeysInUnitPatch(req.body);
+            if (misplaced.length > 0) {
+                return res.status(400).json({
+                    error: 'scene_fields_in_unit', code: 'scene_fields_in_unit', fields: misplaced,
+                    message: 'these are fields of the scene — send them without unit_id',
+                });
             }
 
             const oldBook = editorModel.read(bookId);

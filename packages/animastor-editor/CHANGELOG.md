@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0 (2026-12-13, unpublished)
+
+- `PATCH …/scene/:ch/:sc` with `unit_id` and a scene-level key (`scene_title`, `style`, `participants`, `location`,
+  `env`, `voice`, `full_text`, also dotted: `location.id`, `env.time`) — in `fields` or next to `unit_id` → 400
+  `{ error, code: "scene_fields_in_unit", fields, message }`, nothing is written. Before, the fields were stored in the
+  unit, where nobody reads them.
+- **Old clients:** Android ≤ 0.7.3 sends its «Scene» and «Audio» tabs this way. Those edits are refused now instead of
+  damaging the unit; 0.7.4 and later send them without `unit_id`.
+
 ## 0.13.0 (2026-12-13, unpublished)
 
 `rev` of a scene, a page and a location, optional `if_rev` (animastor-docs `05-frontend/EDITOR_LAYOUT_V2.md` §6.3).
