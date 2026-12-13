@@ -222,6 +222,22 @@ const REDIS_OWNERSHIP = [
         note: 'Scene cursor per book (total / next-index).',
     },
     {
+        pattern: 'animastor:book-events:*',
+        owner: 'backend',
+        readers: ['backend'],
+        writers: ['backend'],
+        crossModule: false,
+        note: 'Pub/sub channel «the book was changed», one per book (services/book-events). Not a key: nothing is stored.',
+    },
+    {
+        pattern: 'animastor:book-version:*',
+        owner: 'backend',
+        readers: ['backend'],
+        writers: ['backend'],
+        crossModule: false,
+        note: 'Change counter per book, +1 per write, TTL 30 days, seeded from the clock (services/book-events; GET /book/:id/version).',
+    },
+    {
         pattern: 'animastor:pending-purge',
         owner: 'backend',
         readers: ['backend'],

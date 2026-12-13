@@ -23,7 +23,8 @@ const NO_STORE_PATHS = [
     /^\/book\/[^/]+\/?$/,
     // /book/:id/{progress-stream,assets-state,status,agent-status,layer-config}
     // (progress-panel and generation-state were removed 2026-11-28, ORCHESTRATION_V2 §11.3)
-    /^\/book\/[^/]+\/(?:progress-stream|assets-state|status|agent-status|layer-config)(?:\/|$)/,
+    // events, version: «the book was changed» (routes/book/events-routes.cjs)
+    /^\/book\/[^/]+\/(?:progress-stream|assets-state|status|agent-status|layer-config|events|version)(?:\/|$)/,
     // /scene/:book/:chapter/:scene/status
     /^\/scene\/[^/]+\/[^/]+\/[^/]+\/status(?:\/|$)/,
     /^\/worker\/counts(?:\/|$)/,

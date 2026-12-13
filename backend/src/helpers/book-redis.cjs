@@ -7,6 +7,7 @@
 //                                           the import writes, getBookWindowStatus reads
 //   animastor:cancelled-workers:{bookId}    VBook cancel signal (re-armed by the deletion cascade)
 //   animastor:video-book-merge-lock:{bookId} book video merge lock (export)
+//   animastor:book-version:{bookId}         change counter of the book events (services/book-events)
 //
 // The scene merge locks (animastor:video-merge-lock:*, animastor:audio-merge-lock:*)
 // have no live writer since orchestration v2 (этап 4): they are legacy families
@@ -46,6 +47,8 @@ function bookKeyPatterns(bookId) {
         // the TXT window cursor of the agent pipeline (pipeline-runner, TTL):
         // left behind by the cascade until 10.12.2026 (v5-release §5.1)
         `animastor:vbook-scene-idx:${bookEsc}`,
+        // the change counter of «the book was changed» (services/book-events)
+        `animastor:book-version:${bookEsc}`,
         // legacy leftovers of the removed chunk records (pre step 4c)
         `animastor:chunk:${bookEsc}_*`,
         `animastor:chunks:${bookEsc}`,

@@ -56,4 +56,22 @@ function findUnitInScene(scene, unitId) {
     return null;
 }
 
-module.exports = { setDeep, findUnitInScene, normalizeFieldValue };
+// Fields that live in the scene only; a unit has none of them (its voice and text
+// are audio.speaker / audio.text).
+const SCENE_ONLY_KEYS = new Set(['scene_title', 'style', 'participants', 'location', 'env', 'voice', 'full_text']);
+
+/**
+ * Scene-level keys of a PATCH …/scene body that names a unit: in `fields`, or —
+ * the older body — next to `unit_id`. Dotted keys count by their first part
+ * ("location.id", "env.time"). [] for a body without unit_id.
+ */
+function sceneKeysInUnitPatch(body) {
+    if (!body || !body.unit_id) return [];
+    const { fields, scene } = body;
+    if (!fields && scene) return []; // a whole scene: unit_id is not used
+    const source = fields || body;
+    if (typeof source !== 'object') return [];
+    return Object.keys(source).filter((k) => SCENE_ONLY_KEYS.has(k.split('.')[0]));
+}
+
+module.exports = { setDeep, findUnitInScene, normalizeFieldValue, sceneKeysInUnitPatch };

@@ -90,6 +90,7 @@ function hasFfmpeg(bin = 'ffmpeg') {
  * @param {number[]} [o.listenDelaysMs] re-LISTEN pauses after a lost connection (tests; core default 1→2→5→10→30 s)
  * @param {string} o.outputDir
  * @param {Function} [o.heroStore] (bookId) → hero store {update(heroId, mutate)} — pins an auto voice reference
+ * @param {Function} [o.onProgress] (evt {book_id, command_id}) — every NOTIFY gen_progress, next to the hub
  * @param {Function} [o.log]
  * @param {object} [o.gen]           @animastor/orchestration .gen (test override)
  * @param {object} [o.portOverrides] (tests)
@@ -209,7 +210,10 @@ function createOrchV2Host(o) {
             // drop and one per recovery; on recovery every subscriber gets the
             // current state (NOTIFYs sent while it was down are not lost for the UI).
             // An older core ignores the second argument (no reconnect).
-            state.listener = await state.orch.listenProgress((evt) => state.hub.onNotify(evt), {
+            state.listener = await state.orch.listenProgress((evt) => {
+                state.hub.onNotify(evt);
+                if (typeof o.onProgress === 'function') o.onProgress(evt);
+            }, {
                 onDisconnect: (err) => console.warn(`[ORCH-V2] progress LISTEN lost: ${(err && err.message) || 'connection ended'} — reconnecting`),
                 onReconnect: () => {
                     const n = state.hub.resync();

@@ -13,6 +13,8 @@ const POLL_PATHS = [
     '/book/ba_1/status',
     '/book/ba_1/agent-status',
     '/book/ba_1/layer-config',
+    '/book/ba_1/events',
+    '/book/ba_1/version',
     '/scene/ba_1/ch-1/sc-1/status',
     '/worker/counts',
     '/generate/commands/abc',
@@ -32,6 +34,7 @@ const POLL_PATHS = [
 const CACHEABLE_PATHS = [
     // media / downloads under /book/:id/ keep the default caching
     '/book/ba_1/cover',
+    '/book/ba_1/versions',
     '/book/ba_1/audio',
     '/book/ba_1/download',
     '/book/ba_1/export',

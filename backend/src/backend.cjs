@@ -189,6 +189,15 @@ const inputGuard = require('./middleware/input-guard');
 inputGuard.registerParamGuards(app);
 app.use('/api/v1', inputGuard.requestIdsGuard);
 
+// «The book was changed» events (EDITOR_LAYOUT_V2 §6.3): X-Client-Id of the
+// request stays with everything it writes; the writers are wrapped below.
+const bookEvents = require('./services/book-events.cjs').createBookEvents({
+    redis,
+    loadBook: (id) => book.loadBook(id),
+    commandRow: (commandId) => orchV2Host.commandRow(commandId),
+});
+app.use('/api/v1', bookEvents.clientIdMiddleware);
+
 // Authentication MVP: strict rate limit on credential endpoints (brute-force
 // surface), registered BEFORE the auth route handlers.
 app.use('/api/v1/auth/login', rateLimit({
@@ -354,7 +363,9 @@ const bookPersist = require('./services/book-persist.cjs').createBookPersist({
     book, bookDiff, bookSync: storage.bookSync, sceneAssetsRepo, purge: entityCleanup, stampRevs, log: utils.log,
 });
 // VBook 5 step 4c: every bootstrap window of a TXT book goes through book-persist
-txtImporter.setBookPersist(bookPersist, { loadBook: (id) => book.loadBook(id) });
+// (wrapPersist: these writers announce their changes; the editor's commit does it itself)
+const announcedPersist = bookEvents.wrapPersist(bookPersist);
+txtImporter.setBookPersist(announcedPersist, { loadBook: (id) => book.loadBook(id) });
 
 // ======================================================
 // SERVICES — periodic tasks
@@ -407,6 +418,8 @@ const orchV2Host = createOrchV2Host({
     // step 4c: progress counts an item done only when THE readiness says ready
     // (resolved at call time — the readiness needs this host's voice references)
     readiness: () => readinessService,
+    // the end of a command → book_changed (services/book-events)
+    onProgress: (evt) => bookEvents.onProgress(evt),
     log: utils.log,
 });
 const orchV2 = createV2Routes({
@@ -443,7 +456,7 @@ const assistantPorts = createAssistantPorts({
     urlSafety: require('@animastor/url-safety'),
     sharedPool: require('./services/ai-connector/shared-pool'),
     log: utils.log,
-    bookPersist,
+    bookPersist: announcedPersist,
 });
 
 // ======================================================
@@ -454,7 +467,7 @@ const routeDeps = {
     layerConfig, genScope,
     txtImporter, lazyBook, genSessionRepo, bookSourceRepo,
     // VBook 5 step 4c: a NEW .vbook import → book-persist (PG rows of every scene / page)
-    bookPersist,
+    bookPersist: announcedPersist,
     // Book Model manifest read (cache teardown: the v2 build dir = manifest.build_id)
     getBookManifest: (id) => require('./book/book-model.cjs').getBookManifest(id),
     // post171: does another book name a build id (PG via book-repo + other
@@ -499,7 +512,7 @@ const routeDeps = {
     // playerModel comes from the extracted @animastor/player package; the
     // composition root binds it to the host Book Model (VBook runtime shim).
     playerModel: createPlayerModel({ bookModel }),
-    editorModel: createEditorModel({ bookModel, persistBook: book.saveBookBundle }),
+    editorModel: bookEvents.wrapEditorModel(createEditorModel({ bookModel, persistBook: book.saveBookBundle })),
     // Player package ports: the playback contour (packages/animastor-player)
     // gets its dependencies ONLY through these seams (composition root —
     // no hidden host requires inside the package, guarded by
@@ -586,6 +599,8 @@ routeDeps.purgeGenV2 = (bookId) => orchV2.purgeBook(bookId, { getPool: () => sto
 routeDeps.bookDeletion.configureOrchV2({ purgeGenV2: routeDeps.purgeGenV2 });
 
 require('./routes/book-routes.cjs')(app, redis, { ...routeDeps, bookDiff, windowGenerator });
+// GET /book/:bookId/events (SSE), /version — the book guard applies (registered above)
+const bookEventsRoutes = require('./routes/book/events-routes.cjs')(app, { bookEvents });
 // Generate API v2 (ADR ORCHESTRATION_V2 §11.1): /generate, /generate/stop,
 // /generate/progress, /generate/stream; the book guard of /api/v1/book/:bookId
 // applies (registered above).
@@ -927,8 +942,10 @@ async function startServer() {
                 console.warn(`[SHUTDOWN] AI Connector WS shutdown failed: ${wsErr.message}`);
             }
 
-            // 3. Stop accepting new HTTP connections
+            // 3. Stop accepting new HTTP connections (open event streams would hold the server)
             try {
+                bookEventsRoutes.closeAll();
+                bookEvents.close();
                 await new Promise((resolve) => server.close(() => {
                     log('[SHUTDOWN] HTTP server closed');
                     resolve();

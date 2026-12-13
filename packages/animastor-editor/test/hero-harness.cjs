@@ -101,9 +101,10 @@ function writeBook(booksDir, bookId, { heroes = [NARRATOR(), YURA(), SVETA()], e
 
 /**
  * Start a server with the editor registrars. Returns helpers; `calls` records
- * the dirty fan-out (bumpSceneVersions).
+ * the dirty fan-out (bumpSceneVersions). Seams of a host: `wrapModel` — around the
+ * editor model, `mount(app, deps)` — what it mounts before the editor routes.
  */
-async function startHeroServer({ ports = {} } = {}) {
+async function startHeroServer({ ports = {}, wrapModel = (m) => m, mount = () => {} } = {}) {
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'hero-api-'));
     const booksDir = path.join(sandbox, 'books');
     const outputDir = path.join(sandbox, 'output');
@@ -113,7 +114,7 @@ async function startHeroServer({ ports = {} } = {}) {
     config.BOOKS_DIR = booksDir;
 
     const calls = { bump: [], reconcile: [] };
-    const editorModel = createEditorModel({ persistBook: bookModule.saveBookBundle });
+    const editorModel = wrapModel(createEditorModel({ persistBook: bookModule.saveBookBundle }));
     const deps = {
         book: bookModule,
         bookDiff: createBookDiff(),
@@ -137,6 +138,7 @@ async function startHeroServer({ ports = {} } = {}) {
     };
     const app = express();
     app.use(express.json());
+    mount(app, deps);
     const editor = require('../src/index.cjs');
     editor.createEditorRoutes(app, null, deps);
     editor.createEntityCrudRoutes(app, null, deps);
@@ -156,7 +158,7 @@ async function startHeroServer({ ports = {} } = {}) {
     }
 
     return {
-        sandbox, booksDir, outputDir, calls, api, editorModel, deps,
+        sandbox, booksDir, outputDir, base, calls, api, editorModel, deps,
         bookDir: (bookId) => path.join(booksDir, bookId),
         heroFile: (bookId, id) => path.join(booksDir, bookId, 'characters', `${id}.json`),
         readHero: (bookId, id) => JSON.parse(fs.readFileSync(path.join(booksDir, bookId, 'characters', `${id}.json`), 'utf8')),
