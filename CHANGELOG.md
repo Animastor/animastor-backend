@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-13 — выпуск: `@animastor/editor` 0.13.0 из реестра, пин backend
+
+Отчёт — `reports/2026-12-13/editor-0.13-pin.md`.
+
+- `@animastor/editor` 0.13.0 опубликован; архив npm совпадает с `packages/animastor-editor/src`.
+- `backend/package.json`: `editor` `^0.13.0`; `package-lock.json` — 0.13.0 из реестра.
+- `editor-route-registration.test.js`: в список экспортов пакета добавлен `stampRevs`.
+- Тесты: `test-backend.sh --install-packages` exit 0 — backend 3580 passing / 33 pending, пакеты 10/10 (editor 191).
+- `APPROVED_COMMIT` — отдельным коммитом: merge этого пина в main.
+
 ## 2026-12-13 — `rev` / `if_rev` сцены, страницы и локации (ветка `feat/entity-rev`)
 
 Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.3, контракт — `EDITOR_ENTITY_CRUD.md`;

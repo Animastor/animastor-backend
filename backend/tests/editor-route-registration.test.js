@@ -36,6 +36,7 @@ const PACKAGE_FACTORIES = [
     'createEditorRoutes',
     'createEntityCrudRoutes',
     'createHeroRoutes',
+    'stampRevs', // 0.13.0 (EDITOR_LAYOUT_V2 §6.3): the rev counter for the host book-persist
 ];
 
 // Frozen HTTP surface (editor-route-split.test.js E1 parity): the 26
