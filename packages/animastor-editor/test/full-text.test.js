@@ -174,7 +174,7 @@ describe('audio.full_text — manual edits survive, the rest is rebuilt', functi
             expect(r.status).to.equal(200);
             expect(r.body).to.deep.equal({
                 saved: true, chapter_id: CH, scene_id: SC,
-                full_text: { state: 'manual', rebuilt: true, in_sync: true }, dirty_scenes: 1,
+                rev: 1, full_text: { state: 'manual', rebuilt: true, in_sync: true }, dirty_scenes: 1,
             });
             expect(scene().audio).to.deep.equal({ voice: 'narrator', full_text: 'Раз. Два.' });
         });

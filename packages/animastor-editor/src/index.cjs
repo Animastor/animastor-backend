@@ -55,5 +55,8 @@ const createHeroRoutes = require('./hero-routes.cjs');
 // module itself holds zero host requires — exporting it through the root
 // keeps the seam documented and typed without opening any internal path.
 const createEditorPorts = require('./editor-ports.cjs');
+// 0.13.0: the rev counter of scenes, pages and locations — for the host writers that
+// save a book without the editor (the assistant, through book-persist).
+const { stampRevs } = require('./rev.cjs');
 
-module.exports = { createEditorModel, createEditorRoutes, createEntityCrudRoutes, createHeroRoutes, createEditorPorts };
+module.exports = { createEditorModel, createEditorRoutes, createEntityCrudRoutes, createHeroRoutes, createEditorPorts, stampRevs };

@@ -27,6 +27,7 @@ const { createAfterCommit } = require('./after-commit.cjs');
 // hero routes (./hero-routes.cjs); the 3.1 routes /characters, /voices,
 // /behaviors are gone (step 4).
 const { legacyBodyKeys, enrichHero, stripComputed } = require('./hero-api.cjs');
+const { revOf, refusedByRev } = require('./rev.cjs');
 const { decorateBook, stripView, stripSceneView } = require('./book-view.cjs');
 const { registerPageRoutes } = require('./page-routes.cjs');
 const { joinInside, isValidBuildId, isValidBookId, isSafeChapterFile } = require('@animastor/vbook-runtime/safe-paths');
@@ -312,7 +313,7 @@ module.exports = function(app, redis, deps) {
                 }
             }
 
-            editorModel.commit(updatedBookData, null);
+            editorModel.commit(updatedBookData);
             log(`[UPDATE BOOK] ${bookId}: ${updatedBookData.chapters?.length || 0} chapters saved`);
 
             const newBook = editorModel.read(bookId) || updatedBookData;
@@ -369,6 +370,15 @@ module.exports = function(app, redis, deps) {
             if (!targetScene) {
                 return res.status(404).json({ error: 'Scene not found in book' });
             }
+
+            // 0.13.0 (§6.3): the rev of a unit is the rev of its scene. A unit that is
+            // gone is 404, not a conflict. No await from the read to the commit.
+            const targetUnit = unit_id && !incomingScene ? findUnitInScene(targetScene, unit_id) : null;
+            if (unit_id && !incomingScene && !targetUnit) {
+                return res.status(404).json({ error: `Unit ${unit_id} not found in scene` });
+            }
+            const { units: _units, ...sceneFields } = targetScene;
+            if (refusedByRev(req, res, targetScene, targetUnit || sceneFields)) return undefined;
 
             // §6.6: who owns full_text is decided before anything is applied
             const fullTextBefore = fullTextState(targetScene);
@@ -441,7 +451,7 @@ module.exports = function(app, redis, deps) {
                 }
                 const unitFields = {};
                 for (const [key, value] of Object.entries(req.body)) {
-                    if (key === 'unit_id' || key === 'chapter_title' || key === 'title' || key === 'scene' || key === 'fields') continue;
+                    if (key === 'unit_id' || key === 'chapter_title' || key === 'title' || key === 'scene' || key === 'fields' || key === 'if_rev') continue;
                     unitFields[key] = value;
                 }
                 if (Object.keys(unitFields).length === 0) {
@@ -478,14 +488,15 @@ module.exports = function(app, redis, deps) {
                 targetChapter.title = chapterTitle;
             }
 
-            editorModel.commit(oldBook, null);
+            editorModel.commit(oldBook);
+            const rev = revOf(targetScene);
 
             const newBook = editorModel.read(bookId) || oldBook;
             const diff = await afterCommit(bookId, bookBeforePatch, newBook, { tag: 'PATCH BOOK' });
 
             return res.json({
                 saved: true, book_id: bookId, chapter_id: chapterId, scene_id: sceneId,
-                unit_id: unit_id || null, dirty_scenes: diff.dirty_scenes.length,
+                unit_id: unit_id || null, rev, dirty_scenes: diff.dirty_scenes.length,
                 full_text: fullTextReport(targetScene, fullTextBefore, fullTextRebuilt),
             });
         } catch (err) {
@@ -525,14 +536,14 @@ module.exports = function(app, redis, deps) {
             if (!fullTextInSync(scene)) {
                 const before = JSON.parse(JSON.stringify(bookData));
                 rebuilt = rebuildFullText(scene);
-                editorModel.commit(bookData, null);
+                editorModel.commit(bookData);
                 const after = editorModel.read(bookId) || bookData;
                 const synced = await afterCommit(bookId, before, after, { tag: 'REBUILD FULL TEXT' });
                 dirty = synced.dirty_scenes.length;
             }
             log(`[REBUILD FULL TEXT] ${bookId}/${chapterId}/${sceneId}: state=${state} rebuilt=${rebuilt}`);
             return res.json({
-                saved: true, chapter_id: chapterId, scene_id: sceneId,
+                saved: true, chapter_id: chapterId, scene_id: sceneId, rev: revOf(scene),
                 full_text: fullTextReport(scene, state, rebuilt), dirty_scenes: dirty,
             });
         } catch (err) {
@@ -603,7 +614,7 @@ module.exports = function(app, redis, deps) {
             oldBook.bible = bib;
 
             // Save — preserves all other files untouched
-            editorModel.commit(oldBook, null);
+            editorModel.commit(oldBook);
             // 0.9.0: the bible (render rules) is cross-cutting — the same step as every save
             await afterCommit(bookId, bookBeforePatch, editorModel.read(bookId) || oldBook, { tag: 'PATCH METADATA' });
             log(`[PATCH METADATA] ${bookId}: title=${title !== undefined} author=${author !== undefined} lang=${language !== undefined} country=${country !== undefined} epoch=${epoch !== undefined} render=${render_style !== undefined} light=${lighting_default !== undefined} narration_voice=${narration_voice !== undefined}`);
@@ -639,6 +650,7 @@ module.exports = function(app, redis, deps) {
             if (!loc) {
                 return res.status(404).json({ error: `Location ${locationId} not found` });
             }
+            if (refusedByRev(req, res, loc)) return undefined;
 
             for (const [key, value] of Object.entries(fields)) {
                 // "environment.time" → location.environment.time (same pattern as scene env.*)
@@ -649,13 +661,14 @@ module.exports = function(app, redis, deps) {
             }
             log(`[PATCH LOCATION] ${bookId}/${locationId}: fields=${Object.keys(fields).join(', ')}`);
 
-            editorModel.commit(oldBook, null);
+            editorModel.commit(oldBook);
+            const rev = revOf(loc);
 
             const newBook = editorModel.read(bookId) || oldBook;
             const diff = await afterCommit(bookId, bookBeforePatch, newBook, { tag: 'PATCH LOCATION' });
 
             return res.json({
-                saved: true, book_id: bookId, location_id: locationId,
+                saved: true, book_id: bookId, location_id: locationId, rev,
                 dirty_scenes: diff.dirty_scenes.length,
             });
         } catch (err) {

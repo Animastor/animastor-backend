@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.13.0 (2026-12-13, unpublished)
+
+`rev` of a scene, a page and a location, optional `if_rev` (animastor-docs `05-frontend/EDITOR_LAYOUT_V2.md` §6.3).
+
+- `src/rev.cjs`: `rev` is a stored integer of the object itself; absent — 0. `editorModel.commit` counts it against the
+  book on disk: changed content → `rev + 1`, the same content → the same rev. It covers every editor write (PATCH, units,
+  full-text, looks, title page, `PUT /book`); a `rev` in a request body is ignored.
+- `GET /book`: `rev` in every scene, page and location.
+- `PATCH …/scene/:ch/:sc` (with `unit_id` too — the rev of the scene), `PATCH …/pages/:id`, `PATCH …/locations/:id`:
+  optional `if_rev` (integer ≥ 0, else 400 `bad_request`). Another rev → 409
+  `{ error, code: "rev_conflict", message, rev, current }`, nothing is written. Without `if_rev` — as before.
+- These answers, `POST` / `DELETE …/units` and `full-text/rebuild` carry the new `rev`.
+- New export `stampRevs(before, next)` for a host writer that saves a book past the editor (the assistant).
+- The hero's `rev` is another thing (a hash, not stored) and did not change.
+
 ## 0.12.0 (2026-12-12, unpublished)
 
 A manual edit of `audio.full_text` is not overwritten (animastor-docs `05-frontend/EDITOR_LAYOUT_V2.md` §6.6).

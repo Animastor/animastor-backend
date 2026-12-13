@@ -18,6 +18,7 @@
 'use strict';
 
 const pages = require('@animastor/vbook-runtime/pages');
+const { revOf, refusedByRev } = require('./rev.cjs');
 
 // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
 const { createAfterCommit } = require('./after-commit.cjs');
@@ -117,7 +118,7 @@ function registerPageRoutes(app, ctx) {
             const before = JSON.parse(JSON.stringify(book));
             const cover = pages.buildCoverPage(title, author || null, book.book && book.book.language);
             book.book.cover = cover;
-            editorModel.commit(book, null);
+            editorModel.commit(book);
             const after = editorModel.read(bookId) || book;
             await syncDirty(bookId, before, after, 'ADD COVER');
             log(`[ADD COVER] ${bookId}: ${cover.page_id}`);
@@ -140,7 +141,7 @@ function registerPageRoutes(app, ctx) {
             if (!cover) return res.status(404).json({ error: 'cover_not_found' });
             const before = JSON.parse(JSON.stringify(book));
             book.book.cover = null;
-            editorModel.commit(book, null);
+            editorModel.commit(book);
             // 0.9.0: versions / reconcile of the book; the page itself is purged and reported below
             await syncDirty(bookId, before, editorModel.read(bookId) || book, 'DELETE COVER', { purgeRemoved: false });
             let cleanup = { complete: true, failed_steps: [] };
@@ -192,7 +193,7 @@ function registerPageRoutes(app, ctx) {
                 };
             }
             ch.title_page = page;
-            editorModel.commit(book, null);
+            editorModel.commit(book);
             const after = editorModel.read(bookId) || book;
             const diff = await syncDirty(bookId, before, after, 'REBUILD TITLE PAGE');
             const saved = (after.chapters || []).find((c) => c.chapter_id === chapterId);
@@ -218,6 +219,7 @@ function registerPageRoutes(app, ctx) {
             if (!book) return undefined;
             const found = runtime.findPage(book, pageId);
             if (!found) return res.status(404).json({ error: 'page_not_found', page_id: pageId });
+            if (refusedByRev(req, res, found.page)) return undefined;
             const before = JSON.parse(JSON.stringify(book));
             try {
                 applyPageFields(found.page, fields, promptLimit);
@@ -225,13 +227,14 @@ function registerPageRoutes(app, ctx) {
                 if (e instanceof PageFieldError) return res.status(400).json({ error: 'invalid_page_field', field: e.field, message: e.message });
                 throw e;
             }
-            editorModel.commit(book, null);
+            editorModel.commit(book);
+            const rev = revOf(found.page);
             const after = editorModel.read(bookId) || book;
             const diff = await syncDirty(bookId, before, after, 'PATCH PAGE');
             log(`[PATCH PAGE] ${bookId}/${pageId}: fields=${Object.keys(fields).join(', ')}`);
             const saved = runtime.findPage(after, pageId);
             return res.json({
-                saved: true, book_id: bookId, page_id: pageId,
+                saved: true, book_id: bookId, page_id: pageId, rev,
                 page: saved ? saved.page : found.page, dirty_scenes: diff.dirty_scenes.length,
             });
         } catch (err) {

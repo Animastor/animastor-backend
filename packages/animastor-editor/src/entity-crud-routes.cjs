@@ -31,6 +31,7 @@ const crypto = require('crypto');
 const { createAfterCommit } = require('./after-commit.cjs');
 const { toEntityId, isCanonicalEntityId } = require('./entity-id.js');
 const { fullTextState, rebuildIfAuto, fullTextReport } = require('./full-text.cjs');
+const { revOf } = require('./rev.cjs');
 // The project's single hex-id generator (lazy-book paths): ch-<hex8> / sc-<hex8>
 // / iu-<hex8>. No second generator is ever introduced on the clients.
 const { chapterId, sceneId, unitId, generateBookId } = require('@animastor/vbook-runtime/lazy-book/paths');
@@ -422,7 +423,7 @@ module.exports = function (app, redis, deps) {
                 saved: true, book_id: bookId, chapter_id: chapterId,
                 scene_id: sceneId, unit_id: newId,
                 unit_index: idx >= 0 ? idx + 1 : units.length - 1,
-                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt),
+                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt), rev: revOf(sc),
             });
         } catch (err) {
             console.error('[ADD UNIT] Error:', err.message);
@@ -472,7 +473,7 @@ module.exports = function (app, redis, deps) {
                     complete: cleanupResult.complete,
                     failed_steps: cleanupResult.failed_steps || [],
                 },
-                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt),
+                full_text: fullTextReport(sc, fullTextBefore, fullTextRebuilt), rev: revOf(sc),
             });
         } catch (err) {
             console.error('[DELETE UNIT] Error:', err.message);

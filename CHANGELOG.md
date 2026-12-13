@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-13 — `rev` / `if_rev` сцены, страницы и локации (ветка `feat/entity-rev`)
+
+Нормативно — `animastor-docs` `05-frontend/EDITOR_LAYOUT_V2.md` §6.3, контракт — `EDITOR_ENTITY_CRUD.md`;
+отчёт — `reports/2026-12-13/rev-scene-page-location.md`.
+
+- `@animastor/editor` 0.13.0 (**не опубликован**): целое `rev` у каждой сцены, страницы и локации; `PATCH` принимает
+  `if_rev`, чужая правка → 409 `rev_conflict`. Без `if_rev` — как раньше.
+- `services/book-persist.cjs`: правки ассистента тоже повышают `rev` (`stampRevs` пакета; в 0.12.0 его нет — шаг пропускается).
+- Пин backend пока `^0.12.0`: образ из main работает **по-старому**. До публикации и обновления lock падает
+  `packages-published`.
+
 ## 2026-12-12 — выпуск: `@animastor/editor` 0.12.0 из реестра, пин backend
 
 Отчёт — `reports/2026-12-12/editor-0.12-pin.md`.

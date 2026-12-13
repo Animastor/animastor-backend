@@ -50,6 +50,7 @@ const EDITOR_PORTS = path.join(EDITOR_DIR, 'editor-ports.cjs');
 const EDITOR_HELPERS = [
     path.join(EDITOR_DIR, 'scene-patch-utils.cjs'),
     path.join(EDITOR_DIR, 'full-text.cjs'),
+    path.join(EDITOR_DIR, 'rev.cjs'),
     // (read-recovery.cjs — the GET /book read-repair — removed in editor 0.6.0,
     //  2026-11-28, ORCHESTRATION_V2 этап 4)
 ];
@@ -308,6 +309,8 @@ describe('E7: the editor package is carried by exactly its src files', () => {
             'packages/animastor-editor/src/hero-routes.cjs',
             'packages/animastor-editor/src/index.cjs',
             'packages/animastor-editor/src/page-routes.cjs',
+            // 0.13.0 (EDITOR_LAYOUT_V2 §6.3): rev / if_rev of scenes, pages and locations
+            'packages/animastor-editor/src/rev.cjs',
             'packages/animastor-editor/src/scene-patch-utils.cjs',
             // (VBook 4 step 4 deleted vbook4-pending.cjs with the 3.1 routes)
         ]);

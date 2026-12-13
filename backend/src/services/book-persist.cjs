@@ -31,10 +31,12 @@
  * @param {object} deps.bookSync         { reconcileFromDiff(bookId, dirty, after) }
  * @param {object} deps.sceneAssetsRepo  { bumpSceneVersions, setDirtyUnitIds }
  * @param {object} [deps.purge]          entity-cleanup { purgeScene(bookId, ch, sc) }
+ * @param {Function} [deps.stampRevs]    (before, next) — the rev counter of scenes, pages and
+ *        locations (@animastor/editor ≥ 0.13.0); an older editor has none → revs are not counted
  * @param {Function} [deps.log]
  */
 function createBookPersist(deps) {
-    const { book, bookDiff, bookSync, sceneAssetsRepo, purge } = deps;
+    const { book, bookDiff, bookSync, sceneAssetsRepo, purge, stampRevs } = deps;
     const log = deps.log || (() => {});
     for (const [name, ok] of [
         ['book.saveBookBundle', book && typeof book.saveBookBundle === 'function'],
@@ -112,6 +114,9 @@ function createBookPersist(deps) {
         if (before === undefined) {
             try { before = book.loadBook(bookId); } catch (_) { before = null; }
         }
+        // An edit past the editor (the assistant) counts like any other: a client
+        // that still holds the old rev gets 409 instead of overwriting it.
+        if (typeof stampRevs === 'function') stampRevs(before, next);
         const write = typeof opts.write === 'function' ? opts.write : (b) => book.saveBookBundle(b);
         const written = await write(next);
         let after = null;
