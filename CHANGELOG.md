@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13 — выпуск: `@animastor/editor` 0.14.0 из реестра, пин backend
+
+Отчёт — `reports/2026-12-13/book-events.md`.
+
+- `@animastor/editor` 0.14.0 опубликован; `src` пакета из npm совпадает с `packages/animastor-editor/src`.
+- `backend/package.json`: `editor` `^0.14.0`; `package-lock.json` — 0.14.0 из реестра. Включает 400 `scene_fields_in_unit`.
+- Тесты: `test-backend.sh --install-packages` exit 0 — backend 3622 passing / 33 pending, пакеты 10/10 (editor 202).
+- `APPROVED_COMMIT` — отдельным коммитом: merge этого пина в main.
+
 ## 2026-12-13 — событие «книгу изменили», отказ полям сцены в модуле (ветка `feat/book-events`)
 
 Задачи 13г и 13б. Контракт — `animastor-docs` `05-frontend/EDITOR_ENTITY_CRUD.md` «События книги», правила фронта —
