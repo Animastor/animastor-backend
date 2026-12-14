@@ -23,8 +23,15 @@ def faces(path):
         sm = cv2.resize(im, (round(w * k), round(h * k)), interpolation=cv2.INTER_AREA)
         _, f = cv2.FaceDetectorYN.create(model, "", (sm.shape[1], sm.shape[0]), 0.6, 0.3, 50).detect(sm)
         r = [{"box": [round(float(v) / k) for v in x[:4]], "share": round(float(x[2] * x[3]) / k / k / w / h, 4), "score": round(float(x[-1]), 2)} for x in (f if f is not None else [])]
-        if len(r) > len(best):
-            best = r
+        # One face = one box: drop a box whose centre is inside a better one, and "faces" low in a frame (a knee in D2-v1-1).
+        keep = []
+        for x in sorted(r, key=lambda x: -x["score"]):
+            cx, cy = x["box"][0] + x["box"][2] / 2, x["box"][1] + x["box"][3] / 2
+            inside = any(k2["box"][0] < cx < k2["box"][0] + k2["box"][2] and k2["box"][1] < cy < k2["box"][1] + k2["box"][3] for k2 in keep)
+            if not inside and cy < 0.65 * h:
+                keep.append(x)
+        if len(keep) > len(best):
+            best = keep
     return sorted(best, key=lambda x: x["box"][0])
 
 
