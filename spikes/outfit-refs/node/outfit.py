@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Spike outfit-refs: runs on the image node through the HTTP API of the RUNNING ComfyUI.
+
+  python3 outfit.py check   preflight only, changes nothing
+  python3 outfit.py run     all runs of prompts.json (idempotent), then results.zip
+  python3 outfit.py pack    results.zip only
+
+Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
+One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
+Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
+Env: COMFY_URL; PICK_<HERO>_<A|C>=1|2 — choose the reference candidate by hand.
+"""
+import hashlib, json, os, subprocess, sys, threading, time, traceback
+import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORK = os.path.join(HERE, "work")
+SUB = "image-refs-outfit-spike"
+P = json.load(open(os.path.join(HERE, "prompts.json"), encoding="utf-8"))
+BASE, ROOT = None, None
+
+
+def log(m):
+    print(f"[{time.strftime('%H:%M:%S', time.gmtime())}] {m}", flush=True)
+
+
+def find_comfy():
+    """(url, root) from the command line of the running `python … main.py` (read only)."""
+    out = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            a = open(f"/proc/{pid}/cmdline", "rb").read().decode("utf-8", "replace").split("\0")
+            exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+            main = next((x for x in a[1:4] if os.path.basename(x) == "main.py"), None)
+            if not exe.startswith("python") or not main:
+                continue
+            main = os.path.join(os.readlink(f"/proc/{pid}/cwd"), main)
+            if not os.path.isdir(os.path.join(os.path.dirname(main), "comfy")):
+                continue
+        except OSError:
+            continue
+        opt = lambda n, d="": next((a[i + 1] if x == n else x.split("=", 1)[1] for i, x in enumerate(a)
+                                    if x == n or x.startswith(n + "=")), d)
+        out.append((f"http://127.0.0.1:{opt('--port', '8188')}", opt("--baseurl").rstrip("/"), os.path.dirname(main)))
+    return out
+
+
+def http(path, body=None, headers=None, raw=False, timeout=60):
+    h = dict(headers or {})
+    if body is not None and not isinstance(body, bytes):
+        body = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    with urllib.request.urlopen(urllib.request.Request(BASE + path, data=body, headers=h), timeout=timeout) as r:
+        d = r.read()
+    return d if raw else json.loads(d.decode() or "null")
+
+
+def connect():
+    global BASE, ROOT
+    cands = [(os.environ["COMFY_URL"].rstrip("/"), None)] if os.environ.get("COMFY_URL") else []
+    for host, prefix, root in find_comfy():
+        cands += [(host + prefix, root), (host, root)]
+    for url, root in cands:
+        BASE = url
+        try:
+            if "system" in http("/system_stats", timeout=10):
+                ROOT = root
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def wf(name):
+    return json.load(open(os.path.join(HERE, name), encoding="utf-8"))
+
+
+def check():
+    """List of what is missing; [] — everything is in place."""
+    if not connect():
+        return ["ComfyUI не найден или не отвечает на /system_stats (можно задать COMFY_URL)"]
+    miss, infos = [], {}
+    for f in ("img-qwen-image-portrait.json", "img-qwen-edit-quality.json"):
+        for n in wf(f).values():
+            c = n["class_type"]
+            if c not in infos:
+                try:
+                    infos[c] = (http("/object_info/" + c) or {}).get(c)
+                except urllib.error.HTTPError:
+                    infos[c] = None
+                if not infos[c]:
+                    miss.append("узел " + c)
+            for k, v in n["inputs"].items():
+                if c == "LoadImage" or not infos[c] or not isinstance(v, str):
+                    continue
+                s = next((sec[k] for sec in (infos[c].get("input") or {}).values() if isinstance(sec, dict) and k in sec), None)
+                opts = s[0] if s and isinstance(s[0], list) else (s[1].get("options") if s and s[0] == "COMBO" and len(s) > 1 else None)
+                if opts is not None and v not in opts:
+                    miss.append(f"{c}.{k} = {v}")
+    if ROOT:
+        te = [x.lower() for d in ("clip", "text_encoders") if os.path.isdir(f"{ROOT}/models/{d}") for x in os.listdir(f"{ROOT}/models/{d}")]
+        if not any("mmproj" in x and "qwen2.5-vl-7b-instruct" in x for x in te):
+            miss.append("mmproj энкодера Qwen2.5-VL (models/clip)")
+        if not os.path.isfile(f"{ROOT}/models/facedetection/face_detection_yunet_2023mar.onnx"):
+            miss.append("YuNet models/facedetection/face_detection_yunet_2023mar.onnx")
+    return sorted(set(miss))
+
+
+def png_meta(buf):
+    pos = 8
+    while pos + 12 <= len(buf):
+        n, t = struct.unpack(">I4s", buf[pos:pos + 8])
+        if t == b"tEXt":
+            k, _, v = buf[pos + 8:pos + 8 + n].partition(b"\0")
+            if k == b"animastor":
+                return json.loads(v.decode("latin1"))
+        pos += 12 + n
+    return {}
+
+
+def bottom_clear(path, right_half=False):
+    """Is the bottom 1.5 % strip plain background (feet inside the frame)? None without PIL.
+    Sheet C: only the right half, the shoulders of the close-up always reach the edge."""
+    try:
+        from PIL import Image
+        import numpy as np
+        a = np.asarray(Image.open(path).convert("L"), dtype="float32")
+        strip = a[int(a.shape[0] * 0.985):, a.shape[1] * 11 // 20 if right_half else 0:]
+        return bool(abs(np.diff(strip.mean(axis=0))).max() < 12 and strip.std() < 22)
+    except Exception:
+        return None
+
+
+def upload(path, name):
+    b = "----s" + uuid.uuid4().hex
+    parts = b"".join(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                     for k, v in (("subfolder", SUB), ("type", "input"), ("overwrite", "true")))
+    parts += (f'--{b}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\nContent-Type: image/png\r\n\r\n').encode()
+    parts += open(path, "rb").read() + f"\r\n--{b}--\r\n".encode()
+    r = http("/upload/image", parts, {"Content-Type": "multipart/form-data; boundary=" + b})
+    return f"{r['subfolder']}/{r['name']}" if r.get("subfolder") else r["name"]
+
+
+def queue_len():
+    q = http("/queue")
+    return len(q.get("queue_running") or []) + len(q.get("queue_pending") or [])
+
+
+VRAM = []
+
+
+def vram_loop():
+    while True:
+        try:
+            o = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                               capture_output=True, text=True, timeout=10).stdout.split()
+            VRAM.append((time.time(), int(o[0])))
+        except Exception:
+            pass
+        time.sleep(1)
+
+
+def execute(graph, rec, out_png):
+    t = time.time()
+    while queue_len() and time.time() - t < 3600:
+        time.sleep(3)
+    rec["waited_queue_s"] = round(time.time() - t, 1)
+    t0 = time.time()
+    pid = http("/prompt", {"prompt": graph, "client_id": SUB})["prompt_id"]
+    hist = None
+    while hist is None:
+        if time.time() - t0 > 3600:
+            raise RuntimeError("нет результата за 60 мин, prompt_id " + pid)
+        time.sleep(1)
+        h = (http("/history/" + pid) or {}).get(pid)
+        if h and (h.get("status") or {}).get("status_str") in ("success", "error"):
+            hist = h
+    msgs = {m[0]: m[1] for m in hist["status"].get("messages", [])}
+    if "execution_error" in msgs:
+        e = msgs["execution_error"]
+        raise RuntimeError(f"{e.get('node_type')}: {e.get('exception_message')}")
+    a, b = msgs["execution_start"]["timestamp"] / 1000, msgs["execution_success"]["timestamp"] / 1000
+    rec.update(exec_s=round(b - a, 2), vram_peak_mib=max((v for ts, v in VRAM if a - 1 <= ts <= b + 1), default=None))
+    im = hist["outputs"]["1008" if "1008" in graph else "1012"]["images"][0]
+    buf = http("/view?" + urllib.parse.urlencode({"filename": im["filename"], "subfolder": im.get("subfolder", ""), "type": "output"}), raw=True)
+    with open(out_png, "wb") as f:
+        f.write(buf)
+    rec["check"] = png_meta(buf).get("check") or {"error": "нет tEXt animastor"}
+    rec["bottom_clear"] = bottom_clear(out_png, rec["kind"] == "C")
+
+
+def faces(rec):
+    return (rec.get("check") or {}).get("faces") or []
+
+
+def ref_problems(rec):
+    """Automatic check of an outfit reference: number and place of the faces, feet inside the frame."""
+    f, kind, out = faces(rec), rec["kind"], []
+    if kind == "C":
+        w = rec["size"][0]
+        side = sorted((x["box"][0] + x["box"][2] / 2) / w for x in f)
+        if len(f) != 2 or not (side[0] < 0.5 < side[1]):
+            out.append(f"лиц {len(f)}, нужно по одному в каждой половине")
+        else:
+            left, right = sorted(f, key=lambda x: x["box"][0])
+            if left["share"] <= right["share"]:
+                out.append("крупное лицо не слева")
+    elif len(f) != 1:
+        out.append(f"лиц {len(f)}, нужно 1")
+    if kind in "AC" and rec.get("bottom_clear") is False:
+        out.append("фигура касается нижнего края")
+    return out
+
+
+def pick(R, hero, kind):
+    forced = os.environ.get(f"PICK_{hero.upper()}_{kind}")
+    c = [r for r in (R.get(f"{kind}-{hero}-{n}") for n in (1, 2)) if r and r.get("ok")]
+    if not c:
+        raise RuntimeError(f"нет референса {kind} для {hero}")
+    if forced:
+        return next(r for r in c if r["id"].endswith("-" + forced))["id"]
+    return min(c, key=lambda r: len(r["problems"]))["id"]      # a tie keeps the first seed
+
+
+def img(rid):
+    return os.path.join(HERE, "yura-portrait.png") if rid == "portrait-yura" else os.path.join(WORK, "images", rid + ".png")
+
+
+def portrait(R, hero):
+    if hero == "yura":
+        return "portrait-yura"                                  # the pinned portrait of the book
+    c = [R[k] for k in (f"P-{hero}-1", f"P-{hero}-2") if (R.get(k) or {}).get("ok")]
+    if not c:
+        raise RuntimeError("нет портрета " + hero)
+    good = lambda r: (len(faces(r)) == 1, faces(r)[0]["share"] if faces(r) else 0)
+    return max(c, key=good)["id"]
+
+
+def run():
+    miss = check()
+    if miss:
+        log("СТОП, не хватает:\n  - " + "\n  - ".join(miss))
+        return 3
+    for d in ("images", "workflows-sent"):
+        os.makedirs(os.path.join(WORK, d), exist_ok=True)
+    sp = os.path.join(WORK, "state.json")
+    S = json.load(open(sp, encoding="utf-8")) if os.path.exists(sp) else {"runs": {}}
+    R = S["runs"]
+    S["system_stats"] = http("/system_stats")
+    (S["system_stats"].get("system") or {}).pop("argv", None)
+    threading.Thread(target=vram_loop, daemon=True).start()
+    ups, fails = {}, 0
+    for i, r in enumerate(P["runs"], 1):
+        rid = r["id"]
+        rec = {k: r[k] for k in ("id", "kind", "seed", "size", "prompt", "negative")}
+        rec.update({k: r[k] for k in ("hero", "frame", "variant") if k in r})
+        try:
+            if r["kind"] == "portrait" and rid.endswith("-2"):  # as in prod: the 2nd candidate only if the 1st is bad
+                first = R.get(rid[:-1] + "1") or {}
+                if first.get("ok") and len(faces(first)) == 1 and faces(first)[0]["share"] >= 0.30:
+                    log(f"{rid}: не нужен, первый кандидат годен")
+                    continue
+            refs = [portrait(R, h) if k == "portrait" else pick(R, h, k) for k, h in r["refs"]]
+            rec["refs"] = refs
+            rec["ref_sha"] = [hashlib.sha256(open(img(x), "rb").read()).hexdigest() for x in refs]
+            old = R.get(rid) or {}
+            if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and old.get("prompt") == r["prompt"] and os.path.exists(img(rid)):
+                log(f"{rid}: уже готово")
+                continue
+            if r["kind"] == "portrait":
+                g = wf("img-qwen-image-portrait.json")
+                g["108"]["inputs"]["text"], g["109"]["inputs"]["text"] = r["prompt"], r["negative"]
+                g["1012"]["inputs"]["filename_prefix"] = f"{SUB}/{rid}"
+            else:
+                g = wf("img-qwen-edit-quality.json")
+                g["108"]["inputs"]["prompt"], g["109"]["inputs"]["prompt"] = r["prompt"], r["negative"]
+                g["1008"]["inputs"]["filename_prefix"] = f"{SUB}/{rid}"
+                for x in refs:
+                    if x not in ups:
+                        ups[x] = upload(img(x), x + ".png")
+                g["201"]["inputs"]["image"] = ups[refs[0]]
+                if len(refs) == 2:
+                    g["202"]["inputs"]["image"] = ups[refs[1]]
+                else:
+                    del g["202"], g["108"]["inputs"]["image2"]
+            g["110"]["inputs"].update(width=r["size"][0], height=r["size"][1])
+            g["120"]["inputs"]["seed"] = r["seed"]
+            json.dump(g, open(os.path.join(WORK, "workflows-sent", rid + ".json"), "w"), ensure_ascii=False, indent=1)
+            log(f"{i}/{len(P['runs'])} {rid}  рефы: {', '.join(refs) or '—'}")
+            execute(g, rec, img(rid))
+            rec["ok"] = True
+            if r["kind"] in "ABC":
+                rec["problems"] = ref_problems(rec)
+            log(f"    {rec['exec_s']} с, VRAM {rec['vram_peak_mib']} МиБ, лиц {len(faces(rec))}"
+                + (f", замечания: {'; '.join(rec['problems'])}" if rec.get("problems") else ""))
+        except urllib.error.HTTPError as e:
+            rec.update(ok=False, error=f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:2000]}")
+        except Exception as e:
+            rec.update(ok=False, error=f"{type(e).__name__}: {e}", trace=traceback.format_exc()[-1500:])
+        R[rid] = rec
+        json.dump(S, open(sp + ".tmp", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        os.replace(sp + ".tmp", sp)
+        if not rec["ok"]:
+            fails += 1
+            log(f"    ОШИБКА {rec['error']}")
+            if fails >= 3 and not any(x.get("ok") for x in R.values()):
+                log("СТОП: три ошибки подряд в начале, дальше нет смысла")
+                break
+        elif rec["check"].get("error"):
+            log(f"СТОП: проверка лица на ноде не работает: {rec['check']['error']}")
+            fails += 1
+            break
+    S["summary"] = {"failed": [k for k, v in R.items() if not v.get("ok")], "finished_utc": time.strftime("%FT%TZ", time.gmtime())}
+    json.dump(S, open(sp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    pack()
+    log("ГОТОВО" if not fails else f"ЗАКОНЧЕНО с ошибками: {fails}. Повторная та же команда доделает недостающее")
+    return 1 if fails else 0
+
+
+def pack():
+    out = os.path.join(HERE, "results.zip")
+    with zipfile.ZipFile(out + ".part", "w", zipfile.ZIP_STORED) as z:
+        for root, _, fs in os.walk(WORK):
+            for fn in sorted(fs):
+                z.write(os.path.join(root, fn), os.path.relpath(os.path.join(root, fn), WORK))
+        z.write(os.path.join(HERE, "prompts.json"), "prompts.json")
+        z.write(os.path.abspath(__file__), "outfit.py")
+    os.replace(out + ".part", out)
+    log(f"результат: {out} ({os.path.getsize(out) >> 20} МиБ)")
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "check":
+        m = check()
+        print("ComfyUI:", "отвечает" if BASE and not (m and m[0].startswith("ComfyUI")) else "нет")
+        print("всё на месте" if not m else "СТОП, не хватает:\n  - " + "\n  - ".join(m))
+        sys.exit(3 if m else 0)
+    sys.exit(run() if cmd == "run" else (pack() or 0) if cmd == "pack" else (print(__doc__) or 2))
