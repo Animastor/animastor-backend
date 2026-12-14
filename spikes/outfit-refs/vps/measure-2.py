@@ -64,7 +64,7 @@ def sheet(rows, name, h, crop=False):
                 x, y, w, hh = f["box"]
                 m = 0.4 * max(w, hh)
                 im = im.crop([max(0, int(x - m)), max(0, int(y - m)), min(im.width, int(x + w + m)), min(im.height, int(y + hh + m))])
-            c.append((label(rid), im.resize((round(im.width * h / im.height), h))))
+            c.append((f"{rid} сх {f['cos_P0']:.2f}" if crop and f else label(rid), im.resize((round(im.width * h / im.height), h))))
         body.append((t, c))
         W = max(W, sum(i.width + 6 for _, i in c))
     cv = Image.new("RGB", (W, len(body) * (h + 46)), "white")
@@ -88,6 +88,7 @@ sheet([(V[v], ids(("S1m", "S2m", "S3m"), v)) for v in "12345"], "grid-medium.jpg
 sheet([(V[v], ids(("S1c",), v)) for v in "12345"], "grid-closeup.jpg", 560)
 sheet([(V[v], ids(("S3f",), v)) for v in "123450"], "grid-full.jpg", 560)
 sheet([("портреты", ["P0", "P1-1", "P1-2"])] + [(V[v], ids(("S1m", "S2m", "S3m"), v)) for v in "12345"], "faces-medium.jpg", 190, True)
+sheet([("портрет, P1, лицо с A", ["P0", "P1-1", "A-1"])] + [(V[v], ids(("S1c",), v)) for v in "12345"], "faces-closeup.jpg", 420, True)
 
 for k, r in S.items():
     if r.get("kind") != "frame" or not r.get("ok"):
