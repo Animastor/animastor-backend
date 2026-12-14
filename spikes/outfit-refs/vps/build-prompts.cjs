@@ -1,11 +1,11 @@
 // Spike outfit-refs: frame prompts built by the PROD builder (iu-workflow.buildIUWorkflow)
 // from a COPY of the book. Test scenes that the book lacks are added to the copy only.
-//   node vps/build-prompts.cjs <booksRootCopy> <bookId> <out.json>
+//   node vps/build-prompts.cjs <booksRootCopy> <bookId> <out.json> [2]   (2 = frame set of spike 2, one hero)
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const BACKEND = path.resolve(__dirname, '../../../backend');
-const [booksRoot, bookId, outFile] = process.argv.slice(2);
+const [booksRoot, bookId, outFile, set] = process.argv.slice(2);
 if (path.resolve(booksRoot).startsWith('/home/animastor/data')) throw new Error('refusing to run on prod data: copy the book first');
 process.chdir(BACKEND);
 const req = (m) => require(require.resolve(m, { paths: [BACKEND + '/src', BACKEND] }));
@@ -34,6 +34,14 @@ const EXTRA = [
     unit('iu-test-d3', 'medium', 'yura and svetlana standing in an office corridor by a glass wall, facing each other in conversation, visible from the waist up', { yura: 'calm', svetlana: 'thoughtful' }, NEG1),
 ];
 const FRAMES = [['S1', 'iu-04045338'], ['S2', 'iu-test-s2'], ['S3', 'iu-test-s3'], ['D1', 'iu-cc7536f2'], ['D2', 'iu-test-d2'], ['D3', 'iu-test-d3']];
+
+if (set === '2') {                                       // one hero: medium shot per scene, one close-up, one full length
+    EXTRA.push(
+        unit('iu-test-s2m', 'medium', 'yura walking along a wide city street, visible from the waist up, modern buildings behind him, clean pavement', { yura: 'thoughtful' }, NEG1),
+        unit('iu-test-s3m', 'medium', 'yura standing by a large window in a modern apartment, visible from the waist up, wooden floor', { yura: 'calm' }, NEG1),
+        unit('iu-test-s1c', 'close-up', 'yura at a desk with glowing computer screens, his face fills half of the frame, thoughtful expression, soft blue light from monitors illuminating his face, modern office interior', { yura: 'thoughtful' }, NEG1));
+    FRAMES.splice(0, FRAMES.length, ['S1m', 'iu-04045338'], ['S2m', 'iu-test-s2m'], ['S3m', 'iu-test-s3m'], ['S1c', 'iu-test-s1c'], ['S3f', 'iu-test-s3']);
+}
 
 (async () => {
     wfLoader.configure({ workflowsDir: BACKEND + '/ai/workflows', connectorsDir: BACKEND + '/ai/connectors' });

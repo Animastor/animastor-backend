@@ -8,14 +8,14 @@
 Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
 One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
 Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
-Env: COMFY_URL; PICK_<HERO>_<A|C>=1|2 — choose the reference candidate by hand.
+Env: COMFY_URL; PICK_P1=1|2, PICK_A=1|2 — choose the reference candidate by hand.
 """
 import hashlib, json, os, subprocess, sys, threading, time, traceback
 import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-SUB = "image-refs-outfit-spike"
+SUB = "image-refs-outfit-spike-2"
 P = json.load(open(os.path.join(HERE, "prompts.json"), encoding="utf-8"))
 BASE, ROOT = None, None
 
@@ -186,7 +186,7 @@ def execute(graph, rec, out_png):
     with open(out_png, "wb") as f:
         f.write(buf)
     rec["check"] = png_meta(buf).get("check") or {"error": "нет tEXt animastor"}
-    rec["bottom_clear"] = bottom_clear(out_png, rec["kind"] == "C")
+    rec["bottom_clear"] = bottom_clear(out_png, False)
 
 
 def faces(rec):
@@ -194,46 +194,32 @@ def faces(rec):
 
 
 def ref_problems(rec):
-    """Automatic check of an outfit reference: number and place of the faces, feet inside the frame."""
-    f, kind, out = faces(rec), rec["kind"], []
-    if kind == "C":
-        w = rec["size"][0]
-        side = sorted((x["box"][0] + x["box"][2] / 2) / w for x in f)
-        if len(f) != 2 or not (side[0] < 0.5 < side[1]):
-            out.append(f"лиц {len(f)}, нужно по одному в каждой половине")
-        else:
-            left, right = sorted(f, key=lambda x: x["box"][0])
-            if left["share"] <= right["share"]:
-                out.append("крупное лицо не слева")
-    elif len(f) != 1:
+    """Automatic check of a reference: one face; portrait — the face is large, A — the feet are inside the frame."""
+    f, out = faces(rec), []
+    if len(f) != 1:
         out.append(f"лиц {len(f)}, нужно 1")
-    if kind in "AC" and rec.get("bottom_clear") is False:
+    elif rec["kind"] != "A" and f[0]["share"] < 0.30:
+        out.append(f"лицо {100 * f[0]['share']:.0f} %, нужно 30 %")
+    if rec["kind"] == "A" and rec.get("bottom_clear") is False:
         out.append("фигура касается нижнего края")
     return out
 
 
-def pick(R, hero, kind):
-    forced = os.environ.get(f"PICK_{hero.upper()}_{kind}")
-    c = [r for r in (R.get(f"{kind}-{hero}-{n}") for n in (1, 2)) if r and r.get("ok")]
+def pick(R, g):
+    """"P0" — the file of the archive; "P1", "A" — the best of the two candidates."""
+    if g == "P0":
+        return "P0"
+    c = [r for r in (R.get(f"{g}-{n}") for n in (1, 2)) if r and r.get("ok")]
     if not c:
-        raise RuntimeError(f"нет референса {kind} для {hero}")
+        raise RuntimeError("нет референса " + g)
+    forced = os.environ.get("PICK_" + g)
     if forced:
         return next(r for r in c if r["id"].endswith("-" + forced))["id"]
     return min(c, key=lambda r: len(r["problems"]))["id"]      # a tie keeps the first seed
 
 
 def img(rid):
-    return os.path.join(HERE, "yura-portrait.png") if rid == "portrait-yura" else os.path.join(WORK, "images", rid + ".png")
-
-
-def portrait(R, hero):
-    if hero == "yura":
-        return "portrait-yura"                                  # the pinned portrait of the book
-    c = [R[k] for k in (f"P-{hero}-1", f"P-{hero}-2") if (R.get(k) or {}).get("ok")]
-    if not c:
-        raise RuntimeError("нет портрета " + hero)
-    good = lambda r: (len(faces(r)) == 1, faces(r)[0]["share"] if faces(r) else 0)
-    return max(c, key=good)["id"]
+    return os.path.join(HERE, "P0.png") if rid == "P0" else os.path.join(WORK, "images", rid + ".png")
 
 
 def run():
@@ -253,21 +239,16 @@ def run():
     for i, r in enumerate(P["runs"], 1):
         rid = r["id"]
         rec = {k: r[k] for k in ("id", "kind", "seed", "size", "prompt", "negative")}
-        rec.update({k: r[k] for k in ("hero", "frame", "variant") if k in r})
+        rec.update({k: r[k] for k in ("frame", "variant", "n") if k in r})
         try:
-            if r["kind"] == "portrait" and rid.endswith("-2"):  # as in prod: the 2nd candidate only if the 1st is bad
-                first = R.get(rid[:-1] + "1") or {}
-                if first.get("ok") and len(faces(first)) == 1 and faces(first)[0]["share"] >= 0.30:
-                    log(f"{rid}: не нужен, первый кандидат годен")
-                    continue
-            refs = [portrait(R, h) if k == "portrait" else pick(R, h, k) for k, h in r["refs"]]
+            refs = [pick(R, g) for g in r["refs"]]
             rec["refs"] = refs
             rec["ref_sha"] = [hashlib.sha256(open(img(x), "rb").read()).hexdigest() for x in refs]
             old = R.get(rid) or {}
             if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and old.get("prompt") == r["prompt"] and os.path.exists(img(rid)):
                 log(f"{rid}: уже готово")
                 continue
-            if r["kind"] == "portrait":
+            if not refs:
                 g = wf("img-qwen-image-portrait.json")
                 g["108"]["inputs"]["text"], g["109"]["inputs"]["text"] = r["prompt"], r["negative"]
                 g["1012"]["inputs"]["filename_prefix"] = f"{SUB}/{rid}"
@@ -289,7 +270,7 @@ def run():
             log(f"{i}/{len(P['runs'])} {rid}  рефы: {', '.join(refs) or '—'}")
             execute(g, rec, img(rid))
             rec["ok"] = True
-            if r["kind"] in "ABC":
+            if r["kind"] != "frame":
                 rec["problems"] = ref_problems(rec)
             log(f"    {rec['exec_s']} с, VRAM {rec['vram_peak_mib']} МиБ, лиц {len(faces(rec))}"
                 + (f", замечания: {'; '.join(rec['problems'])}" if rec.get("problems") else ""))
