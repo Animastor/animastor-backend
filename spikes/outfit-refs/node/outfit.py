@@ -8,16 +8,16 @@
 Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
 One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
 Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
-Env: COMFY_URL; PICK_P1=1|2, PICK_A=1|2 — choose the reference candidate by hand.
+Env: COMFY_URL; PICK_P_YURA=a1, PICK_A_SVETLANA=2 and so on — choose the reference candidate by hand.
 """
 import hashlib, json, os, subprocess, sys, threading, time, traceback
 import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-SUB = "image-refs-outfit-spike-2"
+SUB = "image-refs-outfit-control"
 P = json.load(open(os.path.join(HERE, "prompts.json"), encoding="utf-8"))
-BASE, ROOT = None, None
+BASE, ROOT, STATE = None, None, None
 
 
 def log(m):
@@ -80,6 +80,10 @@ def check():
     if not connect():
         return ["ComfyUI не найден или не отвечает на /system_stats (можно задать COMFY_URL)"]
     miss, infos = [], {}
+    try:
+        import numpy, PIL  # noqa: F401  the waist crop
+    except ImportError as e:
+        miss.append(f"модуль Python {e.name}")
     for f in ("img-qwen-image-portrait.json", "img-qwen-edit-quality.json"):
         for n in wf(f).values():
             c = n["class_type"]
@@ -205,24 +209,47 @@ def ref_problems(rec):
     return out
 
 
+def teeth(path, box):
+    """Share of bright colourless pixels around the mouth: only ranks candidates of one hero, no threshold."""
+    from PIL import Image
+    import numpy as np
+    x, y, w, h = box
+    a = np.asarray(Image.open(path).convert("HSV").crop((int(x + .25 * w), int(y + .68 * h), int(x + .75 * w), int(y + .90 * h))), dtype="float32")
+    return round(float(((a[..., 1] < 70) & (a[..., 2] > 165)).mean()), 3)
+
+
+def waist(rid):
+    """A-<hero>-<n> cropped from above the head to the waist (4.6 face heights), 3:4, upscaled to the frame size."""
+    from PIL import Image
+    src, dst = img(rid), img("W-" + rid)
+    x, y, w, h = faces(STATE[rid])[0]["box"]
+    im = Image.open(src).convert("RGB")
+    top, bottom = max(0.0, y - 0.45 * h), min(float(im.height), y + 4.6 * h)
+    cw = min(0.75 * (bottom - top), im.width)
+    left = min(max(0.0, x + w / 2 - cw / 2), im.width - cw)
+    im.crop(tuple(round(v) for v in (left, top, left + cw, bottom))).resize((768, 1024), Image.LANCZOS).save(dst)
+    return "W-" + rid
+
+
 def pick(R, g):
-    """"P0" — the file of the archive; "P1", "A" — the best of the two candidates."""
-    if g == "P0":
-        return "P0"
-    c = [r for r in (R.get(f"{g}-{n}") for n in (1, 2)) if r and r.get("ok")]
+    """"P-yura", "A-yura" — the best candidate; "W-yura" — the waist crop of the chosen A."""
+    if g.startswith("W-"):
+        return waist(pick(R, "A-" + g[2:]))
+    c = [r for r in R.values() if r["id"].startswith(g + "-") and r.get("ok")]
     if not c:
         raise RuntimeError("нет референса " + g)
-    forced = os.environ.get("PICK_" + g)
+    forced = os.environ.get("PICK_" + g.replace("-", "_").upper())
     if forced:
-        return next(r for r in c if r["id"].endswith("-" + forced))["id"]
-    return min(c, key=lambda r: len(r["problems"]))["id"]      # a tie keeps the first seed
+        return next(r for r in c if r["id"] == f"{g}-{forced}")["id"]
+    return min(c, key=lambda r: (len(r["problems"]), r.get("teeth") or 0))["id"]      # a tie keeps the first
 
 
 def img(rid):
-    return os.path.join(HERE, "P0.png") if rid == "P0" else os.path.join(WORK, "images", rid + ".png")
+    return os.path.join(WORK, "images", rid + ".png")
 
 
 def run():
+    global STATE
     miss = check()
     if miss:
         log("СТОП, не хватает:\n  - " + "\n  - ".join(miss))
@@ -231,7 +258,7 @@ def run():
         os.makedirs(os.path.join(WORK, d), exist_ok=True)
     sp = os.path.join(WORK, "state.json")
     S = json.load(open(sp, encoding="utf-8")) if os.path.exists(sp) else {"runs": {}}
-    R = S["runs"]
+    R = STATE = S["runs"]
     S["system_stats"] = http("/system_stats")
     (S["system_stats"].get("system") or {}).pop("argv", None)
     threading.Thread(target=vram_loop, daemon=True).start()
@@ -272,6 +299,8 @@ def run():
             rec["ok"] = True
             if r["kind"] != "frame":
                 rec["problems"] = ref_problems(rec)
+                if r["kind"] == "portrait" and faces(rec):
+                    rec["teeth"] = teeth(img(rid), faces(rec)[0]["box"])
             log(f"    {rec['exec_s']} с, VRAM {rec['vram_peak_mib']} МиБ, лиц {len(faces(rec))}"
                 + (f", замечания: {'; '.join(rec['problems'])}" if rec.get("problems") else ""))
         except urllib.error.HTTPError as e:

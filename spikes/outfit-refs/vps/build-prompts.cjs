@@ -1,6 +1,6 @@
 // Spike outfit-refs: frame prompts built by the PROD builder (iu-workflow.buildIUWorkflow)
 // from a COPY of the book. Test scenes that the book lacks are added to the copy only.
-//   node vps/build-prompts.cjs <booksRootCopy> <bookId> <out.json> [2]   (2 = frame set of spike 2, one hero)
+//   node vps/build-prompts.cjs <booksRootCopy> <bookId> <out.json> [2]   (2 = frame set of spike 2, one hero; 3 = control run)
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -41,6 +41,13 @@ if (set === '2') {                                       // one hero: medium sho
         unit('iu-test-s3m', 'medium', 'yura standing by a large window in a modern apartment, visible from the waist up, wooden floor', { yura: 'calm' }, NEG1),
         unit('iu-test-s1c', 'close-up', 'yura at a desk with glowing computer screens, his face fills half of the frame, thoughtful expression, soft blue light from monitors illuminating his face, modern office interior', { yura: 'thoughtful' }, NEG1));
     FRAMES.splice(0, FRAMES.length, ['S1m', 'iu-04045338'], ['S2m', 'iu-test-s2m'], ['S3m', 'iu-test-s3m'], ['S1c', 'iu-test-s1c'], ['S3f', 'iu-test-s3']);
+}
+
+if (set === '3') {                                       // control: close-up, medium at a desk, medium standing, full length, dialogue
+    EXTRA.push(
+        unit('iu-test-s3m', 'medium', 'yura standing by a large window in a modern apartment, visible from the waist up, wooden floor', { yura: 'calm' }, NEG1),
+        unit('iu-test-s1c', 'close-up', 'yura at a desk with glowing computer screens, his face fills half of the frame, thoughtful expression, soft blue light from monitors illuminating his face, modern office interior', { yura: 'thoughtful' }, NEG1));
+    FRAMES.splice(0, FRAMES.length, ['CU', 'iu-test-s1c'], ['MD', 'iu-04045338'], ['MS', 'iu-test-s3m'], ['FL', 'iu-test-s3'], ['DL', 'iu-test-d3']);
 }
 
 (async () => {
