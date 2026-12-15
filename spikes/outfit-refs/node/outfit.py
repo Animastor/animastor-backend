@@ -8,15 +8,15 @@
 Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
 One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
 Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
-Env: COMFY_URL; PICK_P_YURA=b2, PICK_A_SVETLANA=2 and so on — choose the reference candidate by hand.
+Env: COMFY_URL; PICK_P_YURA=b2, PICK_H_SVETLANA=2 and so on — choose the reference candidate by hand.
 """
 import hashlib, json, os, subprocess, sys, threading, time, traceback
 import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
-SUB = "image-refs-outfit-control"
 P = json.load(open(os.path.join(HERE, "prompts.json"), encoding="utf-8"))
+SUB = P.get("name", "image-refs-outfit-control")
 BASE, ROOT, STATE = None, None, None
 
 
@@ -232,9 +232,10 @@ def waist(rid):
 
 
 def pick(R, g):
-    """"P-yura", "A-yura" — the best candidate; "W-yura" — the waist crop of the chosen A."""
+    """"P-yura", "A-yura", "H-yura" (A-hi) — the best candidate; "W-A-yura", "W-H-yura" — the waist crop of the chosen one
+    ("W-yura" is the old name of "W-A-yura")."""
     if g.startswith("W-"):
-        return waist(pick(R, "A-" + g[2:]))
+        return waist(pick(R, g[2:] if "-" in g[2:] else "A-" + g[2:]))
     c = [r for r in R.values() if r["id"].startswith(g + "-") and r.get("ok")]
     if not c:
         raise RuntimeError("нет референса " + g)
@@ -246,6 +247,26 @@ def pick(R, g):
 
 def img(rid):
     return os.path.join(WORK, "images", rid + ".png")
+
+
+def given(R):
+    """References of an earlier test shipped in the zip (given/<id>.png): used as they are, not generated again."""
+    for rec in P.get("given", []):
+        buf = open(os.path.join(HERE, "given", rec["id"] + ".png"), "rb").read()
+        if hashlib.sha256(buf).hexdigest() != rec["sha256"]:
+            raise SystemExit(f"СТОП: given/{rec['id']}.png повреждён, загрузите архив заново")
+        with open(img(rec["id"]), "wb") as f:
+            f.write(buf)
+        R[rec["id"]] = dict(rec, given=True)
+
+
+def encoder_source():
+    """Text of the installed edit encoder (read only): shows to what area it rescales the references."""
+    try:
+        s = open(os.path.join(ROOT, "comfy_extras", "nodes_qwen.py"), encoding="utf-8").read()
+        return s[s.index("class TextEncodeQwenImageEditPlus"):][:4000]
+    except Exception as e:
+        return f"не прочитан: {type(e).__name__}"
 
 
 def run():
@@ -261,6 +282,8 @@ def run():
     R = STATE = S["runs"]
     S["system_stats"] = http("/system_stats")
     (S["system_stats"].get("system") or {}).pop("argv", None)
+    S["encoder_source"] = encoder_source()
+    given(R)
     threading.Thread(target=vram_loop, daemon=True).start()
     ups, fails = {}, 0
     for i, r in enumerate(P["runs"], 1):
@@ -313,7 +336,7 @@ def run():
         if not rec["ok"]:
             fails += 1
             log(f"    ОШИБКА {rec['error']}")
-            if fails >= 3 and not any(x.get("ok") for x in R.values()):
+            if fails >= 3 and not any(x.get("ok") and not x.get("given") for x in R.values()):
                 log("СТОП: три ошибки подряд в начале, дальше нет смысла")
                 break
         elif rec["check"].get("error"):
