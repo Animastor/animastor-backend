@@ -8,7 +8,7 @@
 Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
 One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
 Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
-Env: COMFY_URL; PICK_P_YURA=a1, PICK_A_SVETLANA=2 and so on — choose the reference candidate by hand.
+Env: COMFY_URL; PICK_P_YURA=b2, PICK_A_SVETLANA=2 and so on — choose the reference candidate by hand.
 """
 import hashlib, json, os, subprocess, sys, threading, time, traceback
 import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile

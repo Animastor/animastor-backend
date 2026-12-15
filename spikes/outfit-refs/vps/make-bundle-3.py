@@ -18,8 +18,7 @@ clothes = lambda src, h: src["heroes"][h]["clothes"].strip().rstrip(".")
 runs = []
 for h in ("yura", "svetlana"):
     app = full["heroes"][h]["appearance"].strip().rstrip(" .;:!?")
-    for key, text in (("a", f"close-up portrait, head and shoulders, {TOP}, {CALM}, face fills the frame, {BG}"),        # the suffix of prod + two phrases
-                      ("b", f"tight close-up portrait, the face fills most of the frame, {CALM}, {TOP}, {BG}")):
+    for key, text in (("b", f"tight close-up portrait, the face fills most of the frame, {CALM}, {TOP}, {BG}"),):    # economy: wording (b) only
         for n, s in ((1, 1001), (2, 2002)):
             runs.append(dict(id=f"P-{h}-{key}{n}", kind="portrait", seed=s, size=TALL, refs=[], prompt=f"{app}, {text}", negative=NEG_P))
 for h in ("yura", "svetlana"):
@@ -37,7 +36,7 @@ PLAN = {  # (begin, end) of the prompt in variants 2 and 3
     "DL": ("Waist-up medium shot of two people, yura and svetlana.", "Waist-up medium shot of both, the frame ends at the waist."),
 }
 role = lambda i, h: f"Picture {i} — {h}: identity and clothing of this person, ignore background, pose and lighting."
-for n, s in enumerate((3003, 4004, 5005, 6006), 1):      # seed by seed: a stopped run still gives equal variants
+for n, s in enumerate((3003, 4004), 1):      # seed by seed: a stopped run still gives equal variants
     for i, f in enumerate(full["frames"]):
         for v in "123":
             k, hs = f["key"], f["heroes"]
