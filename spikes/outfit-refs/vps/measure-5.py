@@ -19,6 +19,7 @@ font = ImageFont.truetype(T, 15) if os.path.exists(T) else ImageFont.load_defaul
 REC = cv2.FaceRecognizerSF.create(sface, "")
 HEROES, PLANS = ("yura", "svetlana"), ("CU", "MS", "FL", "DL")
 NAMES = {"0": "тест 4: cfg 4 + слова качества", "1": "1 контроль: cfg 4", "2": "2: cfg 1.5, негатив пуст", "3": "3: cfg 2.5, негатив пуст",
+         "2b": "2b: cfg 1.5, люди в негативе", "2c": "2c: cfg 2.0, люди в негативе",
          "4": "4: свои латенты рефа", "5": "5: свои латенты, 1024x1408"}
 
 

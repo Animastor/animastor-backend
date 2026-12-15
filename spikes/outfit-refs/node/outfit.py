@@ -294,9 +294,9 @@ def encoder_source():
 
 def run(cfg2=None):
     global STATE
-    allowed = [str(c) for c in P.get("stage2_cfg", [])]
-    if cfg2 is not None and cfg2 not in allowed:
-        log(f"СТОП: cfg второго этапа — одно из {', '.join(allowed)}, получено {cfg2}")
+    allowed = [float(c) for c in P.get("stage2_cfg", [])]
+    if cfg2 is not None and cfg2 not in [x for c in allowed for x in (str(c), f"{c:g}")]:
+        log(f"СТОП: cfg вариантов 4 и 5 — одно из {', '.join(map(str, allowed))}, получено {cfg2}")
         return 2
     todo = [dict(r, cfg=float(cfg2)) if r.get("stage") == 2 else r for r in P["runs"] if cfg2 or r.get("stage") != 2]
     miss = check()
