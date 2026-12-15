@@ -2,7 +2,8 @@
 """Spike outfit-refs: runs on the image node through the HTTP API of the RUNNING ComfyUI.
 
   python3 outfit.py check   preflight only, changes nothing
-  python3 outfit.py run     all runs of prompts.json (idempotent), then results.zip
+  python3 outfit.py run     stage 1 of prompts.json (idempotent), then results.zip
+  python3 outfit.py run CFG stage 1 if unfinished, then stage 2 with this cfg (one of "stage2_cfg" in prompts.json)
   python3 outfit.py pack    results.zip only
 
 Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
@@ -75,6 +76,18 @@ def wf(name):
     return json.load(open(os.path.join(HERE, name), encoding="utf-8"))
 
 
+def latent_refs(g, n):
+    """References bypass the encoder's hidden rescale: it only sees them as pictures (no vae), the latents come from
+    VAEEncode -> ReferenceLatent at the file's own size (a multiple of 16). The chain keeps the order of the references."""
+    del g["108"]["inputs"]["vae"]
+    last = ["108", 0]
+    for i in range(1, n + 1):
+        g[f"30{i}"] = {"class_type": "VAEEncode", "inputs": {"pixels": [f"20{i}", 0], "vae": ["12", 0]}}
+        g[f"31{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": last, "latent": [f"30{i}", 0]}}
+        last = [f"31{i}", 0]
+    g["111"]["inputs"]["conditioning"] = last
+
+
 def check():
     """List of what is missing; [] — everything is in place."""
     if not connect():
@@ -101,6 +114,14 @@ def check():
                 opts = s[0] if s and isinstance(s[0], list) else (s[1].get("options") if s and s[0] == "COMBO" and len(s) > 1 else None)
                 if opts is not None and v not in opts:
                     miss.append(f"{c}.{k} = {v}")
+    if any(r.get("ref_mode") == "latent" for r in P["runs"]):
+        for c, need in (("VAEEncode", {"pixels", "vae"}), ("ReferenceLatent", {"conditioning", "latent"})):
+            try:
+                i = ((http("/object_info/" + c) or {}).get(c) or {}).get("input") or {}
+            except urllib.error.HTTPError:
+                i = {}
+            if not need <= {k for sec in i.values() if isinstance(sec, dict) for k in sec}:
+                miss.append("узел " + c)
     if ROOT:
         te = [x.lower() for d in ("clip", "text_encoders") if os.path.isdir(f"{ROOT}/models/{d}") for x in os.listdir(f"{ROOT}/models/{d}")]
         if not any("mmproj" in x and "qwen2.5-vl-7b-instruct" in x for x in te):
@@ -234,6 +255,8 @@ def waist(rid):
 def pick(R, g):
     """"P-yura", "A-yura", "H-yura" (A-hi) — the best candidate; "W-A-yura", "W-H-yura" — the waist crop of the chosen one
     ("W-yura" is the old name of "W-A-yura")."""
+    if g in R:      # an exact id
+        return g
     if g.startswith("W-"):
         return waist(pick(R, g[2:] if "-" in g[2:] else "A-" + g[2:]))
     c = [r for r in R.values() if r["id"].startswith(g + "-") and r.get("ok")]
@@ -269,8 +292,13 @@ def encoder_source():
         return f"не прочитан: {type(e).__name__}"
 
 
-def run():
+def run(cfg2=None):
     global STATE
+    allowed = [str(c) for c in P.get("stage2_cfg", [])]
+    if cfg2 is not None and cfg2 not in allowed:
+        log(f"СТОП: cfg второго этапа — одно из {', '.join(allowed)}, получено {cfg2}")
+        return 2
+    todo = [dict(r, cfg=float(cfg2)) if r.get("stage") == 2 else r for r in P["runs"] if cfg2 or r.get("stage") != 2]
     miss = check()
     if miss:
         log("СТОП, не хватает:\n  - " + "\n  - ".join(miss))
@@ -286,16 +314,16 @@ def run():
     given(R)
     threading.Thread(target=vram_loop, daemon=True).start()
     ups, fails = {}, 0
-    for i, r in enumerate(P["runs"], 1):
+    for i, r in enumerate(todo, 1):
         rid = r["id"]
         rec = {k: r[k] for k in ("id", "kind", "seed", "size", "prompt", "negative")}
-        rec.update({k: r[k] for k in ("frame", "variant", "n") if k in r})
+        rec.update({k: r[k] for k in ("frame", "variant", "n", "cfg", "ref_mode", "stage") if k in r})
         try:
             refs = [pick(R, g) for g in r["refs"]]
             rec["refs"] = refs
             rec["ref_sha"] = [hashlib.sha256(open(img(x), "rb").read()).hexdigest() for x in refs]
             old = R.get(rid) or {}
-            if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and old.get("prompt") == r["prompt"] and os.path.exists(img(rid)):
+            if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and all(old.get(k) == r.get(k) for k in ("prompt", "negative", "cfg", "ref_mode", "size")) and os.path.exists(img(rid)):
                 log(f"{rid}: уже готово")
                 continue
             if not refs:
@@ -314,10 +342,17 @@ def run():
                     g["202"]["inputs"]["image"] = ups[refs[1]]
                 else:
                     del g["202"], g["108"]["inputs"]["image2"]
+                if r.get("ref_mode") == "latent":
+                    from PIL import Image
+                    rec["ref_size"] = [list(Image.open(img(x)).size) for x in refs]
+                    if any(v % 16 for s in rec["ref_size"] for v in s):
+                        raise RuntimeError(f"реф не кратен 16: {rec['ref_size']}")
+                    latent_refs(g, len(refs))
             g["110"]["inputs"].update(width=r["size"][0], height=r["size"][1])
             g["120"]["inputs"]["seed"] = r["seed"]
+            g["120"]["inputs"]["cfg"] = r.get("cfg", g["120"]["inputs"]["cfg"])
             json.dump(g, open(os.path.join(WORK, "workflows-sent", rid + ".json"), "w"), ensure_ascii=False, indent=1)
-            log(f"{i}/{len(P['runs'])} {rid}  рефы: {', '.join(refs) or '—'}")
+            log(f"{i}/{len(todo)} {rid}  cfg {g['120']['inputs']['cfg']}  рефы: {', '.join(refs) or '—'}{' (свои латенты)' if r.get('ref_mode') else ''}")
             execute(g, rec, img(rid))
             rec["ok"] = True
             if r["kind"] != "frame":
@@ -369,4 +404,4 @@ if __name__ == "__main__":
         print("ComfyUI:", "отвечает" if BASE and not (m and m[0].startswith("ComfyUI")) else "нет")
         print("всё на месте" if not m else "СТОП, не хватает:\n  - " + "\n  - ".join(m))
         sys.exit(3 if m else 0)
-    sys.exit(run() if cmd == "run" else (pack() or 0) if cmd == "pack" else (print(__doc__) or 2))
+    sys.exit(run(*sys.argv[2:3]) if cmd == "run" else (pack() or 0) if cmd == "pack" else (print(__doc__) or 2))
