@@ -1450,6 +1450,18 @@ async function cmdInstall(flags, { doctor = false, io: injectedIo = null, reexec
         nodeBin: runNodeBin,
     });
     const withPre = (res) => ({ ...res, preflight });
+    // `curl | bash`: remember the hub bundle this run came from, so the next
+    // doctor/boot notices a bundle rebuilt at the same version (0.2.18). Here
+    // for an existing installation (the persistent copy is already replaced),
+    // and again after the engine, which creates the state on a new node.
+    const recordBundle = async () => {
+        if (doctor || dryRun || preflight.tools_error || preflight.tools_skipped) return;
+        await hubSelfUpdateMod.recordInstalledBundle(realIo, {
+            statePath, pkgDir: hubSelfUpdateMod.packageRootOf(__filename), persistentDir: persistentInstallerDir(flags),
+            workerBundleVersion: workerDir ? workerMod.readPkgVersion(realIo, workerDir) : null,
+        });
+    };
+    await recordBundle();
 
     // Host packages that disappeared with the image restart (boot path).
     if (doctor) {
@@ -1808,6 +1820,7 @@ async function cmdInstall(flags, { doctor = false, io: injectedIo = null, reexec
                 hubVersion,
             },
         });
+        await recordBundle();
         printResult(withPre({ ...result, node_deps_overrides: result.results.node_deps_overrides || (depsGate ? depsGate.overrides : []) }), { flags, mode, boot, hubVersion });
     } catch (err) {
         if (err instanceof NoTerminalError) {
