@@ -118,6 +118,35 @@ describe('@animastor/editor 0.5.0 — hero API (VBOOK_FORMAT_V4 §8.2)', functio
             expect(onDisk.image_refs[0]).to.include({ origin: 'auto', auto_verdict: 'approved' });
         });
 
+        it('outfit_refs (0.15.0): state and freshness of A, never stored; stale after a clothes edit; a deleted look takes its A along', async () => {
+            const png = Buffer.from('\x89PNG fake outfit');
+            const sha = h.SHA(png);
+            const port = require('@animastor/vbook-runtime/image-refs.cjs');
+            const yura = JSON.parse(fs.readFileSync(t.heroFile(B, 'yura'), 'utf8'));
+            yura.looks = [{ id: 'coat', label: 'В пальто', fields: { clothes: 'a long coat' } }];
+            yura.image_refs = [{ file: 'refs/images/yura/base.auto-1-1.png', sha256: sha, kind: 'portrait', source: 'generated', locked: true, appearance_sha256: port.appearanceSha256(yura.passport.appearance) }];
+            for (const look of ['base', 'coat']) {
+                port.setOutfitRef(yura, look, { file: `refs/images/yura/${look}.auto-a1-1.png`, sha256: sha, source: 'generated', locked: true, origin: 'auto', auto_verdict: 'approved',
+                    outfit_sha256: port.outfitOf(yura, look).outfit_sha256, portrait_sha256: sha, waist: { file: `refs/images/yura/${look}.auto-a1-1.waist.png`, sha256: sha } });
+            }
+            fs.writeFileSync(t.heroFile(B, 'yura'), JSON.stringify(yura, null, 2));
+            const dir = path.join(t.outputDir, `build_${B}`, 'refs', 'images', 'yura');
+            fs.mkdirSync(dir, { recursive: true });
+            for (const n of ['base.auto-1-1', 'base.auto-a1-1', 'coat.auto-a1-1']) fs.writeFileSync(path.join(dir, `${n}.png`), png);
+            const get = async () => (await t.api('GET', `/api/v1/book/${B}`)).body.heroes.find((x) => x.id === 'yura');
+            expect((await get()).outfit_refs.coat).to.include({ state: 'ok', freshness: 'fresh', warning: null });
+
+            expect((await t.api('PATCH', `/api/v1/book/${B}/heroes/yura`, { fields: { 'passport.clothes': 'a red shirt' } })).status).to.equal(200);
+            const y = await get();
+            expect(y.outfit_refs.base).to.include({ state: 'outdated', freshness: 'stale' });
+            expect(y.outfit_refs.coat).to.include({ state: 'ok' });          // its own clothes
+            expect(y.image_refs[0]).to.include({ state: 'ok' });              // the portrait has no clothes
+            for (const ref of Object.values(t.readHero(B, 'yura').outfit_refs)) for (const k of ['state', 'freshness', 'warning']) expect(ref).to.not.have.property(k);
+
+            expect((await t.api('DELETE', `/api/v1/book/${B}/heroes/yura/looks/coat`)).status).to.equal(200);
+            expect(Object.keys(t.readHero(B, 'yura').outfit_refs)).to.deep.equal(['base']);
+        });
+
         it('PUT /book strips the computed fields before saving; a 3.1 body is refused', async () => {
             const book = (await t.api('GET', `/api/v1/book/${B}`)).body;
             const put = await t.api('PUT', `/api/v1/book/${B}`, book);

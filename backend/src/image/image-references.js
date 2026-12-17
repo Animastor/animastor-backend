@@ -471,9 +471,12 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
         const dir = paths.buildDir(buildIdOf(loadedBook));
         const ref = hero && imageRefs.usableOutfitRef(dir, hero, lookId);
         if (!ref) return { reason: 'missing' };
+        if (!ref.waist) return { reason: 'broken', status: 'malformed' };
+        // A is checked for a waist frame too: damaged data is never hidden behind its crop (§5.2)
+        const a = fileState(dir, ref, heroId);
+        if (a.state !== 'ok') return { reason: 'broken', status: a.state };
         const link = variant === 'full' ? ref : ref.waist;
-        if (!link) return { reason: 'broken', status: 'malformed' };
-        const f = fileState(dir, link, heroId);
+        const f = variant === 'full' ? a : fileState(dir, link, heroId);
         return f.state === 'ok' ? { path: f.path, sha256: link.sha256, bytes: f.bytes } : { reason: 'broken', status: f.state };
     }
 
