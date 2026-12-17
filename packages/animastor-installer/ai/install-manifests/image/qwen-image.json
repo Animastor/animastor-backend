@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.11-r1",
+  "revision": "2026.12.17-r1",
   "status": "ready",
   "profile": {
     "id": "image/qwen-image",
@@ -148,11 +148,11 @@
         "kind": "huggingface",
         "repository": "unsloth/Qwen-Image-2512-GGUF",
         "file_path": "qwen-image-2512-Q4_K_M.gguf",
-        "revision": "main",
+        "revision": "1626d7531f84b4d2ea1cd6d2e69f41ec027dd354",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/main/qwen-image-2512-Q4_K_M.gguf"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/1626d7531f84b4d2ea1cd6d2e69f41ec027dd354/qwen-image-2512-Q4_K_M.gguf"
       },
       "provenance": {
         "workflows": [
@@ -161,7 +161,10 @@
         "node_refs": [
           "10 UnetLoaderGGUF.unet_name"
         ]
-      }
+      },
+      "notes": [
+        "Pinned to the HF revision 1626d753 (2026-01-06). On 2026-10-29 the repository replaced this file on main ('Better quants': 13299575328 B, sha256 134aa66a…): with revision main a clean install downloaded the new file and failed the sha256 check. The pinned file is the one production and all tests run; moving to the new quant is a separate decision with its own comparison."
+      ]
     },
     {
       "id": "model:image.clip.qwen2.5-vl-7b-instruct-q8-0",
@@ -218,11 +221,11 @@
         "kind": "huggingface",
         "repository": "zhenshipo/qwen_image_vae_models",
         "file_path": "qwen_image_vae.safetensors",
-        "revision": "main",
+        "revision": "86bc7c913eb9c1d40ca6f9dfa935736688b60713",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/zhenshipo/qwen_image_vae_models/resolve/main/qwen_image_vae.safetensors"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/zhenshipo/qwen_image_vae_models/resolve/86bc7c913eb9c1d40ca6f9dfa935736688b60713/qwen_image_vae.safetensors"
       },
       "provenance": {
         "workflows": [
@@ -251,11 +254,11 @@
         "kind": "huggingface",
         "repository": "Wuli-art/Qwen-Image-2512-Turbo-LoRA",
         "file_path": "Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors",
-        "revision": "main",
+        "revision": "5f56f05d8c57093e1f2d27826bc9a6c8b16869f7",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/Wuli-art/Qwen-Image-2512-Turbo-LoRA/resolve/main/Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/Wuli-art/Qwen-Image-2512-Turbo-LoRA/resolve/5f56f05d8c57093e1f2d27826bc9a6c8b16869f7/Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors"
       },
       "provenance": {
         "workflows": [

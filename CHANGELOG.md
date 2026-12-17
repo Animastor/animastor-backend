@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-17 — манифесты image: модели с закреплённых коммитов Hugging Face (ветка `fix/installer-image-pins`)
+
+Отчёт — `reports/2026-12-17/installer-image-check.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`, Download Safety.
+
+- `image/qwen-image` `2026.12.17-r1`, `image/qwen-image-edit` `2026.12.17-r5`: `revision` каждой модели — коммит вместо `main`.
+  `qwen-image-2512-Q4_K_M.gguf` на `main` заменён 29.10.2026, чистая установка падала бы на sha256; закреплён прежний файл (`1626d753`).
+- `image/qwen-image-edit`: замер VRAM на L40S, cfg 2.0 (Р24), UNet Edit-2511 больше не числится за портретом.
+- Тест: у моделей обоих профилей `revision` — только коммит. Код установщика и его версия (0.2.17) не менялись, npm не нужен;
+  на ноды попадёт с перевыпуском gpu-hub.
+
 ## 2026-12-13 — выпуск: `@animastor/editor` 0.14.0 из реестра, пин backend
 
 Отчёт — `reports/2026-12-13/book-events.md`.
