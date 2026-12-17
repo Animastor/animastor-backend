@@ -28,7 +28,9 @@
  * their revision is compared there — the hub publishes no separate manifest
  * revision. The hub bundle sha256 is recorded in install-state, so a bundle
  * rebuilt at the SAME installer version (changed manifests) is still adopted on
- * the next run.
+ * the next run. A `curl | bash` install records it too (0.2.18) — before, only
+ * the self-update did, and a node installed with curl never noticed a rebuilt
+ * bundle of the same version (17.12.2026, node n-c0ff8487).
  *
  * Honest failure modes (never a half-installed update):
  *   - offline / 5xx / missing endpoint → `offline`: doctor and boot continue
@@ -55,6 +57,9 @@ const HUB_ROUTES = Object.freeze({
 
 /** Set for the re-executed run: its version was just adopted, no second check. */
 const SELF_UPDATE_ENV = 'ANIMASTOR_SELF_UPDATE';
+
+/** The archive name in the hub's bootstrap script (animastor-gpu-hub bootstrap.js). */
+const BOOTSTRAP_ARCHIVE = 'animastor-installer.tar.gz';
 
 const TIMEOUT_MS = 15000;
 
@@ -166,6 +171,36 @@ function recordSelfUpdate(io, statePath, info) {
     };
     stateStore.saveState(io, statePath, st, io.now || Date.now);
     return true;
+}
+
+/**
+ * The installer that came from the hub's `curl | bash` script: remember the
+ * sha256 of its bundle, as the self-update does. The script verifies the
+ * archive and unpacks it next to itself (<tmp>/animastor-installer.tar.gz and
+ * <tmp>/animastor-installer/), so the hash is taken from the bytes this
+ * process really runs from. Anything else (doctor from the persistent copy, a
+ * repo checkout, npm) has no archive there and records nothing.
+ * Advisory: never throws. No-op until install-state exists.
+ * @returns {Promise<boolean>} true when the record was written
+ */
+async function recordInstalledBundle(io, { statePath, pkgDir, persistentDir, workerBundleVersion = null } = {}) {
+    try {
+        if (!statePath || !pkgDir || !persistentDir) return false;
+        const archive = path.join(path.dirname(pkgDir), BOOTSTRAP_ARCHIVE);
+        if (!io.fs.existsSync(archive)) return false;
+        // the record describes the copy `animastor` runs: not updated → not recorded
+        const info = readBundleInfo(io, pkgDir);
+        if (!info.version || readBundleInfo(io, persistentDir).version !== info.version) return false;
+        return recordSelfUpdate(io, statePath, {
+            installer_version: info.version,
+            installer_sha256: String(await io.hashFile(archive)).toLowerCase(),
+            manifest_revision: info.manifest_revision,
+            manifest_revisions: info.manifest_revisions,
+            worker_bundle_version: workerBundleVersion,
+        });
+    } catch (_) {
+        return false;
+    }
 }
 
 /**
@@ -366,6 +401,7 @@ module.exports = {
     localManifestRevisions,
     readRecordedSelfUpdate,
     recordSelfUpdate,
+    recordInstalledBundle,
     decideHubSelfUpdate,
     applyHubSelfUpdate,
     versionsLine,

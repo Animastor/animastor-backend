@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-17 — `@animastor/installer` 0.2.18: воркер при двух профилях и sha256 после `curl` (ветка `fix/installer-worker-missing`)
+
+Отчёт — `reports/2026-12-17/installer-0218.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`.
+
+- **Ложное «Missing: Animastor worker».** `probeEnvironment` получал тип воркера только при одном профиле; с `image/qwen-image` +
+  `image/qwen-image-edit` установленный воркер числился отсутствующим. Тип берётся из манифестов, если он у всех один; то же в `plan`.
+  Резолвер держит одну запись на тип воркера, а не на профиль.
+- **Установка через `curl | bash` записывает sha256 бандла** в `install-state.json` (`self_update`). Раньше это делало только
+  самообновление, и `doctor` не замечал бандл, пересобранный хабом под той же версией (новые манифесты). Хаб не менялся.
+- Тесты: `installer-worker-two-profiles.test.js`, `installer-0218-curl-bundle-record.test.js`.
+
 ## 2026-12-17 — состояния картинок книги для редактора (ветка `feat/editor-image-states`)
 
 Контракт — `animastor-docs` `VBOOK_V5_API.md` §4.6; отчёт — `reports/2026-12-17/editor-image-states.md`.
