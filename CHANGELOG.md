@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-17 — установщик: ложное «Missing: Animastor worker» при двух профилях (ветка `fix/installer-worker-missing`)
+
+Отчёт — `reports/2026-12-17/installer-worker-missing.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`.
+
+- `probeEnvironment` получал тип воркера только при одном профиле. При `image/qwen-image` + `image/qwen-image-edit` он был `null`,
+  и установленный воркер числился отсутствующим. Теперь тип берётся из манифестов, если он у всех один. То же исправлено в `plan`.
+- Резолвер создавал запись воркера на каждый профиль; теперь одна на тип, с наибольшей потребностью.
+- Тест `installer-worker-two-profiles.test.js`. Версия пакета не поднята: выпуск (npm и gpu-hub) отдельно.
+
 ## 2026-12-17 — манифесты image: модели с закреплённых коммитов Hugging Face (ветка `fix/installer-image-pins`)
 
 Отчёт — `reports/2026-12-17/installer-image-check.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`, Download Safety.

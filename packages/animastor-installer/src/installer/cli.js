@@ -1333,7 +1333,7 @@ async function cmdPlan(flags) {
     const io = createRealIo();
     const crypto = require('crypto');
     const loadedManifests = flags.profiles.map((p) => manifest.loadManifest(p));
-    const env = await probeMod.hashProbedModels(io, probeEnvironment(io, { root, workerDir, crypto, workerType: null, manifests: loadedManifests }), loadedManifests);
+    const env = await probeMod.hashProbedModels(io, probeEnvironment(io, { root, workerDir, crypto, manifests: loadedManifests }), loadedManifests);
     const mode = flags.mode || (env.comfyui && env.comfyui.present ? 'existing' : 'managed');
     const { plan } = resolveAndPlan({ manifests: loadedManifests, env, mode, decisions: {} });
     console.log(plan.plan_text);
@@ -1551,7 +1551,6 @@ async function cmdInstall(flags, { doctor = false, io: injectedIo = null, reexec
 
     const env = probeEnvironment(realIo, {
         root, workerDir, crypto,
-        workerType: loadedManifests.length === 1 ? (loadedManifests[0].worker_bundle || {}).worker_type : null,
         manifests: loadedManifests,
     });
     await probeMod.hashProbedModels(realIo, env, loadedManifests);
@@ -1901,7 +1900,6 @@ async function cmdResume(flags) {
     const logger = createLogger({ io, sink: (line) => screen.print(line) });
     const env = probeEnvironment(io, {
         root, workerDir, crypto,
-        workerType: loadedManifests.length === 1 ? (loadedManifests[0].worker_bundle || {}).worker_type : null,
         manifests: loadedManifests,
     });
 
