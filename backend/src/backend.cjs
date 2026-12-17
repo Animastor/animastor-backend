@@ -601,6 +601,8 @@ routeDeps.bookDeletion.configureOrchV2({ purgeGenV2: routeDeps.purgeGenV2 });
 require('./routes/book-routes.cjs')(app, redis, { ...routeDeps, bookDiff, windowGenerator });
 // GET /book/:bookId/events (SSE), /version — the book guard applies (registered above)
 const bookEventsRoutes = require('./routes/book/events-routes.cjs')(app, { bookEvents });
+// GET /book/:bookId/image-states (editor carousel) — the same guard, the same readiness
+require('./routes/book/image-states-routes.cjs')(app, { readiness: readinessService });
 // Generate API v2 (ADR ORCHESTRATION_V2 §11.1): /generate, /generate/stop,
 // /generate/progress, /generate/stream; the book guard of /api/v1/book/:bookId
 // applies (registered above).

@@ -82,8 +82,10 @@ function createReadiness(o) {
         const buildId = (loaded.manifest && loaded.manifest.build_id) || 'default';
         const dir = path.join(outDir(), buildId);
         let rows = [];
+        let assetsRead = false; // false: every file looks «not accepted»
         try {
             rows = (await o.loadAssets(bookId, buildId)) || [];
+            assetsRead = true;
         } catch (err) {
             // no PG → nothing is accepted → nothing is ready (never a false READY)
             log(`[READINESS] ${bookId}: scene_assets unreadable (${err.message}) — nothing ready`);
@@ -148,9 +150,13 @@ function createReadiness(o) {
                 if (p && p.part_hash === u.input.part_hash) state = has ? 'ready' : 'missing';
                 else if (p || has) state = 'stale';
                 else state = 'pending';
+                // file_version: the version of the picture on disk whatever its state (the
+                // editor shows a stale picture too); `version` stays «ready only» (player)
+                const fileVersion = has ? ((p && short(p.sha256)) || mtimeVersion(f)) : null;
                 unitStates[u.unit_key] = {
                     state, file: has ? f : null,
-                    version: state === 'ready' ? (short(p.sha256) || mtimeVersion(f)) : null,
+                    version: state === 'ready' ? fileVersion : null,
+                    file_version: fileVersion,
                 };
             }
             const page = genTargets.isPageEntry(entry);
@@ -258,7 +264,7 @@ function createReadiness(o) {
             try { return Number(await o.estimate(bookId, chapterId, sceneId)) || 0; } catch (_) { return 0; }
         }
 
-        return { book_id: bookId, build_id: buildId, loaded, entries, get, item, duration, estimate };
+        return { book_id: bookId, build_id: buildId, assets_read: assetsRead, loaded, entries, get, item, duration, estimate };
     }
 
     /** Shortcut: readiness of one element of one layer. */
