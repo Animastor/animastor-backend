@@ -11,10 +11,13 @@
 - Реф облика A и обрезка по пояс, серии всегда из двух кандидатов, автозакрепление, цепочка портрет → A → кадры внутри команды;
   409 `image_reference_required` / `image_reference_auto_exhausted`.
 - API `…/image-refs/…` с `kind=full_body`, `GET …/looks/:lookId/image-refs`, `…/outfit`, `…/image-refs/affected`.
-- Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r6`: workflow этапа 2, SFace, узел 0.3.0
+- Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r7`: workflow этапа 2, SFace, узел 0.3.1
   поверх закреплённых коммитов Hugging Face и замера L40S из r5 (r5 уже на проде).
 - Пакеты опубликованы 17.12.2026: `vbook-runtime` 0.13.0, `orchestration` 2.3.0, `editor` 0.15.1, `installer` 0.2.19 (0.2.18 вышла с другим
   содержанием). Backend берёт их из реестра.
+- `installer` **0.2.20** (манифест r7, узел 0.3.1) — **не опубликован**; `src` тот же, что в 0.2.19. После публикации поднять версию в backend.
+- Узел 0.3.1: обувь у нижнего края больше не считается обрезанной (полоса 0,8 % вместо 1,5 %, пороги те же).
+- Выбор портрета из двух: вердикт, затем размер лица. Показатель «зубы» в выборе не участвует (принимал за зубы светлую кожу), остаётся в данных.
 - `editor` 0.15.0 ушёл в npm с зависимостью `file:../animastor-vbook-runtime` и отдельно не работает; 0.15.1 — исправление, `src` тот же.
 
 ## 2026-12-17 — `@animastor/installer` 0.2.18: воркер при двух профилях и sha256 после `curl` (ветка `fix/installer-worker-missing`)

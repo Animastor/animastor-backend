@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.17-r6",
+  "revision": "2026.12.17-r7",
   "status": "internal",
   "profile": {
     "id": "image/qwen-image-edit",
@@ -20,7 +20,7 @@
       "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)",
       "reports/2026-12-11/image-refs-stage0.md, image-refs-stage0-final.md (encoder sha256 on the node, face check calibration)"
     ],
-    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with the look references of the heroes (A — full length, A-waist — its crop); A is made by img-qwen-edit-outfit from the pinned portrait, the portrait by Qwen-Image 2512 (txt2img, Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). The four workflows are canonical files of backend/ai/workflows with connectors (stage 2, r6). status=internal: hidden from the setup UI; making it public is a release decision of the owner.",
+    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with the look references of the heroes (A — full length, A-waist — its crop); A is made by img-qwen-edit-outfit from the pinned portrait, the portrait by Qwen-Image 2512 (txt2img, Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). The four workflows are canonical files of backend/ai/workflows with connectors (stage 2, r7). status=internal: hidden from the setup UI; making it public is a release decision of the owner.",
     "builds_on_profile": "image/qwen-image"
   },
   "hardware": {
@@ -498,7 +498,7 @@
         "source": {
           "kind": "github",
           "repository": "https://github.com/Animastor/animastor-worker",
-          "commit": "c45ffb25dc7f4f015c72844aff596d1c24de4b24",
+          "commit": "c1a30d63152535148e94730dad5271be27a7e27a",
           "subdirectory": "comfyui-nodes/animastor-image-ref",
           "verification": "confirmed"
         }
@@ -514,13 +514,13 @@
           "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
-        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.3.0 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §3.5, §5.3"
+        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.3.1 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §3.5, §5.3"
       },
       "notes": [
         "Output node of the portrait and the look-reference workflows: checks the picture by code (YuNet: exactly one face, its share of the frame, teeth; full_body — the feet inside the frame, SFace likeness to the portrait; not a black / empty frame) and writes PNG with the check and the suggested verdict in a tEXt chunk 'animastor' (schema animastor.image_ref.v2). No VLM (IMAGE_REFERENCES Р4).",
         "requirements.txt: opencv-python-headless==4.11.0.86 (≈50 MB wheel, manylinux_2_17 x86_64; requires only numpy>=1.21.2, so ComfyUI's numpy stays). If the ComfyUI Python already has another OpenCV build, two cv2 packages conflict — check before installing on a node with such custom nodes.",
         "Models: models/facedetection/face_detection_yunet_2023mar.onnx, face_recognition_sface_2021dec.onnx (dependencies above).",
-        "0.3.0 is REQUIRED by img-qwen-edit-outfit (inputs kind, portrait, identity_model); 0.2.0 runs only img-qwen-image-portrait. Pinned to the branch commit of feat/image-refs-stage2 — repin to the merge commit on main before the release.",
+        "0.3.x is REQUIRED by img-qwen-edit-outfit (inputs kind, portrait, identity_model); 0.2.0 runs only img-qwen-image-portrait. 0.3.1: whole shoes close to the lower edge are not feet_cut (0.3.0 rejected good references). Pinned to a commit of feat/image-refs-stage2: the branch is merged into main without squash or rebase, so the commit stays in the history.",
         "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory), like animastor-voice-ref; the installer writes .animastor-source.json."
       ]
     },

@@ -74,7 +74,7 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         // IMAGE_REFERENCES stage 1: the portrait workflow is img-qwen-image + the reference node, Turbo LoRA 0.6
         expect(dep(EDIT, 'model:image.loras.wuli-qwen-image-2512-turbo-4steps').provenance.workflows).to.deep.equal(['img-qwen-image-portrait']);
         expect(dep(EDIT, 'model:image.unet.qwen-image-edit-2511-q4-k-m').provenance.workflows).to.not.include('img-qwen-image-portrait');
-        expect(EDIT.revision).to.equal('2026.12.17-r6');
+        expect(EDIT.revision).to.equal('2026.12.17-r7');
         expect(dep(EDIT, 'custom-node:comfyui-gguf').install.source.commit)
             .to.equal(dep(BASE, 'custom-node:comfyui-gguf').install.source.commit);
     });
@@ -101,7 +101,7 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(y.license.spdx).to.equal('MIT');
     });
 
-    it('SFace model (look reference A, r6): pinned HF revision, sha256, Apache-2.0, next to YuNet', () => {
+    it('SFace model (look reference A, r7): pinned HF revision, sha256, Apache-2.0, next to YuNet', () => {
         const f = dep(EDIT, 'model:image.facedetection.sface-2021dec');
         expect([f.filename, f.target_dir, f.size_bytes_approx, f.checksum.value, f.requirement]).to.deep.equal(
             ['face_recognition_sface_2021dec.onnx', 'models/facedetection', 38696353, '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79', 'required']);

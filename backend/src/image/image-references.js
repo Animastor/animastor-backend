@@ -74,8 +74,6 @@ const VERDICT_POLICY = Object.freeze({
     blank_std_max: 3.0,           // luminance std at or below → blank
     black_mean_max: 4.0,          // luminance mean at or below → blank (black)
 });
-/** shares of teeth closer than this are the same (the measurement is noisy) */
-const TEETH_TIE = 0.01;
 const VERDICTS = Object.freeze(['approved', 'review', 'retry_needed']);
 const VERDICT_RANK = Object.freeze({ retry_needed: 0, review: 1, approved: 2 });
 
@@ -190,8 +188,8 @@ function outfitCandidateVerdict(check, policy = {}) {
 const verdictOf = (kind, check) => (kind === KIND_OUTFIT ? outfitCandidateVerdict(check) : imageCandidateVerdict(check));
 
 /**
- * Is verdict a better than b? Rank (approved > review > retry_needed), then — of portraits — fewer
- * teeth (`teeth`, §3.1: a smile of the reference goes into every frame), then score; a tie keeps b.
+ * Is verdict a better than b? Rank (approved > review > retry_needed), then score (a portrait: the share
+ * of the face; A: the likeness); a tie keeps b. `check.teeth` is data only: light skin counts as teeth.
  */
 function verdictIsBetter(a, b) {
     if (!b) return !!a;
@@ -199,9 +197,6 @@ function verdictIsBetter(a, b) {
     const ra = VERDICT_RANK[a.verdict] ?? 0;
     const rb = VERDICT_RANK[b.verdict] ?? 0;
     if (ra !== rb) return ra > rb;
-    const ta = num(a.teeth);
-    const tb = num(b.teeth);
-    if (ta !== null && tb !== null && Math.abs(ta - tb) > TEETH_TIE) return ta < tb;
     return (num(a.score) ?? -Infinity) > (num(b.score) ?? -Infinity);
 }
 
@@ -719,9 +714,6 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
         return u ? { state: 'plan', key, unit: u } : { state: 'failed', step: c.step, look_id: c.look_id, exhausted: !after };
     }
 
-    /** What verdictIsBetter compares, of a stored candidate. */
-    const rankOf = (c) => c && { verdict: c.verdict, score: c.score, teeth: kindOfId(c.candidate_id) === KIND_PORTRAIT ? num(c.check && c.check.teeth) : null };
-
     /**
      * After the LAST candidate of an auto series (accepted, or failed for good): the one to pin —
      * the best approved / review of the series — or null (Р14: always two, code picks).
@@ -733,7 +725,7 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
         for (let n = 1; n <= SERIES_MAX_CANDIDATES; n += 1) {
             const c = readCandidate(buildId, heroId, lookId, `auto-${m[2]}${m[3]}-${n}`);
             if (!c || c.status !== 'ready' || (c.verdict !== 'approved' && c.verdict !== 'review')) continue;
-            if (verdictIsBetter(rankOf(c), rankOf(best))) best = c;
+            if (verdictIsBetter(c, best)) best = c;
         }
         return best;
     }

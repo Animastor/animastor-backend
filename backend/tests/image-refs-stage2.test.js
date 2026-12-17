@@ -110,12 +110,12 @@ describe('look reference A — the service (content folder, no PG)', () => {
         expect(v({ error: 'x' }).problems).to.deep.equal(['no_check']);
     });
 
-    it('portraits: fewer teeth win over a larger face; the same teeth → the larger face', () => {
+    it('portraits: the verdict, then the larger face; teeth take no part in the choice', () => {
         const a = { verdict: 'approved', score: 50, teeth: 0.2 };
         const b = { verdict: 'approved', score: 35, teeth: 0.0 };
-        expect(ir.verdictIsBetter(a, b)).to.equal(false);
-        expect(ir.verdictIsBetter(b, a)).to.equal(true);
-        expect(ir.verdictIsBetter({ ...a, teeth: 0.004 }, b)).to.equal(true);
+        expect(ir.verdictIsBetter(a, b)).to.equal(true);
+        expect(ir.verdictIsBetter(b, a)).to.equal(false);
+        expect(ir.verdictIsBetter({ ...b, score: 50 }, a), 'a tie keeps the first').to.equal(false);
         expect(ir.verdictIsBetter({ verdict: 'review', score: 90, teeth: 0 }, a)).to.equal(false);
     });
 
@@ -355,11 +355,11 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         expect(after.seed).to.not.equal(before.seed);
     });
 
-    it('the best of two is pinned: fewer teeth of portraits, the likeness of A; the other stays a candidate', async () => {
+    it('the best of two is pinned: the larger face of portraits (not the teeth), the likeness of A; the other stays a candidate', async () => {
         await command({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' } });
         await work((t) => {
-            if (t.unit_key === 'auto-1-1') return portraitPic(0.5, 0.3);
-            if (t.unit_key === 'auto-1-2') return portraitPic(0.35, 0);
+            if (t.unit_key === 'auto-1-1') return portraitPic(0.35, 0);
+            if (t.unit_key === 'auto-1-2') return portraitPic(0.5, 0.3);
             if (t.unit_key === 'auto-a1-1') return outfitPic(0.82);
             if (t.unit_key === 'auto-a1-2') return outfitPic(0.6);
             return picture(96, 128);
