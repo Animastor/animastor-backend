@@ -24,7 +24,8 @@ const NO_STORE_PATHS = [
     // /book/:id/{progress-stream,assets-state,status,agent-status,layer-config}
     // (progress-panel and generation-state were removed 2026-11-28, ORCHESTRATION_V2 §11.3)
     // events, version: «the book was changed» (routes/book/events-routes.cjs)
-    /^\/book\/[^/]+\/(?:progress-stream|assets-state|status|agent-status|layer-config|events|version)(?:\/|$)/,
+    // image-states: the pictures of the editor (routes/book/image-states-routes.cjs)
+    /^\/book\/[^/]+\/(?:progress-stream|assets-state|status|agent-status|layer-config|events|version|image-states)(?:\/|$)/,
     // /scene/:book/:chapter/:scene/status
     /^\/scene\/[^/]+\/[^/]+\/[^/]+\/status(?:\/|$)/,
     /^\/worker\/counts(?:\/|$)/,

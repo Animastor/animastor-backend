@@ -23,6 +23,40 @@ function logMissingPreviewOnce(sourceName) {
     helpers.log(`preview source not found for ${sourceName} in any build dir (logged once per IU)`);
 }
 
+const mtimeOf = (p) => { try { return fs.statSync(p).mtimeMs; } catch (_) { return null; } };
+
+/**
+ * The preview belongs to the picture that lies next to it: a new frame drops the
+ * preview (image-ports onArtifactPlaced), but a preview that was being built from
+ * the old frame at that moment lands after the drop. A preview carries the mtime
+ * of its source (writePreview), so such a one is older than the new frame.
+ * 2 ms — utimes keeps the mtime less exactly than stat reads it.
+ */
+function previewIsCurrent(previewPath, sourcePath) {
+    const preview = mtimeOf(previewPath);
+    if (preview === null) return false;
+    const source = mtimeOf(sourcePath);
+    return source === null || preview + 2 >= source;
+}
+
+let tmpSeq = 0;
+/** Build a preview aside and put it in place whole, with the mtime its source had before the read. */
+async function writePreview(sourcePath, previewPath) {
+    const { atime, mtime } = fs.statSync(sourcePath);
+    const tmp = `${previewPath}.${process.pid}-${++tmpSeq}.tmp`;
+    try {
+        await sharp(sourcePath)
+            .resize({ width: helpers.PREVIEW_WIDTH, withoutEnlargement: true })
+            .png()
+            .toFile(tmp);
+        fs.utimesSync(tmp, atime, mtime);
+        fs.renameSync(tmp, previewPath);
+    } catch (err) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+    }
+}
+
 async function getOrCreatePreview(bookId, chapterId, sceneId, iuId, buildId) {
     const strippedId = iuId.replace(/^iu/, '');
     const sourceName = makeIUImageFilename(bookId, chapterId, sceneId, strippedId);
@@ -100,16 +134,13 @@ async function getOrCreatePreview(bookId, chapterId, sceneId, iuId, buildId) {
 
     for (const dir of dirs) {
         const previewPath = path.join(dir, previewName);
-        if (fs.existsSync(previewPath)) {
+        const sourcePath = path.join(dir, sourceName);
+        if (previewIsCurrent(previewPath, sourcePath)) {
             return { path: previewPath, created: false };
         }
-        const sourcePath = path.join(dir, sourceName);
         if (fs.existsSync(sourcePath)) {
             try {
-                await sharp(sourcePath)
-                    .resize({ width: helpers.PREVIEW_WIDTH, withoutEnlargement: true })
-                    .png()
-                    .toFile(previewPath);
+                await writePreview(sourcePath, previewPath);
                 helpers.log(`preview created: ${previewName} (in ${path.basename(dir)})`);
                 return { path: previewPath, created: true };
             } catch (err) {
