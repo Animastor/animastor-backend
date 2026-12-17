@@ -15,10 +15,11 @@ const NOOP_LOG = Object.freeze({ event() {} });
 const {
     GenError, withTx, requireUuid, requireText, isUuid, notifyProgress, linkJobs,
     EXECUTOR_OF_KIND, LAYER_OF_KIND, FIRST_STAGE_KINDS, LAYERS, isAutoVoiceUnit, lockVoices, REFERENCE_COMMAND_KINDS,
+    AUTO_VOICE_PREFIX, isAutoImageRefUnit, lockImageRefs,
 } = require('./util');
 const { checkLane } = require('./ports');
 const {
-    normalisePlan, readyParts, mergePartsOf, mergeUnitFor, linkSceneLive, recordSkips, skipSummary,
+    normalisePlan, readyParts, mergePartsOf, mergeUnitFor, linkSceneLive, liveAutoRefs, recordSkips, skipSummary,
 } = require('./stage');
 
 const COMMAND_KINDS = Object.freeze(['regenerate', 'generate_all', 'voice_reference', 'image_reference']);
@@ -74,12 +75,14 @@ function unitFitsLayer(kind, layer) {
 function checkUnit(u, layer, commandKind = 'regenerate') {
     // a voice_reference command plans voice_reference units only; another command plans
     // voice_reference units only as an auto reference of its audio (2.1.0, unit_key auto-…).
-    // 2.2.0: an image_reference command plans image_reference units only, and no other
-    // command plans them (the auto portrait inside an image command is stage 3).
+    // 2.2.0: an image_reference command plans image_reference units only; 2.3.0: another
+    // command plans them only as auto references of its images (unit_key auto-…).
     let kindOk;
     if (!u) kindOk = false;
     else if (commandKind === 'voice_reference' || commandKind === 'image_reference') kindOk = u.kind === commandKind;
-    else kindOk = u.kind !== 'image_reference' && (u.kind !== 'voice_reference' || (layer === 'audio' && isAutoVoiceUnit(u)));
+    else if (u.kind === 'voice_reference') kindOk = layer === 'audio' && isAutoVoiceUnit(u);
+    else if (u.kind === 'image_reference') kindOk = layer === 'image' && isAutoImageRefUnit(u);
+    else kindOk = true;
     const ok = u && typeof u === 'object' && kindOk
         && FIRST_STAGE_KINDS.includes(u.kind) && unitFitsLayer(u.kind, layer)
         && typeof u.chapter_id === 'string' && u.chapter_id
@@ -192,7 +195,8 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
             // planner (1.3.0) runs on THIS transaction and must see the image / audio jobs
             // this very command has just created (they are what a video scene waits for).
             const bookRef = { bookId, workspaceId, userId };
-            const planCtx = { db: client, kind };
+            // 2.3.0: force / layers — e.g. the seed of a forced frame, a video command without images
+            const planCtx = { db: client, kind, force, layers: effective };
             const seen = new Set();
             const takeUnits = (list, layer) => {
                 const out = [];
@@ -327,56 +331,59 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
 
             const nonVideo = [];
             // 2.1.0: audio may return the object form too — its skips are recorded like video's,
-            // its waits name live auto voice jobs (chapter '_voices', scene = voice) the command joins
+            // its waits name live auto voice jobs (chapter '_voices', scene = voice) the command joins.
+            // 2.3.0: image the same way — live auto image_reference jobs ('_image_refs', 'hero.look').
             let skips = [];
-            const voiceWaits = [];
+            /** Auto reference jobs the command joins, per layer. */
+            const refWaits = { audio: [], image: [] };
+            const REF = {
+                audio: { kind: 'voice_reference', lock: lockVoices, after: 'afterVoice', event: 'voice-wait', field: 'voice' },
+                image: { kind: 'image_reference', lock: lockImageRefs, after: 'afterRef', event: 'image-ref-wait', field: 'ref' },
+            };
             for (const layer of effective.filter((l) => l !== 'video')) {
                 const plan = normalisePlan(await ports.planUnits(bookRef, scope, layer, planCtx), layer);
                 nonVideo.push(...takeUnits(plan.units, layer));
                 skips = skips.concat(plan.skipped);
-                if (layer === 'audio') voiceWaits.push(...plan.waits);
+                if (!refLayer) refWaits[layer].push(...plan.waits);
             }
-            // 2.1.1 — the plan saw these auto voice jobs live, but one may have been accepted /
+            // 2.1.1 — the plan saw these auto reference jobs live, but one may have been accepted /
             // failed for good since: then linking would find nothing and the command would end
-            // without the scenes of that voice. Under the voice lock (the acceptance takes it
-            // first) re-read each job: still live → joined below, and its voice stage will see
-            // this command; finished → the voice stage is done HERE for this command
-            // (planUnits ctx.afterVoice: the chunks, the next candidate, or the skips).
-            // Before place(): this transaction holds no job of its own yet, so a voice stage
+            // without the scenes of that voice (image). Under its lock (the acceptance takes it
+            // first) re-read each job: still live → joined below, and its stage will see this
+            // command; finished → the stage is done HERE for this command (planUnits
+            // ctx.afterVoice / ctx.afterRef: the work, the next candidate, or the skips).
+            // Before place(): this transaction holds no job of its own yet, so a stage
             // running under the lock never waits for it (no deadlock).
-            if (voiceWaits.length) {
-                const wkey = (w) => `${w.chapter_id}\u0000${w.scene_id}`;
+            const wkey = (w) => `${w.chapter_id}\u0000${w.scene_id}`;
+            for (const layer of ['audio', 'image']) {
+                const R = REF[layer];
+                const joinedWaits = refWaits[layer];
                 const locked = new Set();
                 const resolved = new Set();
-                let pending = voiceWaits.splice(0);
+                let pending = joinedWaits.splice(0);
                 while (pending.length) {
                     const toLock = [...new Set(pending.map((w) => w.scene_id))].filter((v) => !locked.has(v));
-                    await lockVoices(client, bookId, toLock);
+                    await R.lock(client, bookId, toLock);
                     for (const v of toLock) locked.add(v);
-                    const liveRows = (await client.query(
-                        `SELECT DISTINCT j.chapter_id, j.scene_id FROM gen_jobs j
-                         JOIN unnest($2::text[], $3::text[]) AS w(ch, sc) ON j.chapter_id = w.ch AND j.scene_id = w.sc
-                         WHERE j.book_id = $1 AND j.kind = 'voice_reference' AND j.status IN ('queued','running')`,
-                        [bookId, pending.map((w) => w.chapter_id), pending.map((w) => w.scene_id)])).rows;
-                    const live = new Set(liveRows.map(wkey));
+                    const live = await liveAutoRefs(client, bookId, pending, R.kind);
                     const next = [];
                     for (const w of pending) {
                         if (live.has(wkey(w))) {
-                            if (!voiceWaits.some((x) => wkey(x) === wkey(w))) voiceWaits.push(w);
+                            if (!joinedWaits.some((x) => wkey(x) === wkey(w))) joinedWaits.push(w);
                             continue;
                         }
                         if (resolved.has(wkey(w))) continue;
                         resolved.add(wkey(w));
-                        const p2 = normalisePlan(await ports.planUnits(bookRef, scope, 'audio', { ...planCtx, afterVoice: w.scene_id }), 'audio');
-                        nonVideo.push(...takeUnits(p2.units, 'audio'));
+                        const p2 = normalisePlan(await ports.planUnits(bookRef, scope, layer, { ...planCtx, [R.after]: w.scene_id }), layer);
+                        nonVideo.push(...takeUnits(p2.units, layer));
                         skips = skips.concat(p2.skipped);
                         next.push(...p2.waits);
-                        genLog.event('voice-wait', {
-                            book_id: bookId, command_id: cmd.command_id, code: 'resolved_at_join', voice: w.scene_id,
+                        genLog.event(R.event, {
+                            book_id: bookId, command_id: cmd.command_id, code: 'resolved_at_join', [R.field]: w.scene_id,
                             jobs_created: p2.units.length, skipped: p2.skipped.length,
                         });
                     }
-                    pending = next.filter((w) => !voiceWaits.some((x) => wkey(x) === wkey(w)) && !resolved.has(wkey(w)));
+                    pending = next.filter((w) => !joinedWaits.some((x) => wkey(x) === wkey(w)) && !resolved.has(wkey(w)));
                 }
             }
             await place(nonVideo);
@@ -384,9 +391,10 @@ function createCommands({ pool, ports, genLog = NOOP_LOG }) {
             const foreign = async () => (await client.query(
                 `SELECT count(*)::int AS n FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
                  WHERE l.command_id = $1 AND j.command_id <> $1`, [cmd.command_id])).rows[0].n;
-            if (voiceWaits.length) {
+            for (const layer of ['audio', 'image']) {
+                if (!refWaits[layer].length) continue;
                 const before = await foreign();
-                await linkSceneLive(client, [cmd.command_id], bookId, voiceWaits, ['voice_reference']);
+                await linkSceneLive(client, [cmd.command_id], bookId, refWaits[layer], [REF[layer].kind], AUTO_VOICE_PREFIX);
                 joined += (await foreign()) - before;
             }
 

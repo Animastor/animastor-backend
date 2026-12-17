@@ -19,12 +19,12 @@ const crypto = require('crypto');
 
 const {
     GenError, withTx, isUuid, notifyProgress, verifyUploadToken, linkJobs,
-    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS, isAutoVoiceUnit, lockVoices,
+    EXECUTOR_OF_KIND, LAYER_OF_KIND, LIVE, NON_SCENE_KINDS, isAutoVoiceUnit, isAutoImageRefUnit, lockAutoRefOf, lockImageRefs, AUTO_VOICE_PREFIX,
 } = require('./util');
 const { checkLane } = require('./ports');
 const { msBetween } = require('./log');
 const {
-    normalisePlan, readyParts, mergePartsOf, mergeUnitFor, linkSceneLive, recordSkips,
+    normalisePlan, readyParts, mergePartsOf, mergeUnitFor, linkSceneLive, liveAutoRefs, refreshSceneParts, recordSkips,
 } = require('./stage');
 
 const NOOP_LOG = Object.freeze({ event() {} });
@@ -97,10 +97,10 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         let job = null;
         let out = null;
         const r = await withTx(pool, async (client) => {
-            // 2.1.1: an auto voice job — its voice lock first (kind / unit_key / scene never change)
+            // 2.1.1: an auto reference job — its voice / image-ref lock first (kind / unit_key / scene never change)
             const ident = (await client.query(
                 'SELECT book_id, scene_id, kind, unit_key FROM gen_jobs WHERE job_id = $1', [jobId])).rows[0];
-            if (ident && isAutoVoiceUnit(ident)) await lockVoices(client, ident.book_id, [ident.scene_id]);
+            if (ident) await lockAutoRefOf(client, ident.book_id, ident);
             // lock order of acceptance / cancel: the linked commands first, then the job
             const cmds = (await client.query(
                 `SELECT c.* FROM gen_commands c JOIN gen_command_jobs l ON l.command_id = c.command_id
@@ -112,6 +112,20 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
             // 2.1.0: an auto voice reference failed for good — the waiting audio is re-planned
             // now (next candidate, or the scenes skipped with a reason), in this transaction
             // 2.2.0: an image_reference candidate failed for good — its series goes on (next candidate)
+            // 2.3.0: the host hears of it first (it may pin the best of the candidates it has)
+            if (out.status === 'failed' && ports.onJobFailed) {
+                try {
+                    await client.query('SAVEPOINT job_failed');
+                    await ports.onJobFailed({ ...job, status: 'failed', error_class: cls }, { db: client });
+                    await client.query('RELEASE SAVEPOINT job_failed');
+                } catch (err) {
+                    await client.query('ROLLBACK TO SAVEPOINT job_failed');
+                    genLog.event('error', {
+                        book_id: job.book_id, job_id: job.job_id, kind: job.kind, unit_key: job.unit_key,
+                        code: 'on_job_failed_failed', error: String((err && err.message) || err).slice(0, 300),
+                    });
+                }
+            }
             if (out.status === 'failed' && (isAutoVoiceUnit(job) || job.kind === 'image_reference')) {
                 out.stage_jobs_created = await transitions(client, cmds, { ...job, status: 'failed' });
             }
@@ -142,7 +156,11 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         const sceneHash = job.input.scene_hash || null;
         if (PART_KINDS.has(job.kind)) {
             // a part (chunk / IU / group) is recorded, the scene asset is not ready yet
-            const entry = { kind: job.kind, path: finalPath, sha256: sha, bytes, job_id: job.job_id, attempt: job.attempt };
+            // 2.3.0: input.asset_meta — host data kept with the part (e.g. profile, seed, references of a
+            // frame); the fields of the core always win
+            const hostMeta = job.input.asset_meta && typeof job.input.asset_meta === 'object' && !Array.isArray(job.input.asset_meta)
+                ? job.input.asset_meta : {};
+            const entry = { ...hostMeta, kind: job.kind, path: finalPath, sha256: sha, bytes, job_id: job.job_id, attempt: job.attempt };
             // О3: the PNG validator knows the size — keep it with the part (scene_assets.width/height below)
             if (validation && dim(validation.width) && dim(validation.height)) { entry.width = validation.width; entry.height = validation.height; }
             if (typeof job.input.part_hash === 'string' && job.input.part_hash) entry.part_hash = job.input.part_hash;
@@ -312,7 +330,8 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         const force = qualifying.some((c) => c.force === true);
         const plan = normalisePlan(await ports.planUnits(
             { bookId: owner.book_id, workspaceId: owner.workspace_id, userId: owner.user_id },
-            { level: 'scene', chapter_id: job.chapter_id, scene_id: job.scene_id }, 'video', { db: client }), 'video');
+            { level: 'scene', chapter_id: job.chapter_id, scene_id: job.scene_id }, 'video',
+            { db: client, force, layers: [...new Set(qualifying.flatMap((c) => c.layers))] }), 'video');
         let units = plan.units.filter((u) => u && u.kind === 'video_group'
             && u.chapter_id === job.chapter_id && u.scene_id === job.scene_id
             && typeof u.unit_key === 'string' && u.unit_key && typeof u.build_id === 'string' && u.build_id
@@ -391,13 +410,20 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
      * series (the 2nd only when the 1st is not approved) or nothing. Only image_reference
      * units of the same (hero.look) are taken. The layer-config does not apply (a reference
      * is not a book layer). A planner error is logged, never thrown (SAVEPOINT): it would
-     * roll back the acceptance / failure of the job. The auto portrait of an image command
-     * (waits, frames after the portrait) is stage 3 and is not handled here.
+     * roll back the acceptance / failure of the job.
+     *
+     * 2.3.0 — the job is an auto reference (unit_key auto-…): every other active command linked to
+     * it with the image layer enabled re-plans ITS image scope with the same ctx (+ force of the
+     * command): the host returns the frames that can be made now, the next auto reference (next
+     * candidate, or the look reference after the portrait), the waits and the skipped scenes.
      */
     async function imageRefStage(client, active, job) {
         let created = 0;
         for (const c of active) {
-            if (c.kind !== 'image_reference') continue;
+            if (c.kind !== 'image_reference') {
+                if (isAutoImageRefUnit(job)) created += await imagesAfterRef(client, c, job);
+                continue;
+            }
             let plan;
             try {
                 await client.query('SAVEPOINT image_ref_stage');
@@ -407,10 +433,7 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
                 await client.query('RELEASE SAVEPOINT image_ref_stage');
             } catch (err) {
                 await client.query('ROLLBACK TO SAVEPOINT image_ref_stage');
-                genLog.event('error', {
-                    book_id: job.book_id, command_id: c.command_id, job_id: job.job_id, kind: job.kind, unit_key: job.unit_key,
-                    code: 'image_ref_stage_plan_failed', error: String((err && err.message) || err).slice(0, 300),
-                });
+                refStageError(c, job, err);
                 continue;
             }
             const units = plan.units.filter((u) => u && u.kind === 'image_reference'
@@ -420,6 +443,76 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
                 .map((u) => ({ ...u, input: { ...u.input, scene_hash: null } }));
             created += await insertStageJobs(client, [c], units);
             if (plan.skipped.length) await recordSkips(client, [c.command_id], plan.skipped);
+        }
+        return created;
+    }
+
+    const refStageError = (c, job, err) => genLog.event('error', {
+        book_id: job.book_id, command_id: c.command_id, job_id: job.job_id, kind: job.kind, unit_key: job.unit_key,
+        code: 'image_ref_stage_plan_failed', error: String((err && err.message) || err).slice(0, 300),
+    });
+
+    /** 2.3.0 — the images of ONE command after the auto reference `job` (see imageRefStage). */
+    async function imagesAfterRef(client, c, job) {
+        if (!c.layers.includes('image') || !(await ports.isLayerEnabled(c.book_id, 'image'))) return 0;
+        const bookRef = { bookId: c.book_id, workspaceId: c.workspace_id, userId: c.user_id };
+        const ctx = { db: client, kind: c.kind, force: c.force === true, layers: c.layers };
+        const wkey = (w) => `${w.chapter_id}\u0000${w.scene_id}`;
+        const units = [];
+        const skipped = [];
+        const waits = new Map();
+        const planned = new Set([job.scene_id]);
+        let todo = [{ afterRef: job.scene_id, afterUnit: job.unit_key }];
+        let created = 0;
+        try {
+            await client.query('SAVEPOINT image_ref_stage');
+            while (todo.length) {
+                const next = [];
+                for (const after of todo) {
+                    const plan = normalisePlan(await ports.planUnits(bookRef, c.scope, 'image', { ...ctx, ...after }), 'image');
+                    units.push(...plan.units);
+                    skipped.push(...plan.skipped);
+                    next.push(...plan.waits);
+                }
+                todo = [];
+                // a wait for ANOTHER reference (the look reference after its portrait): under its lock,
+                // like a joining command — still live → linked; finished since the plan → planned here
+                const others = next.filter((w) => w.scene_id !== job.scene_id && !waits.has(wkey(w)));
+                if (others.length) {
+                    await lockImageRefs(client, c.book_id, others.map((w) => w.scene_id));
+                    const live = await liveAutoRefs(client, c.book_id, others, 'image_reference');
+                    for (const w of others) {
+                        if (live.has(wkey(w))) waits.set(wkey(w), w);
+                        else if (!planned.has(w.scene_id)) { planned.add(w.scene_id); todo.push({ afterRef: w.scene_id }); }
+                    }
+                }
+                for (const w of next) if (w.scene_id === job.scene_id) waits.set(wkey(w), w);
+            }
+            const seen = new Set();
+            let take = units.filter((u) => u && (u.kind === 'iu_image' || isAutoImageRefUnit(u))
+                && typeof u.chapter_id === 'string' && u.chapter_id && typeof u.scene_id === 'string' && u.scene_id
+                && typeof u.unit_key === 'string' && u.unit_key && typeof u.build_id === 'string' && u.build_id
+                && u.input && typeof u.input === 'object')
+                .map((u) => ({ ...u, input: { ...u.input, scene_hash: u.scene_hash ?? u.input.scene_hash ?? null } }))
+                .filter((u) => {
+                    const k = `${u.chapter_id}\u0000${u.scene_id}\u0000${u.kind}\u0000${u.unit_key}`;
+                    if (seen.has(k)) return false;
+                    seen.add(k);
+                    return true;
+                });
+            await refreshSceneParts(client, c.book_id, take);
+            if (!c.force) {
+                const done = await readyParts(client, c.book_id, take);
+                take = take.filter((u) => !done.has(u));
+            }
+            created = await insertStageJobs(client, [c], take);
+            if (waits.size) await linkSceneLive(client, [c.command_id], c.book_id, [...waits.values()], ['image_reference'], AUTO_VOICE_PREFIX);
+            if (skipped.length) await recordSkips(client, [c.command_id], skipped);
+            await client.query('RELEASE SAVEPOINT image_ref_stage');
+        } catch (err) {
+            await client.query('ROLLBACK TO SAVEPOINT image_ref_stage');
+            refStageError(c, job, err);
+            return 0;
         }
         return created;
     }
@@ -436,8 +529,9 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
      *   voice_reference auto-…          → voice stage   — audio commands waiting for the voice (2.1.0);
      *                                                    also on the final failure (failAttempt)
      *   image_reference                 → series stage  — the next portrait candidate of the
-     *                                                    image_reference command (2.2.0); also on
-     *                                                    the final failure
+     *                                                    image_reference command (2.2.0); auto-… →
+     *                                                    also the images of the commands waiting for
+     *                                                    it (2.3.0); also on the final failure
      */
     async function transitions(client, cmds, job) {
         const active = cmds.filter((c) => c.status === 'active');
@@ -535,9 +629,9 @@ function createAccept({ pool, ports, uploadSecret, maxUploadBytes = DEFAULT_MAX_
         let renamed = false;
         try {
             return await withTx(pool, async (client) => {
-                // 2.1.1: an auto voice job — its voice lock first: a command joining it either
+                // 2.1.1: an auto reference job — its voice / image-ref lock first: a command joining it either
                 // committed its link (seen below) or waits and then sees the job finished
-                if (isAutoVoiceUnit(pre)) await lockVoices(client, pre.book_id, [pre.scene_id]);
+                await lockAutoRefOf(client, pre.book_id, pre);
                 const cmds = (await client.query(
                     `SELECT c.* FROM gen_commands c JOIN gen_command_jobs l ON l.command_id = c.command_id
                      WHERE l.job_id = $1 ORDER BY c.created_at, c.command_id FOR SHARE OF c`, [pre.job_id])).rows;

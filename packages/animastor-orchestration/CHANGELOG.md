@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.3.0 (2026-12-17, не опубликован)
+
+Minor: автореференсы изображений внутри команды картинок (animastor-docs `architecture/IMAGE_REFERENCES.md` §5, этап 2).
+Механика голоса (2.1.0–2.1.1) обобщена на слой `image`. Без миграции.
+
+- **План `image` обычной команды** может вернуть `{units, waits, skipped}`: единицы `image_reference` с `unit_key`
+  `auto-…` (другие `image_reference` в обычной команде — `bad_plan`), `waits` — живые автозадачи (`_image_refs`,
+  `<hero.look>`), к которым команда присоединяется, `skipped` — сцены с причиной.
+- **Переход после автозадачи** (принята или окончательно провалилась): каждая активная команда со слоем `image`
+  перепланирует свой scope с `ctx.afterRef` / `ctx.afterUnit`; берутся кадры, следующая автозадача (кандидат или реф
+  облика после портрета), ожидания и пропуски. Без `force` готовые кадры не повторяются (`part_hash`). Живым задачам
+  кадров той же сцены обновляется `scene_parts` / `scene_hash`: сцену закрывает последний приём. Ошибка планировщика —
+  событие `image_ref_stage_plan_failed`, приём не откатывается.
+- **Блокировка** `lockImageRefs` на `(book, hero.look)`, порядок прежний: реф → команды → задача; гонка присоединения
+  закрыта так же, как у голоса (событие `image-ref-wait code=resolved_at_join`).
+- **`ctx` планировщика**: добавлены `force` и `layers` команды.
+- **Порт `onJobFailed(job, {db})`** (необязательный): окончательный провал, до перехода; ошибка порта откатывается отдельно.
+- **`input.asset_meta`** единицы кадра копируется в `scene_assets.metadata.gen_parts[unit_key]`; поля ядра важнее.
+- **Страховка** `skipped_image_reference_wait_lost`: порт `scopeScenes(…, 'image')` (пустой список — проверки нет).
+- Тесты `test/gen/auto-image-ref.test.js` (8); в `image-reference.test.js` запрет проверяется на ручном `unit_key`.
+
 ## 2.2.0 (2026-12-11, не опубликован)
 
 Minor: kind `image_reference` — портрет-референс облика героя (animastor-docs `architecture/IMAGE_REFERENCES.md`,
