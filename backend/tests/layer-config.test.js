@@ -59,6 +59,8 @@ describe('Layer Config Service', () => {
         analysis_mode: 'sequential',
         analysis_parallelism: 3,
         imagined_passports: true,
+        image_profile: 'passport',
+        image_reference_mode: 'quality',
         audio_timeout_minutes: 30,
         image_timeout_minutes: 30,
         video_timeout_minutes: 60,

@@ -76,12 +76,31 @@ const DEFAULTS = Object.freeze({
     // hero, the narrator voices their lines). Read once per analysis window.
     imagined_passports: true,
 
+    // IMAGE_REFERENCES.md §2 (Р1, Р2): how the frames of the book are drawn. passport — from the
+    // text passports (Qwen-Image 2512); reference — by the look references of the heroes
+    // (Qwen-Image-Edit 2511), image_reference_mode quality (20 steps) | draft (Lightning, 4 steps).
+    image_profile: 'passport',
+    image_reference_mode: 'quality',
+
     // Per-worker generation timeouts (minutes). Controls GPU_TIMEOUT_MS.
     // Used by dispatch-engine to set per-type timeout for gpu-hub tasks.
     audio_timeout_minutes: 30,
     image_timeout_minutes: 30,
     video_timeout_minutes: 60,
 });
+
+const IMAGE_PROFILES = Object.freeze(['passport', 'reference']);
+const IMAGE_REFERENCE_MODES = Object.freeze(['quality', 'draft']);
+const oneOf = (list, v, dflt) => (list.includes(v) ? v : dflt);
+
+/** A value the host refuses (400): an unknown image profile / mode is an error, not a default. */
+class InvalidImageProfileError extends Error {
+    constructor(field, list) { super(`${field}: ${list.join(' | ')}`); this.code = 'invalid_image_profile'; this.status = 400; this.details = { field, allowed: list }; }
+}
+/** §2.3: the profile does not change under a running image command (it would draw the book with two models). */
+class ImageProfileBusyError extends Error {
+    constructor(commandId) { super('images of this book are being generated — wait for the end or stop the generation'); this.code = 'image_profile_busy'; this.status = 409; this.details = { command_id: commandId }; }
+}
 
 function normalize(raw) {
     if (!raw) return { ...DEFAULTS };
@@ -99,6 +118,9 @@ function normalize(raw) {
         analysis_mode: _clampAnalysisMode(obj.analysis_mode),
         analysis_parallelism: _clampInt(obj.analysis_parallelism, 1, 8, DEFAULTS.analysis_parallelism),
         imagined_passports: obj.imagined_passports !== false,
+
+        image_profile: oneOf(IMAGE_PROFILES, obj.image_profile, DEFAULTS.image_profile),
+        image_reference_mode: oneOf(IMAGE_REFERENCE_MODES, obj.image_reference_mode, DEFAULTS.image_reference_mode),
 
         audio_timeout_minutes: _clampInt(obj.audio_timeout_minutes, 5, 120, DEFAULTS.audio_timeout_minutes),
         image_timeout_minutes: _clampInt(obj.image_timeout_minutes, 5, 120, DEFAULTS.image_timeout_minutes),
@@ -174,6 +196,9 @@ function _merge(current, partial) {
             ? partial.imagined_passports
             : current.imagined_passports !== false,
 
+        image_profile: partial.image_profile !== undefined ? partial.image_profile : current.image_profile,
+        image_reference_mode: partial.image_reference_mode !== undefined ? partial.image_reference_mode : current.image_reference_mode,
+
         audio_timeout_minutes: partial.audio_timeout_minutes !== undefined
             ? _clampInt(partial.audio_timeout_minutes, 5, 120, current.audio_timeout_minutes)
             : current.audio_timeout_minutes,
@@ -197,15 +222,42 @@ function _merge(current, partial) {
 async function set(a, b, c) {
     const [bookId, partial] = typeof a === 'string' ? [a, b] : [b, c];
     if (!bookId) return { ...DEFAULTS };
+    const p = partial || {};
+    if (p.image_profile !== undefined && !IMAGE_PROFILES.includes(p.image_profile)) throw new InvalidImageProfileError('image_profile', IMAGE_PROFILES);
+    if (p.image_reference_mode !== undefined && !IMAGE_REFERENCE_MODES.includes(p.image_reference_mode)) throw new InvalidImageProfileError('image_reference_mode', IMAGE_REFERENCE_MODES);
     try {
         return await repo().update(
             bookId,
-            (stored) => _merge(stored ? normalize(stored) : { ...DEFAULTS }, partial || {}),
-            () => {});
+            (stored) => _merge(stored ? normalize(stored) : { ...DEFAULTS }, p),
+            () => {},
+            { guard: _profileGuard(bookId) });
     } catch (err) {
         if (err.code === repo().FOREIGN_KEY_VIOLATION) throw new BookNotRegisteredError(bookId);
         throw err;
     }
+}
+
+const _profileKey = (cfg) => (cfg.image_profile === 'reference' ? `reference/${cfg.image_reference_mode}` : 'passport');
+
+/** 409 image_profile_busy when the effective profile / mode changes under an active image command. */
+function _profileGuard(bookId) {
+    return async (client, stored, next) => {
+        if (_profileKey(normalize(stored)) === _profileKey(next)) return;
+        // createCommand holds the books row FOR SHARE while it plans: after this lock no command is half-made
+        await client.query('SELECT 1 FROM books WHERE book_id = $1 FOR UPDATE', [bookId]);
+        const has = (await client.query(`SELECT to_regclass('gen_commands') AS t`)).rows[0];
+        if (!has || !has.t) return;                       // orchestration v2 never started here
+        const busy = (await client.query(
+            `SELECT command_id FROM gen_commands
+             WHERE book_id = $1 AND status = 'active' AND kind <> 'image_reference' AND 'image' = ANY(layers) LIMIT 1`, [bookId])).rows[0];
+        if (busy) throw new ImageProfileBusyError(busy.command_id);
+    };
+}
+
+/** {image_profile, image_reference_mode} of a book — what the image planner and the readiness use. */
+async function getImageProfile(bookId) {
+    const cfg = await get(bookId);
+    return { image_profile: cfg.image_profile, image_reference_mode: cfg.image_reference_mode };
 }
 
 function isValidScope(value) {
@@ -245,4 +297,9 @@ module.exports = {
     getChunkSize,
     seed,
     BookNotRegisteredError,
+    IMAGE_PROFILES,
+    IMAGE_REFERENCE_MODES,
+    getImageProfile,
+    InvalidImageProfileError,
+    ImageProfileBusyError,
 };

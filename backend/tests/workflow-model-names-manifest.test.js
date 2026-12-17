@@ -41,13 +41,8 @@ const KNOWN_EXCEPTIONS = {};
 // Planned workflows of an INTERNAL manifest (status=internal, hidden from the setup UI) that
 // do not exist yet. Allowed only while the file is absent: once it lands in backend/ai/workflows
 // the entry must go (asserted below), and from then on its model names are checked as usual.
-//   image/qwen-image-edit — IMAGE_REFERENCES stage 0: the manifest ships before the canonical
-//   workflows, which need connectors (stage 2). TODO stage 2, see
-//   reports/2026-12-11/image-refs-stage0-prep.md and animastor-docs architecture/IMAGE_REFERENCES.md §9.
-//   img-qwen-image-portrait landed in stage 1 (with conn-image-reference) — checked as usual.
-const PLANNED_WORKFLOWS = {
-    'image/qwen-image-edit.json': ['img-qwen-edit-quality', 'img-qwen-edit-draft'],
-};
+//   Empty since IMAGE_REFERENCES stage 2: img-qwen-edit-quality / -draft / -outfit landed.
+const PLANNED_WORKFLOWS = {};
 
 const MODEL_FILE_RE = /\.(safetensors|gguf|pt|pth|ckpt|bin)$/;
 

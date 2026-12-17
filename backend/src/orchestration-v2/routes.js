@@ -252,6 +252,9 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
         return out;
     }
 
+    /** IMAGE_REFERENCES.md §2.3: accepted frames / videos that are not of the current image profile. */
+    const affectedImages = (bookId, opts) => host.affectedImages(bookId, opts);
+
     /** Book deletion: gen_* rows + this book's files in {build}/.incoming. Works with the flag off. */
     async function purgeBook(bookId, { getPool, outputDir }) {
         const gen = require('@animastor/orchestration').gen;
@@ -516,7 +519,7 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
     }
 
     return {
-        mountInternal, mountGenerateRoutes, cancelWorker, onLayersDisabled, purgeBook, cancelBook,
+        mountInternal, mountGenerateRoutes, cancelWorker, onLayersDisabled, affectedImages, purgeBook, cancelBook,
         generate, generateStop, generateProgress, generateStream, subscribeLegacyProgress,
         // test seam (VBook 5 step 3: from_current_scene in playback order)
         _generateScope: generateScope,

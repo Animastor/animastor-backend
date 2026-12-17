@@ -21,6 +21,11 @@
 //                     template (seed, size, steps, LoRA): «готово для текущего контента»
 //   scene_hash      = 'image-v2:' + sha256 of the scene's (unit_key:part_hash) list
 //   input.scene_parts = that list — the core marks the scene image ready when all are in
+// Profile of the book (IMAGE_REFERENCES.md §2, stage 2): `passport` (default) — everything above,
+// byte for byte; `reference` — image/reference-frame (Edit-2511 with the look references of the
+// heroes). There the plan has the object form {units, waits, skipped}: a frame whose reference is
+// not made yet waits for the auto candidates this plan adds (§5), part_hash is over seed 0 (§4.3),
+// input.inputs — the pictures, input.asset_meta — profile, mode, seed and references of the frame.
 // No side effects: planning writes nothing (legacy saveIUMetadata / iu-registry /
 // in-flight markers are not used by v2; the storyboard self-heals image_units).
 
@@ -33,6 +38,11 @@ const crypto = require('crypto');
 const { inScope } = require('./audio-ports');
 // VBook 5 §6.1: a page has ONE image — unit_key 'page', file {book}__pages_{page_id}_page.png
 const genTargets = require('./gen-targets');
+const refFrame = require('../image/reference-frame');
+
+const PASSPORT = Object.freeze({ image_profile: 'passport', image_reference_mode: 'quality' });
+const SKIP_REFERENCE_FAILED = 'skipped_image_reference_failed';
+const SKIP_REFERENCE_BROKEN = 'skipped_image_reference_broken';
 
 /** A unit id that is safe as a file-name component (no separators, no traversal). */
 const SAFE_UNIT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -44,6 +54,10 @@ function deps(overrides = {}) {
         registry: overrides.registry || require('../image/registry'),
         helpers: overrides.helpers || require('../image/helpers'),
         artifactNaming: overrides.artifactNaming || require('@animastor/generation').artifactNaming,
+        // reference profile: the host's image references; (bookId) → {image_profile, image_reference_mode}
+        imageRefs: overrides.imageRefs || null,
+        imageProfile: overrides.imageProfile || (async () => PASSPORT),
+        provider: overrides.provider || require('@animastor/generation').comfyuiProvider,
     };
 }
 
@@ -53,8 +67,25 @@ function createImagePorts(opts = {}) {
     const d = deps(opts.deps);
     const log = opts.log || ((m) => console.log(m));
 
-    /** The image units of one scene, exactly as the legacy dispatch would send them. */
-    function sceneUnits(loadedBook, sceneData, buildId) {
+    /** One frame of the reference profile: {workflow_json, workflow_name, frame}; `seed` null → seed 0 (hash form). */
+    function referenceFrame(unit, sceneData, loadedBook, profile) {
+        if (!d.imageRefs) throw new Error('image-ports: deps.imageRefs is required for image_profile=reference');
+        const counts = () => refFrame.frameCounts(loadedBook, d.book.collectScenes, d.registry.collectSceneUnits);
+        return refFrame.buildReferenceFrame(unit, sceneData, loadedBook, {
+            mode: profile.image_reference_mode || 'quality',
+            refOf: (hero, look, variant) => d.imageRefs.frameReference(loadedBook, hero, look, variant),
+            framesOf: (hero) => counts().get(hero) || 0,
+        });
+    }
+
+    /**
+     * The image units of one scene, exactly as the legacy dispatch would send them.
+     * `profile` {image_profile, image_reference_mode} of the book; absent → passport.
+     * reference: a unit carries `frame` (not stored) with needs / refs; a frame without a usable
+     * reference gets a part_hash no picture can have — it is never «ready».
+     */
+    function sceneUnits(loadedBook, sceneData, buildId, profile = PASSPORT) {
+        const byRefs = !!profile && profile.image_profile === 'reference';
         const chapterId = sceneData.chapter_id;
         const sceneId = sceneData.scene_id;
         const seen = new Set();
@@ -73,13 +104,17 @@ function createImagePorts(opts = {}) {
             seen.add(id);
             // the snapshot is kept as a JSON STRING: JSONB would reorder the keys —
             // the worker must receive byte-for-byte the legacy payload
-            const workflowJson = JSON.stringify(d.iuProcessor.buildIUWorkflow(unit, sceneData, loadedBook).workflow);
+            const frame = byRefs ? referenceFrame(unit, sceneData, loadedBook, profile) : null;
+            const workflowJson = JSON.stringify(frame ? frame.workflow : d.iuProcessor.buildIUWorkflow(unit, sceneData, loadedBook).workflow);
             // a page: text / style / image.prompt make its picture stale (VBook 5 §6.4) — text and
             // style also when an edit left the stored prompt as it was
             const hashed = genTargets.isPageEntry(sceneData)
                 ? `${workflowJson}\n${JSON.stringify({ text: unit.text || '', style: unit.style || null })}`
                 : workflowJson;
-            parts.push({ unit_key: id, part_hash: 'iu-v2:' + sha(hashed).slice(0, 32), workflow_json: workflowJson });
+            const hash = frame && frame.needs.length
+                ? 'iu-v2:no-ref:' + sha(`${hashed}\n${JSON.stringify(frame.needs)}`).slice(0, 32)
+                : 'iu-v2:' + sha(hashed).slice(0, 32);
+            parts.push({ unit_key: id, part_hash: hash, workflow_json: workflowJson, frame });
         }
         if (!parts.length) return [];
         const sceneParts = parts.map((p) => ({ unit_key: p.unit_key, part_hash: p.part_hash }));
@@ -93,20 +128,210 @@ function createImagePorts(opts = {}) {
             scene_hash: sceneHash,
             input: {
                 workflow_json: p.workflow_json,
-                workflow_name: 'img-qwen-image',
+                workflow_name: p.frame ? p.frame.workflow_name : 'img-qwen-image',
                 scene_type: sceneData.scene_type,
                 part_hash: p.part_hash,
                 scene_parts: sceneParts,
                 part_meta: { unit_index: i, unit_count: parts.length },
+                ...(p.frame && p.frame.inputs.length ? { inputs: p.frame.inputs } : {}),
             },
+            ...(p.frame ? { frame: p.frame } : {}),
         }));
     }
 
-    async function planUnits(bookRef, scope, layer) {
+    const scopeText = (scope) => `scope=${scope.level}${scope.level === 'scenes' ? `[${scope.scene_ids.length}]` : ''}${scope.chapter_id ? '/' + scope.chapter_id : ''}${scope.scene_id ? '/' + scope.scene_id : ''}${scope.unit_id ? '/' + scope.unit_id : ''}`;
+
+    /** gen_parts of the scenes: `${chapter}\0${scene}` → {unit_key: entry} */
+    async function acceptedParts(db, bookId, buildId) {
+        const r = await db.query(
+            `SELECT chapter_id, scene_id, metadata->'gen_parts' AS parts FROM scene_assets
+             WHERE book_id = $1 AND build_id = $2 AND asset_type = 'image'`, [bookId, buildId]);
+        return new Map(r.rows.map((x) => [`${x.chapter_id}\u0000${x.scene_id}`, x.parts && typeof x.parts === 'object' ? x.parts : {}]));
+    }
+
+    /** The keys `<hero>.<look>` of the references a frame depends on: A of the look and the portrait it is made from. */
+    function refKeys(loadedBook, frame) {
+        const keys = new Set();
+        for (const p of [...frame.refs, ...frame.needs]) {
+            keys.add(`${p.hero}.${p.look}`);
+            const info = d.imageRefs.lookInfo(loadedBook, p.hero, p.look);
+            if (info.ref_look) keys.add(`${p.hero}.${info.ref_look}`);
+        }
+        return keys;
+    }
+
+    /** The unit as it is queued: the seed of §4.3 in the snapshot, what the frame was made with in asset_meta. */
+    function queuedUnit(u, bookId, profile, prev, force) {
+        const { frame, ...unit } = u;
+        const before = prev && Number.isInteger(prev.seed_n) ? prev.seed_n : 0;
+        const n = prev && force ? before + 1 : before;          // +1 only by an explicit regeneration
+        const seed = refFrame.frameSeed(bookId, u.unit_key, n);
+        return {
+            ...unit,
+            input: {
+                ...unit.input,
+                workflow_json: JSON.stringify(refFrame.withSeed(frame.workflow, frame.workflow_name, seed)),
+                asset_meta: {
+                    image_profile: 'reference', mode: profile.image_reference_mode, model: refFrame.FRAME_MODEL,
+                    seed, seed_n: n, refs: frame.refs, refs_truncated: frame.refs_truncated, only_heroes: frame.only_heroes,
+                    ...(frame.look_patch.length ? { look_patch: frame.look_patch } : {}),
+                },
+            },
+        };
+    }
+
+    /**
+     * The plan of a book with image_profile=reference (§5.1): frames with every reference at hand go
+     * at once; for the others the next auto candidate is planned (portrait, then A) and the frames wait.
+     * ctx.afterRef '<hero>.<look>' (stage after an auto candidate) — only frames that depend on it.
+     */
+    async function planByReferences(bookRef, loadedBook, buildId, scope, ctx, profile) {
+        const db = ctx && ctx.db;
+        if (!db) throw Object.assign(new Error('image planner needs ctx.db for image_profile=reference'), { error_class: 'deterministic' });
+        const after = (ctx && ctx.afterRef) || null;
+        const bookId = bookRef.bookId;
+        const pick = () => {
+            const out = [];
+            for (const s of genTargets.genEntries(d.book, loadedBook)) {
+                if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
+                for (const u of sceneUnits(loadedBook, s, buildId, profile)) {
+                    if (scope.level === 'unit' && u.unit_key !== scope.unit_id) continue;
+                    if (after && !refKeys(loadedBook, u.frame).has(after)) continue;
+                    out.push(u);
+                }
+            }
+            return out;
+        };
+        let units = pick();
+        const pairs = () => new Map(units.flatMap((u) => u.frame.needs.map((x) => [`${x.hero}.${x.look}`, x])));
+        // a lost waist crop is only derived data: made again from its A before anything is refused
+        let restored = false;
+        for (const p of pairs().values()) if (p.reason === 'broken' && await d.imageRefs.restoreWaist(loadedBook, p.hero, p.look)) restored = true;
+        if (restored) units = pick();
+
+        const steps = new Map();          // '<hero>.<look>' → autoStep
+        const auto = new Map();           // unit of an auto candidate by its key (looks may share a portrait)
+        const waits = new Map();
+        for (const [k, p] of pairs()) {
+            let st = null;
+            // two looks with one portrait: the portrait is planned once
+            const c = d.imageRefs.classify(loadedBook, p.hero, p.look);
+            const stepKey = `${p.hero}.${c.look_id || p.look}`;
+            if (c.kind === 'auto' && c.step === 'portrait' && auto.has(`portrait:${stepKey}`)) st = { state: 'plan', key: stepKey };
+            else st = await d.imageRefs.autoStep(db, loadedBook, bookId, p.hero, p.look, { after: !!after, provider: d.provider });
+            if (st.unit) auto.set(`${c.step}:${st.key}`, st.unit);
+            if (st.state === 'wait') waits.set(st.key, { chapter_id: d.imageRefs.IMAGE_REFS_CHAPTER, scene_id: st.key });
+            steps.set(k, st);
+        }
+        if (!after) refuse(steps);
+        const parts = await acceptedParts(db, bookId, buildId);
+        const out = { units: [], waits: [...waits.values()], skipped: [] };
+        const skipped = new Map();
+        let waiting = 0;
+        for (const u of units) {
+            const states = u.frame.needs.map((x) => steps.get(`${x.hero}.${x.look}`).state);
+            const at = `${u.chapter_id}\u0000${u.scene_id}`;
+            if (!states.length) { out.units.push(queuedUnit(u, bookId, profile, (parts.get(at) || {})[u.unit_key], !!(ctx && ctx.force))); continue; }
+            const reason = states.includes('broken') ? SKIP_REFERENCE_BROKEN : states.includes('failed') ? SKIP_REFERENCE_FAILED : null;
+            if (reason) skipped.set(at, { chapter_id: u.chapter_id, scene_id: u.scene_id, reason }); else waiting += 1;
+        }
+        out.skipped = [...skipped.values()];
+        const frames = out.units.length;
+        out.units.push(...auto.values());
+        log(`[ORCH-V2] planUnits ${bookId} ${scopeText(scope)} reference/${profile.image_reference_mode}${after ? ` after ${after}` : ''}: ${frames} image unit(s)`
+            + `${auto.size ? `, auto references ${[...auto.values()].map((u) => `${u.scene_id}/${u.unit_key}`).join(' ')}` : ''}`
+            + `${out.waits.length ? `, joins ${out.waits.map((w) => w.scene_id).join(' ')}` : ''}${waiting ? `, ${waiting} wait for a reference` : ''}${out.skipped.length ? `, ${out.skipped.length} scene(s) skipped` : ''}`);
+        return out;
+    }
+
+    /** A new command is refused when a reference cannot be had (§5.2, Р4: no fallback to the passport). */
+    function refuse(steps) {
+        const of = (state) => [...steps].filter(([, st]) => st.state === state)
+            .map(([k, st]) => { const [hero, look] = k.split('.'); return { hero, look, held_by: st.look_id, kind: st.step, status: st.status || null }; });
+        const detail = (list) => ({
+            character_ids: [...new Set(list.map((x) => x.hero))], looks: list.map((x) => `${x.hero}.${x.held_by}`),
+            references: list.map((x) => ({ character_id: x.hero, look: x.held_by, kind: x.kind, ...(x.status ? { status: x.status } : {}) })),
+        });
+        const broken = of('broken');
+        if (broken.length) {
+            const reasons = Object.fromEntries(broken.map((x) => [`${x.hero}.${x.held_by}`, { missing: 'file_missing', mismatch: 'sha_mismatch' }[x.status] || x.status]));
+            throw Object.assign(new Error(`image reference unusable for: ${Object.keys(reasons).join(', ')} — «Создать заново» in the hero card`),
+                { status: 409, code: 'image_reference_required', details: { ...detail(broken), reasons } });
+        }
+        const spent = of('failed');
+        if (spent.length) {
+            throw Object.assign(new Error(`automatic image reference failed ${d.imageRefs.SERIES_PER_DAY} times today for: ${detail(spent).looks.join(', ')} — pin one in the hero card or press «Создать заново»`),
+                { status: 409, code: 'image_reference_auto_exhausted', details: { ...detail(spent), series_per_day: d.imageRefs.SERIES_PER_DAY } });
+        }
+    }
+
+    /**
+     * Accepted frames whose part_hash is not the hash of the current plan (§2.3, §6.4) — computed on read.
+     * @param {object} [o] { profile — another profile to compare with (what a switch would do),
+     *                       hero, look — only frames with a reference of this hero (look) }
+     */
+    async function affected(db, bookId, o = {}) {
+        const loadedBook = d.book.loadBook(bookId);
+        if (!loadedBook) throw Object.assign(new Error(`book ${bookId} not found`), { status: 404, code: 'book_not_found' });
+        const buildId = loadedBook.manifest?.build_id || 'default';
+        const profile = o.profile || await d.imageProfile(bookId);
+        const parts = await acceptedParts(db, bookId, buildId);
+        const videos = new Set((await db.query(
+            `SELECT chapter_id, scene_id FROM scene_assets WHERE book_id = $1 AND build_id = $2 AND asset_type = 'video' AND status = 'ready'`,
+            [bookId, buildId])).rows.map((r) => `${r.chapter_id}\u0000${r.scene_id}`));
+        const scenes = [];
+        for (const s of genTargets.genEntries(d.book, loadedBook)) {
+            const at = `${s.chapter_id}\u0000${s.scene_id}`;
+            const have = parts.get(at);
+            if (!have || !Object.keys(have).length) continue;
+            const stale = sceneUnits(loadedBook, s, buildId, profile).filter((u) => {
+                if (!have[u.unit_key] || have[u.unit_key].part_hash === u.input.part_hash) return false;
+                if (!o.hero) return true;
+                return !!u.frame && [...u.frame.refs, ...u.frame.needs].some((x) => x.hero === o.hero && (!o.look || x.look === o.look));
+            }).map((u) => u.unit_key);
+            if (stale.length) scenes.push({ chapter_id: s.chapter_id, scene_id: s.scene_id, unit_ids: stale, video_ready: videos.has(at) });
+        }
+        const frames = scenes.reduce((n, s) => n + s.unit_ids.length, 0);
+        const videoScenes = scenes.filter((s) => s.video_ready).length;
+        return { book_id: bookId, image_profile: profile.image_profile, image_reference_mode: profile.image_reference_mode,
+            affected_count: frames + videoScenes, frames, video_scenes: videoScenes, scenes };
+    }
+
+    /** core 2.3.0 (sweeper net): scenes of a whole-scene scope whose frames may wait for a reference. */
+    async function scopeScenes(bookRef, scope) {
+        if (scope.level === 'unit') return [];
+        const profile = await d.imageProfile(bookRef.bookId);
+        if (profile.image_profile !== 'reference') return [];
+        const loadedBook = d.book.loadBook(bookRef.bookId);
+        if (!loadedBook) return [];
+        const buildId = loadedBook.manifest?.build_id || 'default';
+        return genTargets.genEntries(d.book, loadedBook)
+            .filter((s) => s.chapter_id && s.scene_id && inScope(scope, s)
+                && sceneUnits(loadedBook, s, buildId, profile).some((u) => u.frame.refs.length || u.frame.needs.length))
+            .map((s) => ({ chapter_id: s.chapter_id, scene_id: s.scene_id }));
+    }
+
+    /**
+     * Is a reference of this scene being made (a live auto candidate of a hero its frames need)?
+     * The video of the scene then waits with the images (video-ports).
+     */
+    async function referencesInWork(db, bookId, loadedBook, units) {
+        const keys = [...new Set(units.filter((u) => u.frame && u.frame.needs.length).flatMap((u) => [...refKeys(loadedBook, u.frame)]))];
+        if (!keys.length) return false;
+        const r = await db.query(
+            `SELECT 1 FROM gen_jobs WHERE book_id = $1 AND chapter_id = $2 AND kind = 'image_reference' AND unit_key LIKE 'auto-%'
+               AND scene_id = ANY($3::text[]) AND status IN ('queued','running') LIMIT 1`, [bookId, d.imageRefs.IMAGE_REFS_CHAPTER, keys]);
+        return r.rowCount > 0;
+    }
+
+    async function planUnits(bookRef, scope, layer, ctx) {
         if (layer !== 'image') return [];
         const loadedBook = d.book.loadBook(bookRef.bookId);
         if (!loadedBook) throw Object.assign(new Error(`book ${bookRef.bookId} not found`), { status: 404 });
         const buildId = loadedBook.manifest?.build_id || 'default';
+        const profile = await d.imageProfile(bookRef.bookId);
+        if (profile.image_profile === 'reference') return planByReferences(bookRef, loadedBook, buildId, scope, ctx, profile);
+        if (ctx && ctx.afterRef) return [];      // the profile was switched back meanwhile
         const out = [];
         // scenes AND pages, in playback order (VBook 5 §6.1)
         for (const s of genTargets.genEntries(d.book, loadedBook)) {
@@ -115,13 +340,18 @@ function createImagePorts(opts = {}) {
             if (scope.level === 'unit') units = units.filter((u) => u.unit_key === scope.unit_id);
             out.push(...units);
         }
-        log(`[ORCH-V2] planUnits ${bookRef.bookId} scope=${scope.level}${scope.level === 'scenes' ? `[${scope.scene_ids.length}]` : ''}${scope.chapter_id ? '/' + scope.chapter_id : ''}${scope.scene_id ? '/' + scope.scene_id : ''}${scope.unit_id ? '/' + scope.unit_id : ''}: ${out.length} image unit(s)`);
+        log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)`);
         return out;
     }
 
     async function buildPayload(job) {
         if (!job.input || typeof job.input.workflow_json !== 'string') throw Object.assign(new Error('image job without workflow snapshot'), { error_class: 'deterministic' });
         return JSON.parse(job.input.workflow_json);
+    }
+
+    /** The references of a frame (reference profile): content-addressed names, sha256 checked by the core. */
+    function inputFiles(job) {
+        return Array.isArray(job.input && job.input.inputs) ? job.input.inputs : [];
     }
 
     function artifactPath(job) {
@@ -143,7 +373,10 @@ function createImagePorts(opts = {}) {
         }
     }
 
-    return { planUnits, buildPayload, artifactPath, onArtifactPlaced, _sceneUnits: sceneUnits, SAFE_UNIT_ID };
+    return {
+        planUnits, buildPayload, artifactPath, inputFiles, onArtifactPlaced, affected, scopeScenes, referencesInWork,
+        imageProfile: (bookId) => d.imageProfile(bookId), _sceneUnits: sceneUnits, SAFE_UNIT_ID,
+    };
 }
 
-module.exports = { createImagePorts, SAFE_UNIT_ID };
+module.exports = { createImagePorts, SAFE_UNIT_ID, SKIP_REFERENCE_FAILED, SKIP_REFERENCE_BROKEN, PASSPORT };

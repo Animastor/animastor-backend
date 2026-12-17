@@ -442,6 +442,7 @@ orchV2.mountInternal(app);
 const readinessService = require('./services/readiness-host').createHostReadiness({
     book,
     voiceRefs: orchV2Host.voiceRefs(),
+    imageRefs: orchV2Host.imageRefs(),
     getPool: () => storage.postgres.getPool(),
     outputDir: () => config.OUTPUT_DIR,
     log: utils.log,

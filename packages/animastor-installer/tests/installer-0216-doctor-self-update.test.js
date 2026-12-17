@@ -404,7 +404,7 @@ describe('0.2.16 H7 no loop, opt-out', () => {
         assert.strictEqual(parsed.flags['no-self-update'], true);
     });
 
-    it('H7c: the version is 0.2.17 (hotfix of 0.2.16)', () => {
-        assert.strictEqual(pkg.version, '0.2.17');
+    it('H7c: the version is 0.2.18 (manifest image/qwen-image-edit r5)', () => {
+        assert.strictEqual(pkg.version, '0.2.18');
     });
 });

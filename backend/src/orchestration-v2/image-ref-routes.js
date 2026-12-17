@@ -1,8 +1,16 @@
 // ======================================================
-// orchestration-v2/image-ref-routes — portrait references of a hero look
-// (IMAGE_REFERENCES.md §6.4, stage 1; VBOOK_FORMAT_V4 §5.3; HERO_CARD.md §6)
+// orchestration-v2/image-ref-routes — image references of a hero look
+// (IMAGE_REFERENCES.md §6.4, stages 1–2; VBOOK_FORMAT_V4 §5.3; HERO_CARD.md §6)
 // ======================================================
-// Prefix /api/v1/book/:bookId/heroes/:heroId. Two groups.
+// Prefix /api/v1/book/:bookId/heroes/:heroId. Three groups.
+//
+// Stage 2: the candidate routes take `kind` = portrait (default) | full_body — the look
+// reference A (§3.5), the hero from head to toe in the clothes of the look. A has no upload.
+//   GET    /looks/:lookId/image-refs           both references of a look at once: portrait, outfit (A),
+//                                                 waist crop, check_marks + marks («проверьте приметы»)
+//   GET    /looks/:lookId/outfit?variant=waist  the file of the pinned A (or of its waist crop)
+//   GET    /image-refs/affected?look=           accepted frames of this hero that are out of date
+// and for the book: GET /api/v1/book/:bookId/image-profile/affected?image_profile=&image_reference_mode=
 //
 // Candidates of a look (ADR §6.4):
 //   GET    /image-refs/candidates?look=        → {candidates:[{name, candidate_id, status, source, file, sha256,
@@ -10,9 +18,9 @@
 //                                                 pinned, origin, auto, …}], pending, reference, reference_state,
 //                                                 reference_freshness, reference_warning,
 //                                                 ref_look, episodic, series: {in_window, per_day}}
-//   POST   /image-refs/candidates              {look, client_action:{action_id}} — a manual series (command
-//                                                 kind=image_reference): m-<s>-1, then m-<s>-2 only when the
-//                                                 first is not approved (core series stage)
+//   POST   /image-refs/candidates              {look, kind, client_action:{action_id}} — a manual series (command
+//                                                 kind=image_reference): always two candidates, one after the
+//                                                 other (core series stage); a person pins one
 //   POST   /image-refs/candidates/upload       multipart: file (png|jpeg|webp ≤ 10 MiB), look — an own
 //                                                 portrait: a ready candidate, source uploaded, NOT checked
 //                                                 (verdict review: the backend has no face detector, a person looks)
@@ -45,9 +53,12 @@
 const fs = require('fs');
 const { isCanonicalHeroId, findHero } = require('@animastor/vbook-runtime/heroes.cjs');
 const imageRefsPort = require('@animastor/vbook-runtime/image-refs.cjs');
+const { asymmetricMarks } = require('@animastor/vbook-runtime/appearance-marks.cjs');
 const {
     ImageReferenceError, CANDIDATE_ID_RE, CANDIDATE_NAME_RE, IMAGE_MIME, MAX_UPLOAD_BYTES, BROKEN_STATES, SERIES_PER_DAY,
+    CANDIDATE_KINDS, KIND_PORTRAIT, KIND_OUTFIT, kindOfId,
 } = require('../image/image-references');
+const { IMAGE_PROFILES, IMAGE_REFERENCE_MODES, getImageProfile } = require('../services/layer-config');
 const { singleUpload, requireUser } = require('../middleware/input-guard');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -77,6 +88,18 @@ function lookOf(v) {
     const look = v === undefined || v === null || v === '' ? 'base' : v;
     if (typeof look !== 'string' || !LOOK_RE.test(look)) throw new ImageReferenceError('invalid_look_id', 400, `look: invalid id ${JSON.stringify(v)}`);
     return look;
+}
+
+function kindOf(v) {
+    const kind = v === undefined || v === null || v === '' ? KIND_PORTRAIT : v;
+    if (!CANDIDATE_KINDS.includes(kind)) throw new ImageReferenceError('bad_request', 400, `kind: ${CANDIDATE_KINDS.join('|')}`);
+    return kind;
+}
+
+/** «Проверьте приметы» (Р25): marks of the appearance a picture may put on the wrong side — a person looks. */
+function marksOf(info) {
+    const marks = info && info.appearance ? asymmetricMarks(info.appearance) : [];
+    return { check_marks: marks.length > 0, marks };
 }
 
 function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = console.log }) {
@@ -123,6 +146,21 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
         return written;
     }
 
+    function unpin(hero, look, kind) {
+        if (kind === KIND_OUTFIT) imageRefsPort.setOutfitRef(hero, look, null);
+        else imageRefsPort.setLookImageRef(hero, look, null);
+    }
+
+    /** The pinned A with the state of its waist crop: a lost crop is as broken as a lost picture. */
+    function outfitState(book, heroId, look) {
+        const cur = { ...refs().outfitReferenceOf(book, heroId, look), ref_look: look };
+        if (cur.state === 'ok') {
+            const w = refs().frameReference(book, heroId, look, 'waist');
+            if (w.reason === 'broken') cur.state = BROKEN_STATES.includes(w.status) ? w.status : 'missing';
+        }
+        return cur;
+    }
+
     async function commandOwner(req, bookId) {
         const workspaceId = await bookRepo.getWorkspaceId(bookId);
         if (!workspaceId) throw new ImageReferenceError('book_without_workspace', 409, 'book has no workspace');
@@ -132,7 +170,7 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
     }
 
     /** pending candidates against gen_jobs (as the voice card): failed / cancelled job → failed; no job for long → job_missing. */
-    async function reconcilePending(book, bookId, heroId, look, candidates) {
+    async function reconcilePending(book, bookId, heroId, look, candidates, kind = KIND_PORTRAIT) {
         const pending = candidates.filter((c) => c.status === 'pending').map((c) => c.candidate_id);
         if (!pending.length || typeof getPool !== 'function') return candidates;
         const rows = (await getPool().query(
@@ -157,7 +195,7 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
                 changed = true;
             }
         }
-        return changed ? refs().listCandidates(book, heroId, look) : candidates;
+        return changed ? refs().listCandidates(book, heroId, look, kind) : candidates;
     }
 
     function candidateItem(c) {
@@ -166,6 +204,7 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             name: `${c.look_id}.${c.candidate_id}.${ext}`,
             candidate_id: c.candidate_id,
             look: c.look_id,
+            kind: kindOfId(c.candidate_id),
             status: c.status,
             source: c.source || null,
             file: c.file || null,
@@ -179,8 +218,19 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             warnings: Array.isArray(c.warnings) ? c.warnings : [],
             score: typeof c.score === 'number' ? c.score : null,
             check: c.check && typeof c.check === 'object'
-                ? { face_count: c.check.face_count ?? null, face_share: c.check.face_share ?? null, policy_version: c.check.policy_version ?? null, error: c.check.error || null }
+                ? {
+                    face_count: c.check.face_count ?? null, face_share: c.check.face_share ?? null, policy_version: c.check.policy_version ?? null, error: c.check.error || null,
+                    teeth: typeof c.check.teeth === 'number' ? c.check.teeth : null,
+                    // A only: the feet are inside the frame; SFace likeness to the portrait (orders the candidates, not a verdict)
+                    ...(kindOfId(c.candidate_id) === KIND_OUTFIT ? {
+                        feet_in_frame: c.check.bottom ? c.check.bottom.clear === true : null,
+                        similarity: c.check.identity && typeof c.check.identity.similarity === 'number' ? c.check.identity.similarity : null,
+                    } : {}),
+                }
                 : null,
+            waist_name: c.waist && typeof c.waist.file === 'string' ? c.waist.file.split('/').pop() : null,
+            outfit_sha256: c.outfit_sha256 || null,
+            portrait_sha256: c.portrait_sha256 || null,
             verdict_policy: Number.isInteger(c.verdict_policy) ? c.verdict_policy : null,
             // «Использовать всё равно» (POST /reference {override: true}): a code check, a person decides
             overridable: c.status === 'ready' && c.verdict === 'retry_needed',
@@ -209,34 +259,97 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
     app.get(`${prefix}/image-refs/candidates`, async (req, res) => {
         try {
             const look = lookOf(req.query.look);
+            const kind = kindOf(req.query.kind);
             const { bookId, heroId, book } = loadHero(req, { needHero: false });
-            const info = refs().lookInfo(book, heroId, look);
-            const cur = refs().referenceOf(book, heroId, look);
-            const raw = await reconcilePending(book, bookId, heroId, look, refs().listCandidates(book, heroId, look));
-            const candidates = raw.map(candidateItem);
-            let inWindow = null;
-            if (!info.episodic && typeof getPool === 'function') {
-                try { inWindow = (await refs().seriesState(getPool(), book, bookId, heroId, look, info.appearance_sha256)).series_in_window; } catch (_) { inWindow = null; }
-            }
-            return res.json({
-                book_id: bookId, hero_id: heroId, look,
-                candidates,
-                pending: candidates.some((c) => c.status === 'pending'),
-                // Р9: an episodic hero / an empty appearance gets no portrait (the reason for the card)
-                episodic: info.episodic || null,
-                // Р10: the look that holds the portrait this look uses ('base' when it keeps the base appearance)
-                ref_look: info.ref_look || cur.ref_look || null,
-                reference: cur.reference,
-                reference_state: cur.state,
-                // §7.1: fresh | stale | user_uploaded; warning reference_passport_changed | null
-                reference_freshness: cur.freshness,
-                reference_warning: cur.warning,
-                reference_origin: cur.reference && cur.reference.origin === 'auto' ? 'auto' : null,
-                reference_auto_verdict: cur.reference && cur.reference.origin === 'auto' ? cur.reference.auto_verdict || null : null,
-                reference_broken: BROKEN_STATES.includes(cur.state),
-                series: { in_window: inWindow, per_day: SERIES_PER_DAY },
-            });
+            return res.json(await lookReferences(bookId, heroId, book, look, kind));
         } catch (err) { return sendError(res, err, 'list'); }
+    });
+
+    /** The candidates, the pinned reference and the series of one (look, kind). */
+    async function lookReferences(bookId, heroId, book, look, kind) {
+        const info = refs().seriesInfo(book, heroId, look, kind);
+        const isOutfit = kind === KIND_OUTFIT;
+        const cur = isOutfit ? outfitState(book, heroId, look) : refs().referenceOf(book, heroId, look);
+        const raw = await reconcilePending(book, bookId, heroId, look, refs().listCandidates(book, heroId, look, kind), kind);
+        const candidates = raw.map(candidateItem);
+        let inWindow = null;
+        if (!info.episodic && typeof getPool === 'function') {
+            try { inWindow = (await refs().seriesState(getPool(), book, bookId, heroId, look, info.source_sha256, kind)).series_in_window; } catch (_) { inWindow = null; }
+        }
+        return {
+            book_id: bookId, hero_id: heroId, look, kind,
+            candidates,
+            pending: candidates.some((c) => c.status === 'pending'),
+            // Р9: an episodic hero / an empty appearance gets no portrait (the reason for the card)
+            episodic: info.episodic || null,
+            // Р10: the look that holds the portrait this look uses ('base' when it keeps the base appearance)
+            ref_look: (isOutfit ? null : info.ref_look) || cur.ref_look || null,
+            ...marksOf(info),
+            ...(isOutfit ? {
+                // A is made from the pinned portrait and the clothes of the look (§3.5)
+                clothes: info.clothes || '',
+                clothes_empty: !info.episodic && !info.clothes,
+                portrait_ready: !!info.portrait,
+                stale_reasons: cur.reasons || [],           // outfit_changed | portrait_changed
+            } : {}),
+            reference: cur.reference,
+            reference_state: cur.state,
+            // §7.1: fresh | stale | user_uploaded; warning reference_passport_changed | null
+            reference_freshness: cur.freshness,
+            reference_warning: cur.warning,
+            reference_origin: cur.reference && cur.reference.origin === 'auto' ? 'auto' : null,
+            reference_auto_verdict: cur.reference && cur.reference.origin === 'auto' ? cur.reference.auto_verdict || null : null,
+            reference_broken: BROKEN_STATES.includes(cur.state),
+            series: { in_window: inWindow, per_day: SERIES_PER_DAY },
+        };
+    }
+
+    // both references of a look at once — the hero card
+    app.get(`${prefix}/looks/:lookId/image-refs`, async (req, res) => {
+        try {
+            const look = lookOf(req.params.lookId);
+            const { bookId, heroId, book } = loadHero(req);
+            const info = refs().lookInfo(book, heroId, look);
+            // Р10: the portrait may be the one of the base look
+            const portrait = await lookReferences(bookId, heroId, book, info.ref_look || look, KIND_PORTRAIT);
+            const outfit = await lookReferences(bookId, heroId, book, look, KIND_OUTFIT);
+            return res.json({ book_id: bookId, hero_id: heroId, look, episodic: info.episodic || null, ...marksOf(info), portrait, outfit });
+        } catch (err) { return sendError(res, err, 'look image-refs'); }
+    });
+
+    app.get(`${prefix}/looks/:lookId/outfit`, (req, res) => {
+        try {
+            const look = lookOf(req.params.lookId);
+            const variant = req.query.variant || 'full';
+            if (!['full', 'waist'].includes(variant)) throw new ImageReferenceError('bad_request', 400, 'variant: full|waist');
+            const { heroId, book, hero } = loadHero(req);
+            const ref = imageRefsPort.getOutfitRef(hero, look);
+            const link = ref && (variant === 'waist' ? ref.waist : ref);
+            if (!link) throw new ImageReferenceError('not_found', 404, 'the look has no full-length reference');
+            const f = refs().fileOfLink(book, heroId, link);
+            return sendImage(res, f.path, f.ext, f.bytes);
+        } catch (err) { return sendError(res, err, 'look-outfit'); }
+    });
+
+    // ── frames that are out of date (computed on read, nothing stored, nothing started) ──
+    app.get(`${prefix}/image-refs/affected`, async (req, res) => {
+        try {
+            const look = req.query.look ? lookOf(req.query.look) : null;
+            const { bookId, heroId } = loadHero(req);
+            return res.json({ hero_id: heroId, look, ...(await host.affectedImages(bookId, { hero: heroId, look })) });
+        } catch (err) { return sendError(res, err, 'affected'); }
+    });
+
+    app.get('/api/v1/book/:bookId/image-profile/affected', async (req, res) => {
+        try {
+            const { bookId } = req.params;
+            const { image_profile: p, image_reference_mode: m } = req.query;
+            if (p !== undefined && !IMAGE_PROFILES.includes(p)) throw new ImageReferenceError('invalid_image_profile', 400, `image_profile: ${IMAGE_PROFILES.join('|')}`);
+            if (m !== undefined && !IMAGE_REFERENCE_MODES.includes(m)) throw new ImageReferenceError('invalid_image_profile', 400, `image_reference_mode: ${IMAGE_REFERENCE_MODES.join('|')}`);
+            // without the query — the current profile; with it — what a switch would do
+            const now = await getImageProfile(bookId);
+            return res.json(await host.affectedImages(bookId, { profile: { image_profile: p || now.image_profile, image_reference_mode: m || now.image_reference_mode } }));
+        } catch (err) { return sendError(res, err, 'profile affected'); }
     });
 
     // ── manual series (explicit command) ───────────────────────────────
@@ -246,6 +359,7 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             const actionId = actionIdOf(body.client_action);
             if (!actionId) return sendError(res, new ImageReferenceError('no_user_action', 400, 'portrait candidates are created only by an explicit user action (client_action.action_id)'), 'series');
             const look = lookOf(body.look);
+            const kind = kindOf(body.kind);
             const { bookId, heroId, book } = loadHero(req, { needHero: false });
             requireV2();
             // a repeated click (same action_id: web + double tap) joins its command — no new checks
@@ -253,14 +367,14 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
                 `SELECT command_id FROM gen_commands WHERE book_id = $1 AND client_action_id = $2 AND kind = 'image_reference'`,
                 [bookId, actionId])).rows[0];
             // the reasons for a 409 before any GPU work (episodic, Р10, locked, busy, the daily limit)
-            const pre = prev ? { new_series: null } : await refs().preflight(getPool(), book, bookId, heroId, look);
+            const pre = prev ? { new_series: null } : await refs().preflight(getPool(), book, bookId, heroId, look, kind);
             const owner = await commandOwner(req, bookId);
             const r = await host.orch().createCommand({
                 ...owner, bookId, kind: 'image_reference', layers: ['image'], clientActionId: actionId,
-                scope: { level: 'book', image: { character_id: heroId, look, ...(pre.new_series ? { series: pre.new_series } : {}) } },
+                scope: { level: 'book', image: { character_id: heroId, look, ...(kind === KIND_PORTRAIT ? {} : { kind }), ...(pre.new_series ? { series: pre.new_series } : {}) } },
             });
-            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: series ${pre.new_series} command ${r.command_id} ${r.existing ? '(repeated click)' : 'created'} summary=${JSON.stringify(r.summary)}`);
-            return res.json({ book_id: bookId, hero_id: heroId, look, command_id: r.command_id, existing: r.existing, series: pre.new_series, summary: r.summary });
+            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: ${kind} series ${pre.new_series} command ${r.command_id} ${r.existing ? '(repeated click)' : 'created'} summary=${JSON.stringify(r.summary)}`);
+            return res.json({ book_id: bookId, hero_id: heroId, look, kind, command_id: r.command_id, existing: r.existing, series: pre.new_series, summary: r.summary });
         } catch (err) { return sendError(res, err, 'series'); }
     });
 
@@ -294,7 +408,7 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             const body = req.body || {};
             const look = lookOf(body.look);
             if (typeof body.candidate_id !== 'string' || !CANDIDATE_ID_RE.test(body.candidate_id)) {
-                throw new ImageReferenceError('invalid_name', 400, 'candidate_id: a candidate id (m-<s>-<n>, auto-<s>-<n> or an upload id)');
+                throw new ImageReferenceError('invalid_name', 400, 'candidate_id: a candidate id (m-<s>-<n>, auto-<s>-<n>, the same with a<s> for the full-length reference, or an upload id)');
             }
             if (body.override !== undefined && body.override !== null && typeof body.override !== 'boolean') {
                 throw new ImageReferenceError('bad_request', 400, 'override must be a boolean');
@@ -307,17 +421,18 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
                 return h;
             });
             log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: pinned ${body.candidate_id} sha=${out.reference.sha256.slice(0, 12)}${out.override ? ' VERIFICATION OVERRIDE (person)' : ''}`);
-            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, reference: out.reference, verification_override: out.override });
+            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, kind: out.kind, reference: out.reference, verification_override: out.override });
         } catch (err) { return sendError(res, err, 'pin'); }
     });
 
     app.delete(`${prefix}/image-refs/reference`, requireUser, (req, res) => {
         try {
             const look = lookOf(req.query.look);
+            const kind = kindOf(req.query.kind);
             const { bookId, heroId } = loadHero(req);
-            updateHero(bookId, heroId, (h) => { imageRefsPort.setLookImageRef(h, look, null); return h; });
-            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: portrait unpinned`);
-            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, reference: null });
+            updateHero(bookId, heroId, (h) => { unpin(h, look, kind); return h; });
+            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: ${kind} unpinned`);
+            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, kind, reference: null });
         } catch (err) { return sendError(res, err, 'unpin'); }
     });
 
@@ -325,13 +440,14 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
     app.post(`${prefix}/image-refs/auto-reset`, requireUser, (req, res) => {
         try {
             const look = lookOf((req.body || {}).look);
+            const kind = kindOf((req.body || {}).kind);
             const { bookId, heroId, book } = loadHero(req);
-            const cur = refs().referenceOf(book, heroId, look);
+            const cur = kind === KIND_OUTFIT ? outfitState(book, heroId, look) : refs().referenceOf(book, heroId, look);
             const unpinned = !!cur.reference && cur.ref_look === look && BROKEN_STATES.includes(cur.state);
-            if (unpinned) updateHero(bookId, heroId, (h) => { imageRefsPort.setLookImageRef(h, look, null); return h; });
-            const at = refs().resetSeries(book, heroId, look);
-            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: series reset${unpinned ? ` — unusable portrait (${cur.state}) unpinned` : ''}`);
-            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, unpinned, reset_at: at });
+            if (unpinned) updateHero(bookId, heroId, (h) => { unpin(h, look, kind); return h; });
+            const at = refs().resetSeries(book, heroId, look, kind);
+            log(`[IMAGE-REF] ${bookId}/${heroId}.${look}: ${kind} series reset${unpinned ? ` — unusable reference (${cur.state}) unpinned` : ''}`);
+            return res.json({ saved: true, book_id: bookId, hero_id: heroId, look, kind, unpinned, reset_at: at });
         } catch (err) { return sendError(res, err, 'auto-reset'); }
     });
 

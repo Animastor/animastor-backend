@@ -58,7 +58,7 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(dep(EDIT, 'model:image.unet.qwen-image-2512-q4-k-m').provenance.workflows).to.deep.equal(['img-qwen-image-portrait']);
         // IMAGE_REFERENCES stage 1: the portrait workflow is img-qwen-image + the reference node, Turbo LoRA 0.6
         expect(dep(EDIT, 'model:image.loras.wuli-qwen-image-2512-turbo-4steps').provenance.workflows).to.deep.equal(['img-qwen-image-portrait']);
-        expect(EDIT.revision).to.equal('2026.12.11-r4');
+        expect(EDIT.revision).to.equal('2026.12.17-r5');
         expect(dep(EDIT, 'custom-node:comfyui-gguf').install.source.commit)
             .to.equal(dep(BASE, 'custom-node:comfyui-gguf').install.source.commit);
     });
@@ -85,6 +85,15 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(y.license.spdx).to.equal('MIT');
     });
 
+    it('SFace model (look reference A, r5): pinned HF revision, sha256, Apache-2.0, next to YuNet', () => {
+        const f = dep(EDIT, 'model:image.facedetection.sface-2021dec');
+        expect([f.filename, f.target_dir, f.size_bytes_approx, f.checksum.value, f.requirement]).to.deep.equal(
+            ['face_recognition_sface_2021dec.onnx', 'models/facedetection', 38696353, '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79', 'required']);
+        expect(f.source.download_url).to.equal(`https://huggingface.co/opencv/face_recognition_sface/resolve/${f.source.revision}/face_recognition_sface_2021dec.onnx`);
+        expect(f.license.spdx).to.equal('Apache-2.0');
+        expect(f.provenance.workflows).to.deep.equal(['img-qwen-edit-outfit']);
+    });
+
     it('pins animastor-image-ref to a full worker commit + subdirectory, like animastor-voice-ref', () => {
         const n = dep(EDIT, 'custom-node:animastor-image-ref');
         expect(n.kind).to.equal('custom_node');
@@ -100,10 +109,10 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(JSON.stringify(EDIT)).to.not.match(/llama-cpp-python|transformers==|judge \(llama_cpp\)/);
     });
 
-    it('disk budget = the model bytes; new bytes on a qwen-image node = Edit UNet + LoRA + mmproj + YuNet', () => {
+    it('disk budget = the model bytes; new bytes on a qwen-image node = Edit UNet + LoRA + mmproj + YuNet + SFace', () => {
         const models = EDIT.dependencies.filter((d) => d.kind === 'model');
         expect(EDIT.disk_budget.models_bytes_approx).to.equal(models.reduce((s, d) => s + d.size_bytes_approx, 0));
-        expect(EDIT.disk_budget.note).to.include(String(12842830432 + 849608296 + 1354162912 + 232589));
+        expect(EDIT.disk_budget.note).to.include(String(12842830432 + 849608296 + 1354162912 + 232589 + 38696353));
         const base = BASE.dependencies.filter((d) => d.kind === 'model');
         expect(BASE.disk_budget.models_bytes_approx).to.equal(base.reduce((s, d) => s + d.size_bytes_approx, 0));
     });

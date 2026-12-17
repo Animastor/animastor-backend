@@ -1,0 +1,124 @@
+{
+  "connectorVersion": "2.0.0",
+  "workflow": "img-qwen-edit-outfit",
+  "workflowHash": "",
+  "label": "Outfit reference A (Qwen-Image-Edit 2511 + checks)",
+  "description": "IMAGE_REFERENCES.md §3.5 (Р21): a full-length reference of one (hero, look) made from the pinned portrait, 1024×1360, 20 steps, cfg 2.0; SaveImageAnimastorReference (kind full_body) writes the face, feet and SFace check into tEXt animastor",
+  "type": "image",
+  "profile": {
+    "imageProfile": "qwen-image-edit"
+  },
+  "metadata": {
+    "author": "Animastor",
+    "updated": "2026-12-17",
+    "category": "image-reference"
+  },
+  "compatibility": {
+    "nodeClasses": {
+      "201": "LoadImage",
+      "108": "TextEncodeQwenImageEditPlus",
+      "109": "TextEncodeQwenImageEditPlus",
+      "110": "EmptySD3LatentImage",
+      "120": "KSampler",
+      "130": "VAEDecode",
+      "1013": "SaveImageAnimastorReference"
+    }
+  },
+  "inputs": {
+    "positivePrompt": {
+      "nodeId": "108",
+      "field": "inputs.prompt",
+      "expectedClass": "TextEncodeQwenImageEditPlus",
+      "entityType": "positivePrompt",
+      "label": "Positive Prompt",
+      "required": true
+    },
+    "negativePrompt": {
+      "nodeId": "109",
+      "field": "inputs.prompt",
+      "expectedClass": "TextEncodeQwenImageEditPlus",
+      "entityType": "negativePrompt",
+      "label": "Negative Prompt",
+      "required": true
+    },
+    "sourceImages": {
+      "type": "multi",
+      "bindings": [
+        {
+          "nodeId": "201",
+          "field": "inputs.image",
+          "expectedClass": "LoadImage",
+          "entityType": "sourceImage",
+          "label": "Reference 1",
+          "arrayPosition": 0
+        }
+      ]
+    }
+  },
+  "outputs": {
+    "generatedImage": {
+      "nodeId": "1013",
+      "field": "inputs.images",
+      "expectedClass": "SaveImageAnimastorReference",
+      "entityType": "generatedImage",
+      "label": "Generated Image"
+    }
+  },
+  "parameters": {
+    "width": {
+      "nodeId": "110",
+      "field": "inputs.width",
+      "expectedClass": "EmptySD3LatentImage",
+      "entityType": "width",
+      "label": "Width",
+      "default": 1024,
+      "min": 256,
+      "max": 2048
+    },
+    "height": {
+      "nodeId": "110",
+      "field": "inputs.height",
+      "expectedClass": "EmptySD3LatentImage",
+      "entityType": "height",
+      "label": "Height",
+      "default": 1360,
+      "min": 256,
+      "max": 2048
+    },
+    "steps": {
+      "nodeId": "120",
+      "field": "inputs.steps",
+      "expectedClass": "KSampler",
+      "entityType": "steps",
+      "label": "Steps",
+      "default": 20,
+      "min": 1,
+      "max": 100
+    },
+    "cfg": {
+      "nodeId": "120",
+      "field": "inputs.cfg",
+      "expectedClass": "KSampler",
+      "entityType": "cfg",
+      "label": "CFG Scale",
+      "default": 2,
+      "min": 1,
+      "max": 30
+    },
+    "seed": {
+      "nodeId": "120",
+      "field": "inputs.seed",
+      "expectedClass": "KSampler",
+      "entityType": "seed",
+      "label": "Seed"
+    },
+    "outputFilenamePrefix": {
+      "nodeId": "1013",
+      "field": "inputs.filename_prefix",
+      "expectedClass": "SaveImageAnimastorReference",
+      "entityType": "outputFilenamePrefix",
+      "label": "Output Filename Prefix",
+      "default": "image_refs/ref"
+    }
+  }
+}
