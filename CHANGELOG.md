@@ -13,8 +13,10 @@
 - API `…/image-refs/…` с `kind=full_body`, `GET …/looks/:lookId/image-refs`, `…/outfit`, `…/image-refs/affected`.
 - Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r6`: workflow этапа 2, SFace, узел 0.3.0
   поверх закреплённых коммитов Hugging Face и замера L40S из r5 (r5 уже на проде).
-- Пакеты: `orchestration` 2.3.0, `vbook-runtime` 0.13.0, `editor` 0.15.0, `installer` 0.2.19 (0.2.18 вышла с другим содержанием) — **не опубликованы**, backend берёт их через
-  `file:`. До merge вернуть версии из реестра: иначе `packages-published.test.js` падает.
+- Пакеты опубликованы 17.12.2026: `vbook-runtime` 0.13.0, `orchestration` 2.3.0, `editor` 0.15.0, `installer` 0.2.19 (0.2.18 вышла с другим
+  содержанием). Backend берёт их из реестра.
+- `editor` 0.15.0 ушёл в npm с зависимостью `file:../animastor-vbook-runtime`: отдельно он не работает. В backend работает, версию
+  подставляет `overrides`. Исправление — `editor` 0.15.1, тот же `src`, **не опубликован**.
 
 ## 2026-12-17 — `@animastor/installer` 0.2.18: воркер при двух профилях и sha256 после `curl` (ветка `fix/installer-worker-missing`)
 
