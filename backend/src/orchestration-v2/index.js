@@ -89,7 +89,7 @@ function hasFfmpeg(bin = 'ffmpeg') {
  * @param {boolean} [o.listen]     false → no LISTEN gen_progress (tests drive hub.onNotify)
  * @param {number[]} [o.listenDelaysMs] re-LISTEN pauses after a lost connection (tests; core default 1→2→5→10→30 s)
  * @param {string} o.outputDir
- * @param {Function} [o.heroStore] (bookId) → hero store {update(heroId, mutate)} — pins an auto voice reference
+ * @param {Function} [o.heroStore] (bookId) → hero store {update(heroId, mutate)} — pins an auto voice / image reference
  * @param {Function} [o.onProgress] (evt {book_id, command_id}) — every NOTIFY gen_progress, next to the hub
  * @param {Function} [o.log]
  * @param {object} [o.gen]           @animastor/orchestration .gen (test override)
@@ -128,10 +128,13 @@ function createOrchV2Host(o) {
         const audio = createAudioPorts({ log, deps: { book: o.book, voiceRefs, ...((o.portOverrides && o.portOverrides.audioDeps) || {}) } });
         // AUTO_VOICE_REFERENCE.md: an auto candidate is pinned in its acceptance through the hero store
         const voice = createVoicePorts({ log, deps: { book: o.book, voiceRefs, outputDir: o.outputDir, heroStore: o.heroStore || null, ...((o.portOverrides && o.portOverrides.voiceDeps) || {}) } });
-        const image = createImagePorts({ log, deps: { book: o.book, ...((o.portOverrides && o.portOverrides.imageDeps) || {}) } });
+        const imageRefs = (o.portOverrides && o.portOverrides.imageRefs) || state.imageRefs;
+        // IMAGE_REFERENCES.md §2: the profile of the book (its layer config) chooses the planner
+        const imageProfile = typeof o.layerConfig.getImageProfile === 'function' ? { imageProfile: (bookId) => o.layerConfig.getImageProfile(bookId) } : {};
+        const image = createImagePorts({ log, deps: { book: o.book, imageRefs, ...imageProfile, ...((o.portOverrides && o.portOverrides.imageDeps) || {}) } });
         const video = createVideoPorts({ log, deps: { book: o.book, imagePorts: image, ...((o.portOverrides && o.portOverrides.videoDeps) || {}) } });
         state.coreHasPngCheck = !!(gen.media && typeof gen.media.inspectPng === 'function');
-        const imageRef = createImageRefPorts({ log, deps: { book: o.book, imageRefs: (o.portOverrides && o.portOverrides.imageRefs) || state.imageRefs, ...((o.portOverrides && o.portOverrides.imageRefDeps) || {}) } });
+        const imageRef = createImageRefPorts({ log, deps: { book: o.book, imageRefs, heroStore: o.heroStore || null, ...((o.portOverrides && o.portOverrides.imageRefDeps) || {}) } });
         const families = { audio, image, video, voice, imageRef };
         const byKind = (kind) => {
             const f = PORT_OF_KIND[kind];
@@ -151,7 +154,7 @@ function createOrchV2Host(o) {
                 if (layer === 'image') {
                     const why = imageUnsupportedReason();
                     if (why) throw Object.assign(new Error(`image layer unavailable: ${why}`), { status: 409, code: 'v2_image_unavailable' });
-                    return image.planUnits(bookRef, scope, layer);
+                    return image.planUnits(bookRef, scope, layer, planCtx);      // ctx.db / afterRef / force (core ≥ 2.3.0)
                 }
                 if (layer === 'video') {
                     const why = videoUnsupportedReason();
@@ -161,7 +164,9 @@ function createOrchV2Host(o) {
                 throw Object.assign(new Error(`orchestration v2: unknown layer ${JSON.stringify(layer)}`), { status: 400, code: 'bad_request' });
             },
             // core 2.1.1: scenes of a scope that need the layer (sweeper safety net skipped_voice_wait_lost)
-            scopeScenes: async (bookRef, scope, layer) => (layer === 'audio' ? audio.scopeScenes(bookRef, scope, layer) : []),
+            // core 2.3.0: the same net for frames that wait for an image reference
+            scopeScenes: async (bookRef, scope, layer) => (layer === 'audio' ? audio.scopeScenes(bookRef, scope, layer)
+                : layer === 'image' ? image.scopeScenes(bookRef, scope) : []),
             buildPayload: (job) => byKind(job.kind).buildPayload(job),
             artifactPath: (job) => byKind(job.kind).artifactPath(job),
             runLocal: (job) => {
@@ -170,6 +175,7 @@ function createOrchV2Host(o) {
                 return f.runLocal(job);
             },
             onArtifactPlaced: (job, finalPath, ctx) => byKind(job.kind).onArtifactPlaced(job, finalPath, ctx),
+            onJobFailed: async (job, ctx) => { const f = byKind(job.kind); if (f.onJobFailed) await f.onJobFailed(job, ctx); },
             inputFiles: (job) => byKind(job.kind).inputFiles ? byKind(job.kind).inputFiles(job) : [],
             validateResult: exactAudioDuration(gen.defaults.createDefaultValidateResult({
                 rmsThresholdDbfs: numEnv('ORCH_V2_SILENCE_DBFS', gen.media.DEFAULT_RMS_THRESHOLD_DBFS),
@@ -189,6 +195,7 @@ function createOrchV2Host(o) {
         };
         state.coreHasVideo = gen.MIGRATIONS.some((m) => m.id === '004-command-skips');
         state.audio = audio;
+        state.image = image;
         state.orch = gen.createOrchestration({
             pool, ports, uploadSecret: secret, outputDir: o.outputDir, sharedLimit: null,
             maxUploadBytes, logger: console,
@@ -265,6 +272,11 @@ function createOrchV2Host(o) {
         staleAudioScenes: (bookId, voiceId) => {
             if (!state.audio) throw Object.assign(new Error('orchestration v2 is disabled'), { status: 503, code: 'orch_v2_disabled' });
             return state.audio.staleScenes(o.getPool(), bookId, voiceId);
+        },
+        /** IMAGE_REFERENCES.md §2.3, §6.4: accepted frames that are not of the current plan (o: {profile, hero, look}) */
+        affectedImages: (bookId, opts) => {
+            if (!state.image) throw Object.assign(new Error('orchestration v2 is disabled'), { status: 503, code: 'orch_v2_disabled' });
+            return state.image.affected(o.getPool(), bookId, opts);
         },
         progress: () => state.progress,
         progressHub: () => state.hub || null,

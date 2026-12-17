@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.17-r5",
+  "revision": "2026.12.17-r7",
   "status": "internal",
   "profile": {
     "id": "image/qwen-image-edit",
@@ -11,6 +11,7 @@
     "workflows": [
       "img-qwen-edit-quality",
       "img-qwen-edit-draft",
+      "img-qwen-edit-outfit",
       "img-qwen-image-portrait"
     ],
     "connectors_backend_only": [],
@@ -19,7 +20,7 @@
       "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)",
       "reports/2026-12-11/image-refs-stage0.md, image-refs-stage0-final.md (encoder sha256 on the node, face check calibration)"
     ],
-    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with hero portraits as references; the portraits themselves are drawn by Qwen-Image 2512 (txt2img, portrait prompt v2 — Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). status=internal: hidden from the setup UI until stage 2 ships the canonical workflows. img-qwen-edit-quality / img-qwen-edit-draft are the planned canonical Edit files (ADR §2.2, §8); they do not exist in backend/ai/workflows yet — a workflow there needs a connector (the loader stops the backend otherwise), which is stage-2 work. Hence no 'workflows' section and no baseline_sha256 yet: added together with the files. img-qwen-image-portrait (stage 1, with conn-image-reference) is Qwen-Image 2512 txt2img, not Edit; it was named img-qwen-edit-portrait up to r3.",
+    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with the look references of the heroes (A — full length, A-waist — its crop); A is made by img-qwen-edit-outfit from the pinned portrait, the portrait by Qwen-Image 2512 (txt2img, Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). The four workflows are canonical files of backend/ai/workflows with connectors (stage 2, r7). status=internal: hidden from the setup UI; making it public is a release decision of the owner.",
     "builds_on_profile": "image/qwen-image"
   },
   "hardware": {
@@ -131,6 +132,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
         "evidence": "spikes 1–2: UnetLoaderGGUF / CLIPLoaderGGUF at 6ea2651; mmproj lookup by the encoder's base name (loader.py)"
@@ -166,7 +168,8 @@
       "provenance": {
         "workflows": [
           "img-qwen-edit-quality",
-          "img-qwen-edit-draft"
+          "img-qwen-edit-draft",
+          "img-qwen-edit-outfit"
         ],
         "node_refs": [
           "UnetLoaderGGUF.unet_name"
@@ -238,6 +241,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
         "node_refs": [
@@ -278,6 +282,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
         "node_refs": [
@@ -386,6 +391,7 @@
         "workflows": [
           "img-qwen-edit-quality",
           "img-qwen-edit-draft",
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
         "node_refs": [
@@ -428,6 +434,7 @@
       },
       "provenance": {
         "workflows": [
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
         "node_refs": [
@@ -437,6 +444,47 @@
       "notes": [
         "Face detector of the portrait check (IMAGE_REFERENCES §5.3, Р17): one face, its share of the frame. Runs on the CPU through OpenCV (opencv-python-headless, Apache-2.0, requirements.txt of the node).",
         "Same bytes as the test fixture of the node (comfyui-nodes/animastor-image-ref/tests/fixtures)."
+      ]
+    },
+    {
+      "id": "model:image.facedetection.sface-2021dec",
+      "kind": "model",
+      "name": "face_recognition_sface_2021dec.onnx",
+      "filename": "face_recognition_sface_2021dec.onnx",
+      "target_dir": "models/facedetection",
+      "requirement": "required",
+      "basis": "known_working",
+      "size": "36.9 MiB",
+      "size_bytes_approx": 38696353,
+      "checksum": {
+        "algo": "sha256",
+        "value": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"
+      },
+      "source": {
+        "kind": "huggingface",
+        "repository": "opencv/face_recognition_sface",
+        "file_path": "face_recognition_sface_2021dec.onnx",
+        "revision": "3d7082438a6e4551e840c9b2bb60b71e8da4b524",
+        "gated": false,
+        "verification": "confirmed",
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx"
+      },
+      "license": {
+        "spdx": "Apache-2.0",
+        "holder": "OpenCV Zoo contributors",
+        "evidence": "opencv_zoo models/face_recognition_sface: LICENSE (Apache-2.0) and README «All files in this directory are licensed under Apache 2.0 License»; the LICENSE of opencv/face_recognition_sface at the pinned revision is the same file"
+      },
+      "provenance": {
+        "workflows": [
+          "img-qwen-edit-outfit"
+        ],
+        "node_refs": [
+          "animastor-image-ref SaveImageAnimastorReference.identity_model (cv2.FaceRecognizerSF)"
+        ]
+      },
+      "notes": [
+        "Likeness of the look reference A to its portrait (IMAGE_REFERENCES §3.5, §9.8): it only ranks the two candidates, a low value is not a problem. CPU, OpenCV."
       ]
     },
     {
@@ -450,7 +498,7 @@
         "source": {
           "kind": "github",
           "repository": "https://github.com/Animastor/animastor-worker",
-          "commit": "6f8f118c9ec8d1c8f0e726cba313151648924cda",
+          "commit": "c1a30d63152535148e94730dad5271be27a7e27a",
           "subdirectory": "comfyui-nodes/animastor-image-ref",
           "verification": "confirmed"
         }
@@ -463,15 +511,16 @@
       ],
       "provenance": {
         "workflows": [
+          "img-qwen-edit-outfit",
           "img-qwen-image-portrait"
         ],
-        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.2.0 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §5.3"
+        "evidence": "animastor-worker comfyui-nodes/animastor-image-ref 0.3.1 (MIT); animastor-docs architecture/IMAGE_REFERENCES.md §3.5, §5.3"
       },
       "notes": [
-        "Output node of the portrait workflow: checks the portrait by code (YuNet face detector: exactly one face, its share of the frame, not a black / empty frame) and writes PNG with the check and the suggested verdict in a tEXt chunk 'animastor' (schema animastor.image_ref.v2). No VLM (IMAGE_REFERENCES Р4).",
+        "Output node of the portrait and the look-reference workflows: checks the picture by code (YuNet: exactly one face, its share of the frame, teeth; full_body — the feet inside the frame, SFace likeness to the portrait; not a black / empty frame) and writes PNG with the check and the suggested verdict in a tEXt chunk 'animastor' (schema animastor.image_ref.v2). No VLM (IMAGE_REFERENCES Р4).",
         "requirements.txt: opencv-python-headless==4.11.0.86 (≈50 MB wheel, manylinux_2_17 x86_64; requires only numpy>=1.21.2, so ComfyUI's numpy stays). If the ComfyUI Python already has another OpenCV build, two cv2 packages conflict — check before installing on a node with such custom nodes.",
-        "Model: models/facedetection/face_detection_yunet_2023mar.onnx (dependency above).",
-        "Pinned to the animastor-worker main merge commit 6f8f118 (branch feat/image-refs-stage0, node 0.2.0 = c9f149e).",
+        "Models: models/facedetection/face_detection_yunet_2023mar.onnx, face_recognition_sface_2021dec.onnx (dependencies above).",
+        "0.3.x is REQUIRED by img-qwen-edit-outfit (inputs kind, portrait, identity_model); 0.2.0 runs only img-qwen-image-portrait. 0.3.1: whole shoes close to the lower edge are not feet_cut (0.3.0 rejected good references). Pinned to a commit of feat/image-refs-stage2: the branch is merged into main without squash or rebase, so the commit stays in the history.",
         "Installed from a SUBDIRECTORY of the repository (install.source.subdirectory), like animastor-voice-ref; the installer writes .animastor-source.json."
       ]
     },
@@ -501,6 +550,113 @@
       ]
     }
   ],
+  "workflows": {
+    "policy": "editable-baseline",
+    "baseline_dir": "user/default/workflows/animastor",
+    "note": "OPTIONAL profile workflows (Phase 1.5). They are demo/test copies of the profile's production workflows, NOT a runtime requirement: Animastor sends workflow JSON with each task via the API/GPU Hub (task.params), so generation works without any locally installed copies. Locally installed copies are useful to test the installed ComfyUI in its Web UI (nodes/models present, workflow opens) and as editable starting points for the user's own workflows. They are editable starting points, NOT immutable configuration: the installer downloads them once, never modifies them afterwards, and never overwrites a user-customized copy. A fresh official copy can always be downloaded separately under a distinct name without touching the user's version.",
+    "artifacts": [
+      {
+        "id": "workflow:img-qwen-edit-quality",
+        "name": "Frame by references (quality)",
+        "filename": "img-qwen-edit-quality.json",
+        "requirement": "optional",
+        "basis": "optional",
+        "editable": true,
+        "target_dir": "user/default/workflows/animastor/image",
+        "baseline_sha256": "a7ac01f82d4cf3d01b3b23a127c4c63d7eb7b2d31a61554b19beb0e2b760c7e6",
+        "source": {
+          "kind": "animastor",
+          "repository_path": "backend/ai/workflows/img-qwen-edit-quality.json",
+          "endpoint": "GET {HUB_URL}/workflow/img-qwen-edit-quality",
+          "verification": "confirmed"
+        },
+        "provenance": {
+          "workflows": [
+            "img-qwen-edit-quality"
+          ],
+          "evidence": "backend/ai/workflows/img-qwen-edit-quality.json (production workflow)"
+        },
+        "notes": [
+          "sha256 of the canonical production workflow file in this repository (computed 2026-12-17); a differing hash on the target machine means the user customized it — that is allowed"
+        ]
+      },
+      {
+        "id": "workflow:img-qwen-edit-draft",
+        "name": "Frame by references (draft)",
+        "filename": "img-qwen-edit-draft.json",
+        "requirement": "optional",
+        "basis": "optional",
+        "editable": true,
+        "target_dir": "user/default/workflows/animastor/image",
+        "baseline_sha256": "d9d6da908c9fd1e7adf57034d9d1cc6d4b32e610c4b40951eed3f12b67186533",
+        "source": {
+          "kind": "animastor",
+          "repository_path": "backend/ai/workflows/img-qwen-edit-draft.json",
+          "endpoint": "GET {HUB_URL}/workflow/img-qwen-edit-draft",
+          "verification": "confirmed"
+        },
+        "provenance": {
+          "workflows": [
+            "img-qwen-edit-draft"
+          ],
+          "evidence": "backend/ai/workflows/img-qwen-edit-draft.json (production workflow)"
+        },
+        "notes": [
+          "sha256 of the canonical production workflow file in this repository (computed 2026-12-17); a differing hash on the target machine means the user customized it — that is allowed"
+        ]
+      },
+      {
+        "id": "workflow:img-qwen-edit-outfit",
+        "name": "Look reference A",
+        "filename": "img-qwen-edit-outfit.json",
+        "requirement": "optional",
+        "basis": "optional",
+        "editable": true,
+        "target_dir": "user/default/workflows/animastor/image",
+        "baseline_sha256": "32fa1abac295c0af17cfa511942b166a272ac940bb6c0f069ad3abd2e6e1a592",
+        "source": {
+          "kind": "animastor",
+          "repository_path": "backend/ai/workflows/img-qwen-edit-outfit.json",
+          "endpoint": "GET {HUB_URL}/workflow/img-qwen-edit-outfit",
+          "verification": "confirmed"
+        },
+        "provenance": {
+          "workflows": [
+            "img-qwen-edit-outfit"
+          ],
+          "evidence": "backend/ai/workflows/img-qwen-edit-outfit.json (production workflow)"
+        },
+        "notes": [
+          "sha256 of the canonical production workflow file in this repository (computed 2026-12-17); a differing hash on the target machine means the user customized it — that is allowed"
+        ]
+      },
+      {
+        "id": "workflow:img-qwen-image-portrait",
+        "name": "Hero portrait",
+        "filename": "img-qwen-image-portrait.json",
+        "requirement": "optional",
+        "basis": "optional",
+        "editable": true,
+        "target_dir": "user/default/workflows/animastor/image",
+        "baseline_sha256": "a8f3e18bfc5b3d2bd9e8affc888733ed21a6734465918b624b188a82c6a097a8",
+        "source": {
+          "kind": "animastor",
+          "repository_path": "backend/ai/workflows/img-qwen-image-portrait.json",
+          "endpoint": "GET {HUB_URL}/workflow/img-qwen-image-portrait",
+          "verification": "confirmed"
+        },
+        "provenance": {
+          "workflows": [
+            "img-qwen-image-portrait"
+          ],
+          "evidence": "backend/ai/workflows/img-qwen-image-portrait.json (production workflow)"
+        },
+        "notes": [
+          "sha256 of the canonical production workflow file in this repository (computed 2026-12-17); a differing hash on the target machine means the user customized it — that is allowed"
+        ]
+      }
+    ]
+  },
   "worker_bundle": {
     "basis": "minimum_supported",
     "worker_type": "image",
@@ -605,8 +761,8 @@
     }
   ],
   "disk_budget": {
-    "models_bytes_approx": 37823807347,
-    "note": "≈35.2 GiB of models (12842830432 + 13244758560 + 8098525088 + 253806246 + 849608296 + 1179883224 + 1354162912 + 232589); UNet 2512, encoder, VAE and the Turbo LoRA (portrait, r3) are shared with image/qwen-image, so on a node that already has it the new bytes are Edit UNet + LoRA + mmproj + YuNet = 15046834229 (≈14.0 GiB), plus ≈50 MB for the opencv-python-headless wheel."
+    "models_bytes_approx": 37862503700,
+    "note": "≈35.3 GiB of models (12842830432 + 13244758560 + 8098525088 + 253806246 + 849608296 + 1179883224 + 1354162912 + 232589 + 38696353); UNet 2512, encoder, VAE and the Turbo LoRA (portrait, r3) are shared with image/qwen-image, so on a node that already has it the new bytes are Edit UNet + LoRA + mmproj + YuNet + SFace = 15085530582 (≈14.0 GiB), plus ≈50 MB for the opencv-python-headless wheel."
   },
   "open_questions": [
     "D1: canonical ComfyUI pin — fork c4cfee7 (ComfyUI 0.11.1, known-working for Edit-2511 in both spikes and the stage-0 run)",

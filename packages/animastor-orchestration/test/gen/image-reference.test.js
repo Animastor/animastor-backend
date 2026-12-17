@@ -86,7 +86,7 @@ describe('gen v2 — image_reference (2.2.0)', function () {
             pool: ctx.pool, uploadSecret: SECRET, outputDir: ctx.outputDir,
             ports: { ...makePorts(ctx, {}).ports, planUnits: async () => units },
         });
-        const a = mk([unitOf('base', 'auto-1-1')]);
+        const a = mk([unitOf('base', 'm-1-1')]);   // 2.3.0: only auto-… units are allowed there
         const b = mk([{ chapter_id: 'ch-1', scene_id: 'sc-1', kind: 'iu_image', unit_key: 'u', build_id: 'b', input: {} }]);
         try {
             await assert.rejects(a.createCommand({ ...book, kind: 'regenerate', scope: { level: 'book' }, layers: ['image'] }), (e) => e.code === 'bad_plan');

@@ -13,6 +13,8 @@ const { createReadiness } = require('./readiness');
  * @param {object} o
  * @param {object}   o.book            the book module (loadBook + projections)
  * @param {Function} o.voiceRefs       () → voice references (orchestration v2 host)
+ * @param {object}   [o.imageRefs]    image references of the orchestration v2 host (image_profile=reference)
+ * @param {Function} [o.imageProfile] (bookId) → image profile; default services/layer-config
  * @param {Function} o.getPool         () → pg pool (video planner reads)
  * @param {string|Function} o.outputDir
  * @param {Function} [o.log]
@@ -23,11 +25,13 @@ function createHostReadiness(o) {
     const { createVideoPorts } = require('../orchestration-v2/video-ports');
     const sceneAssetsRepo = require('../storage/postgres/repositories/scene-assets-repo');
     const quiet = () => {};
-    const imagePorts = createImagePorts({ log: quiet, deps: { book: o.book } });
+    const imageProfile = o.imageProfile || ((bookId) => require('./layer-config').getImageProfile(bookId));
+    const imagePorts = createImagePorts({ log: quiet, deps: { book: o.book, imageRefs: o.imageRefs || null, imageProfile } });
     return createReadiness({
         book: o.book,
         audioPorts: createAudioPorts({ log: quiet, deps: { book: o.book, voiceRefs: o.voiceRefs } }),
         imagePorts,
+        imageProfile,
         videoPorts: createVideoPorts({ log: quiet, deps: { book: o.book, imagePorts } }),
         loadAssets: (bookId, buildId) => sceneAssetsRepo.listLayerAssetsOfBuild(bookId, buildId),
         db: () => o.getPool(),

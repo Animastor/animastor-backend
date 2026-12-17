@@ -419,6 +419,10 @@ module.exports = function (app, redis, deps) {
             // The look and every chapter / scene reference to it go in ONE save:
             // the bundle writer writes the hero file through the character store.
             looks.splice(idx, 1);
+            if (hero.outfit_refs) {                                    // its look reference A goes too (the file stays)
+                delete hero.outfit_refs[lookId];
+                if (Object.keys(hero.outfit_refs).length === 0) delete hero.outfit_refs;
+            }
             if (looks.length === 0) delete hero.looks;
             const unassigned = api.unassignLook(book, heroId, lookId);
             editorModel.commit(book);

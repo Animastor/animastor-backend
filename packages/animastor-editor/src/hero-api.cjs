@@ -75,6 +75,9 @@ function stripComputed(hero) {
     if (Array.isArray(out.looks)) {
         for (const look of out.looks) if (isPlainObject(look)) stripRefComputed(look.image_ref);
     }
+    if (isPlainObject(out.outfit_refs)) {
+        for (const ref of Object.values(out.outfit_refs)) stripRefComputed(ref);
+    }
     return out;
 }
 
@@ -103,7 +106,9 @@ function imageRefState(buildDir, ref, heroId, appearance) {
  * outdated, 0.10.0). Since 0.11.0 every portrait (`image_refs[]` of kind portrait,
  * `looks[].image_ref`) also has `freshness` (fresh | stale | user_uploaded) and `warning`
  * (reference_passport_changed | null), the voice — `reference_freshness` and
- * `reference_warning` (IMAGE_REFERENCES.md §7.1). `buildDir` = <output>/<build_id>, null
+ * `reference_warning` (IMAGE_REFERENCES.md §7.1). Since 0.15.0 `outfit_refs[look]` (the look reference A, §3.5) has the
+ * same three fields; it is stale after an edit of the appearance or clothes and after another
+ * portrait is pinned. `buildDir` = <output>/<build_id>, null
  * when unknown (then every file state is `missing`).
  */
 function enrichHero(hero, buildDir) {
@@ -142,6 +147,15 @@ function enrichHero(hero, buildDir) {
     if (Array.isArray(out.looks)) {
         for (const look of out.looks) {
             if (isPlainObject(look) && isPlainObject(look.image_ref)) enrichPortrait(look.image_ref, look.id);
+        }
+    }
+    if (isPlainObject(out.outfit_refs)) {
+        for (const [lookId, ref] of Object.entries(out.outfit_refs)) {
+            if (!isPlainObject(ref)) continue;
+            const f = imageRefsPort.outfitRefFreshness(buildDir, stored, lookId);
+            ref.state = imageRefsPort.outfitRefState(buildDir, stored, lookId);
+            ref.freshness = f.state;
+            ref.warning = f.warning;
         }
     }
     return out;

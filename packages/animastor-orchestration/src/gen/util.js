@@ -111,6 +111,26 @@ async function lockVoices(client, bookId, voiceIds) {
     }
 }
 
+/**
+ * 2.3.0 — auto image reference (IMAGE_REFERENCES.md §5, stage 2): an image command whose
+ * frames lack a reference plans image_reference units `auto-…` itself; the finished auto job
+ * re-plans the images of the commands waiting for it. Same locking as a voice: one
+ * transaction at a time per (hero.look) = scene_id of the job.
+ */
+function isAutoImageRefUnit(u) {
+    return !!u && u.kind === 'image_reference' && typeof u.unit_key === 'string' && u.unit_key.startsWith(AUTO_VOICE_PREFIX);
+}
+async function lockImageRefs(client, bookId, keys) {
+    for (const k of [...new Set(keys)].sort()) {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`animastor:gen-v2:image-ref:${JSON.stringify([bookId, k])}`]);
+    }
+}
+/** The lock of the auto reference job `u` (a voice or an image reference); other jobs take none. */
+async function lockAutoRefOf(client, bookId, u) {
+    if (isAutoVoiceUnit(u)) await lockVoices(client, bookId, [u.scene_id]);
+    else if (isAutoImageRefUnit(u)) await lockImageRefs(client, bookId, [u.scene_id]);
+}
+
 /** Kinds that are not scene assets (acceptance skips scene_assets). */
 const NON_SCENE_KINDS = Object.freeze(['voice_reference', 'image_reference']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
@@ -176,6 +196,9 @@ module.exports = {
     isAutoVoiceUnit,
     voiceLockKey,
     lockVoices,
+    isAutoImageRefUnit,
+    lockImageRefs,
+    lockAutoRefOf,
     LAYERS,
     WORKER_TYPES,
     LIVE,

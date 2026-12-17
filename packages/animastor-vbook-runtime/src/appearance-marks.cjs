@@ -163,7 +163,32 @@ function cleanLook(look) {
     };
 }
 
+// ── asymmetric marks: «проверьте приметы» (IMAGE_REFERENCES.md Р25) ──────
+const MARK_NOUN = /\b(?:moles?|birthmarks?|beauty\s+(?:mark|spot)s?|scars?|scarred|tattoos?|eye\s?patch(?:es)?|burn\s+marks?|port-wine\s+stains?|heterochromia|notch(?:ed)?|piercings?|limp)\b/iu;
+const ONE_SIDED = /\b(?:left|right)\b(?!\s+(?:amount|age|size))|\b(?:one|missing)\s+(?:eye|eyebrow|ear|cheek|tooth|arm|hand)\b|\bone[-\s]eyed\b/iu;
+const HERO_SIDE = /\b(?:his|her|their|its)\s+(left|right)\b/iu;
+
+/**
+ * The marks of an appearance a picture may put on the wrong side: a mole, a scar, a tattoo …, or
+ * anything said to be on the left / right. The face check does not see them — a person compares
+ * the portrait with the text.
+ * @returns {{text:string, side:'left'|'right'|null, side_clear:boolean}[]} text — the fragment;
+ *          side_clear — the side is told from the hero («her left cheek», not «the left cheek»)
+ */
+function asymmetricMarks(appearance) {
+    return String(appearance == null ? '' : appearance)
+        .split(/[,.;]+|\s+(?:and|with)\s+(?=(?:an?|the|one)\b)/iu)
+        .map((s) => s.trim().replace(/^(?:and|with)\s+/iu, ''))
+        .filter((s) => MARK_NOUN.test(s) || ONE_SIDED.test(s))
+        .map((text) => {
+            const own = HERO_SIDE.exec(text);
+            const any = own || /\b(left|right)\b/iu.exec(text);
+            return { text, side: any ? any[1].toLowerCase() : null, side_clear: !!own };
+        });
+}
+
 module.exports = {
+    asymmetricMarks,
     MARK_RULES_VERSION,
     RULES,
     cleanAppearanceMarks,

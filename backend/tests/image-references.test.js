@@ -345,7 +345,8 @@ describe('image references — the service (content folder, no PG)', () => {
         expect(wf['1012'].inputs.filename_prefix).to.equal('image_refs/yura/beard.m-1-1');
         expect(wf['120'].inputs.seed).to.equal(u.input.seed);
         expect(u.input.seed).to.be.within(0, 2 ** 48 - 1);
-        expect(u.input.series).to.deep.equal({ series: 1, n: 1, appearance_sha256: port.appearanceSha256(heroFile().looks[0].fields.appearance), origin: 'manual' });
+        const src = port.appearanceSha256(heroFile().looks[0].fields.appearance);
+        expect(u.input.series).to.deep.equal({ series: 1, n: 1, kind: 'portrait', appearance_sha256: src, source_sha256: src, origin: 'manual' });
         expect(svc.readCandidate(buildId, 'yura', 'beard', 'm-1-1')).to.include({ status: 'pending', source: 'generated', model: ir.PORTRAIT_MODEL });
     });
 
@@ -362,15 +363,15 @@ describe('image references — the service (content folder, no PG)', () => {
         expect(noMeta.meta.warnings).to.include('no_node_meta');
     });
 
-    it('(Р14) the series: the 2nd candidate only when the 1st is not approved; never a 3rd', async () => {
+    it('(Р14, решение 17.12) the series: always two candidates, also after an approved 1st; never a 3rd', async () => {
         await made('base', 1, nodeMeta(0.22));                     // review → the series goes on
         const { u } = await made('base', 2, nodeMeta(0.5));
         expect(u.unit_key).to.equal('m-1-2');
         expect(await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'base' }, provider(), { afterRef: 'yura.base', afterUnit: 'm-1-2' })).to.deep.equal([]);
         svc.deleteCandidate(book, 'yura', 'base', 'm-1-2');
         svc.deleteCandidate(book, 'yura', 'base', 'm-1-1');
-        await made('base', 1, nodeMeta(0.45));                     // approved → the series ends
-        expect(await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'base' }, provider(), { afterRef: 'yura.base', afterUnit: 'm-1-1' })).to.deep.equal([]);
+        await made('base', 1, nodeMeta(0.45));                     // approved → the 2nd all the same
+        expect((await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'base' }, provider(), { afterRef: 'yura.base', afterUnit: 'm-1-1' })).map((x) => x.unit_key)).to.deep.equal(['m-1-2']);
         // another look's stage is not this one
         expect(await svc.planUnits(book, 'b1', { character_id: 'yura', look: 'base' }, provider(), { afterRef: 'yura.beard', afterUnit: 'm-1-1' })).to.deep.equal([]);
     });
@@ -691,14 +692,17 @@ describe('image references — routes and the manual series over HTTP (orchestra
         expect(sha(f.buf)).to.equal(l.body.candidates[1].sha256);
     });
 
-    it('an approved first candidate ends the series; a repeated click joins; the second series; the third in 24 h → 409', async () => {
+    it('two candidates after an approved first one too; a repeated click joins; the second series; the third in 24 h → 409', async () => {
         const r = await series('base', 'same-click');
         expect((await series('base', 'same-click')).body).to.include({ existing: true, command_id: r.body.command_id });
         const busy = await series('base');
         expect(busy.status).to.equal(409);
         expect(busy.body.error).to.equal('image_reference_pending');
         const t = (await claim()).body.task;
-        expect((await put(t, picture(5, 96, 128, nodeMeta(0.5)))).body.stage_jobs_created).to.equal(0);
+        expect((await put(t, picture(5, 96, 128, nodeMeta(0.5)))).body.stage_jobs_created).to.equal(1);
+        const second = (await claim()).body.task;
+        expect(second.unit_key).to.equal('m-1-2');
+        expect((await put(second, picture(6, 96, 128, nodeMeta(0.5)))).body.stage_jobs_created).to.equal(0);
         expect((await claim()).body.task).to.equal(null);
         const s2 = await series('base');
         expect(s2.status).to.equal(200);
@@ -706,6 +710,7 @@ describe('image references — routes and the manual series over HTTP (orchestra
         const t2 = (await claim()).body.task;
         expect(t2.unit_key).to.equal('m-2-1');
         await put(t2, picture(7, 96, 128, nodeMeta(0.5)));
+        await put((await claim()).body.task, picture(8, 96, 128, nodeMeta(0.5)));
         const s3 = await series('base');
         expect(s3.status).to.equal(409);
         expect(s3.body).to.include({ error: 'image_reference_series_exhausted', series_per_day: 2 });

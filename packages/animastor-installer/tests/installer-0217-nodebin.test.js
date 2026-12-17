@@ -281,8 +281,8 @@ describe('installer 0.2.17 hotfix — nodeBin', () => {
     });
 
     describe('0.2.17 N4 version', () => {
-        it('N4a: the version is 0.2.18', () => {
-            assert.strictEqual(pkg.version, '0.2.18');
+        it('N4a: the version is 0.2.20', () => {
+            assert.strictEqual(pkg.version, '0.2.20');
         });
     });
 });

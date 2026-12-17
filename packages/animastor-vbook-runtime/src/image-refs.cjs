@@ -8,6 +8,9 @@
 //   looks[].image_ref  — the portrait of a look (same object shape)
 // A reference object: { file, sha256, kind?, source?, model?, seed?, locked?, note?,
 //                       origin?, auto_verdict?, appearance_sha256? }.
+//   outfit_refs{look_id: ref} — the look reference A (§3.5, 0.13.0): the hero from head to toe in the
+//                        clothes of the look, one per look incl. "base"; kind "full_body"; also
+//                        outfit_sha256, portrait_sha256, waist {file, sha256} (the crop A-waist)
 //   origin "auto"        — pinned by the backend itself (stage 3); a person's pin has none
 //   auto_verdict         — the verdict it was auto-pinned with: approved | review
 //   appearance_sha256    — sha256 of the normalised `appearance` the portrait was drawn
@@ -26,7 +29,7 @@ const crypto = require('crypto');
 const { isValidHeroId } = require('./heroes.cjs');
 const { IMAGE_REF_FILE_RE } = require('./character-validator.cjs');
 const { joinInside, assertInside } = require('./safe-paths');
-const { referenceFreshness, readSidecar } = require('./reference-freshness.cjs');
+const { referenceFreshness, readSidecar, PASSPORT_CHANGED } = require('./reference-freshness.cjs');
 
 const BASE_LOOK_ID = 'base';
 const IMAGE_REF_KINDS = Object.freeze(['portrait', 'full_body', 'other']);
@@ -36,7 +39,12 @@ const IMAGE_REF_AUTO_VERDICTS = Object.freeze(['approved', 'review']);
 const IMAGE_REF_STATES = Object.freeze(['ok', 'missing', 'mismatch', 'outdated']);
 const SHA256_RE = /^[0-9a-f]{64}$/;
 /** what follows the appearance in the portrait prompt (§3.1) — also cut off to get the appearance back */
-const PORTRAIT_SUFFIX = 'close-up portrait, head and shoulders, face fills the frame, neutral grey background, soft even light';
+const PORTRAIT_SUFFIX = 'tight close-up portrait, the face fills most of the frame, neutral calm expression, closed mouth, '
+    + 'shoulders covered by a plain dark crew-neck top, neutral grey background, soft even light';
+/** suffixes of earlier prompts (Р20): portraits without appearance_sha256 still carry them in the candidate metadata */
+const OLD_PORTRAIT_SUFFIXES = Object.freeze([
+    'close-up portrait, head and shoulders, face fills the frame, neutral grey background, soft even light',
+]);
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -130,6 +138,13 @@ function imageRefProblem(ref, heroId) {
     if (opt('appearance_sha256') && (typeof ref.appearance_sha256 !== 'string' || !SHA256_RE.test(ref.appearance_sha256))) {
         return 'image_ref.appearance_sha256 must be 64 lowercase hex';
     }
+    for (const k of ['outfit_sha256', 'portrait_sha256']) {
+        if (opt(k) && (typeof ref[k] !== 'string' || !SHA256_RE.test(ref[k]))) return `image_ref.${k} must be 64 lowercase hex`;
+    }
+    if (opt('waist')) {
+        const p = isPlainObject(ref.waist) ? imageRefProblem({ file: ref.waist.file, sha256: ref.waist.sha256 }, refDir(ref)) : 'must be an object';
+        if (p) return `image_ref.waist: ${p}`;
+    }
     return null;
 }
 
@@ -154,6 +169,10 @@ function normaliseImageRef(ref, heroId) {
         if (IMAGE_REF_AUTO_VERDICTS.includes(ref.auto_verdict)) out.auto_verdict = ref.auto_verdict;
     }
     if (typeof ref.appearance_sha256 === 'string' && SHA256_RE.test(ref.appearance_sha256)) out.appearance_sha256 = ref.appearance_sha256;
+    if (ref.kind === 'full_body') {
+        for (const k of ['outfit_sha256', 'portrait_sha256']) if (typeof ref[k] === 'string' && SHA256_RE.test(ref[k])) out[k] = ref[k];
+        if (isPlainObject(ref.waist)) out.waist = { file: ref.waist.file, sha256: ref.waist.sha256 };
+    }
     return out;
 }
 
@@ -278,9 +297,9 @@ function imageRefSourceSha(buildDir, ref, heroId) {
     try { meta = readSidecar(resolveImageRefFile(buildDir, ref, heroId), ref.sha256); } catch (_) { return null; }
     if (!meta) return null;
     if (typeof meta.appearance_sha256 === 'string' && SHA256_RE.test(meta.appearance_sha256)) return meta.appearance_sha256;
-    const tail = `, ${PORTRAIT_SUFFIX}`;
     const prompt = str(meta.prompt);
-    return prompt.endsWith(tail) ? appearanceSha256(prompt.slice(0, -tail.length)) : null;
+    const tail = [PORTRAIT_SUFFIX, ...OLD_PORTRAIT_SUFFIXES].map((s) => `, ${s}`).find((t) => prompt.endsWith(t));
+    return tail ? appearanceSha256(prompt.slice(0, -tail.length)) : null;
 }
 
 /**
@@ -332,7 +351,96 @@ function imageRefState(buildDir, ref, heroId, opts = {}) {
     return 'ok';
 }
 
+// ── the look reference A (§3.5, Р21) ─────────────────────────────────────
+/**
+ * What the look reference of a look is made from, without a scene (no look_patch): the appearance
+ * and the clothes of the look (an empty field inherits the base one). Every look has its own A, a
+ * look that only changes the clothes too (Р10 is about the portrait).
+ * @returns {null|{look_id:string, appearance:string, clothes:string, outfit_sha256:string|null}}
+ *          null: no passport or no such look; outfit_sha256 null: the appearance is empty
+ */
+function outfitOf(hero, lookId = BASE_LOOK_ID) {
+    const a = lookAppearance(hero, lookId);
+    if (!a) return null;
+    const look = a.look_id === BASE_LOOK_ID ? null : findLook(hero, a.look_id);
+    const own = look && isPlainObject(look.fields) ? normaliseAppearance(look.fields.clothes) : '';
+    const clothes = own || normaliseAppearance(hero.passport.clothes);
+    const sha = a.appearance
+        ? crypto.createHash('sha256').update(`${a.appearance}\n${clothes}`, 'utf8').digest('hex') : null;
+    return { look_id: a.look_id, appearance: a.appearance, clothes, outfit_sha256: sha };
+}
+
+/** The stored A of a look, or null. */
+function getOutfitRef(hero, lookId = BASE_LOOK_ID) {
+    const map = isPlainObject(hero) && isPlainObject(hero.outfit_refs) ? hero.outfit_refs : null;
+    const id = lookId || BASE_LOOK_ID;
+    return map && Object.prototype.hasOwnProperty.call(map, id) && isPlainObject(map[id]) ? map[id] : null;
+}
+
+/**
+ * Pin (or clear with null) the A of a look. Mutates the hero.
+ * @throws {Error} code 'look_not_found' | 'bad_reference'
+ */
+function setOutfitRef(hero, lookId, ref) {
+    if (!isPlainObject(hero)) throw Object.assign(new Error('hero required'), { code: 'bad_reference' });
+    const id = lookId || BASE_LOOK_ID;
+    if (id !== BASE_LOOK_ID && !findLook(hero, id)) throw Object.assign(new Error(`look ${id} not found`), { code: 'look_not_found' });
+    const map = isPlainObject(hero.outfit_refs) ? hero.outfit_refs : {};
+    let stored = null;
+    if (ref === null) {
+        delete map[id];
+    } else {
+        const full = { ...ref, kind: 'full_body' };
+        const problem = imageRefProblem(full, hero.id);
+        if (problem) throw Object.assign(new Error(problem), { code: 'bad_reference' });
+        stored = normaliseImageRef(full, hero.id);
+        map[id] = stored;
+    }
+    if (Object.keys(map).length) hero.outfit_refs = map; else delete hero.outfit_refs;
+    return stored;
+}
+
+/**
+ * fresh | stale of the A of a look (§7.1): stale when the appearance or the clothes of the look
+ * changed, or the portrait generation uses now is not the one A was made from (none — stale too).
+ * A without the two hashes is not trusted: stale.
+ * @returns {null|{state:'fresh'|'stale', warning:string|null, reasons:string[]}} null — no A;
+ *          reasons: outfit_changed | portrait_changed
+ */
+function outfitRefFreshness(buildDir, hero, lookId = BASE_LOOK_ID) {
+    const ref = getOutfitRef(hero, lookId);
+    if (!ref) return null;
+    const o = outfitOf(hero, lookId);
+    const portrait = usableLookImageRef(buildDir, hero, lookId);
+    const reasons = [];
+    if (!o || !o.outfit_sha256 || ref.outfit_sha256 !== o.outfit_sha256) reasons.push('outfit_changed');
+    if (!portrait || ref.portrait_sha256 !== portrait.ref.sha256) reasons.push('portrait_changed');
+    return { state: reasons.length ? 'stale' : 'fresh', warning: reasons.length ? PASSPORT_CHANGED : null, reasons };
+}
+
+/** The A generation may use for a look (a stale one does not exist), or null. Files are not checked. */
+function usableOutfitRef(buildDir, hero, lookId = BASE_LOOK_ID) {
+    const f = outfitRefFreshness(buildDir, hero, lookId);
+    return f && f.state === 'fresh' ? getOutfitRef(hero, lookId) : null;
+}
+
+/** ok | missing | mismatch | outdated of the stored A of a look (null — no A). File problems win. */
+function outfitRefState(buildDir, hero, lookId = BASE_LOOK_ID) {
+    const ref = getOutfitRef(hero, lookId);
+    if (!ref) return null;
+    const fileState = imageRefFileState(buildDir, ref, hero.id);
+    if (fileState !== 'ok') return fileState;
+    return outfitRefFreshness(buildDir, hero, lookId).state === 'stale' ? 'outdated' : 'ok';
+}
+
 module.exports = {
+    OLD_PORTRAIT_SUFFIXES,
+    outfitOf,
+    getOutfitRef,
+    setOutfitRef,
+    outfitRefFreshness,
+    usableOutfitRef,
+    outfitRefState,
     BASE_LOOK_ID,
     IMAGE_REF_KINDS,
     IMAGE_REF_SOURCES,

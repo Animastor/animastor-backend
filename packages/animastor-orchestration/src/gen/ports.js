@@ -38,8 +38,15 @@
 //                                     in the claimed task as input_files [{name, sha256, bytes}]
 //   scopeScenes(book, scope, layer) → [{chapter_id, scene_id}] (2.1.1) the scenes of a scope that
 //                                     need the layer (audio: scenes with speech) — read by the sweeper
-//                                     when an audio command finishes (skipped_voice_wait_lost net)
+//                                     when an audio command finishes (skipped_voice_wait_lost net);
+//                                     2.3.0 also 'image': scenes whose frames may wait for an image
+//                                     reference (skipped_image_reference_wait_lost net; [] = no check)
+//   onJobFailed(job, {db})         → called inside the transaction of a FINAL failure (2.3.0), before its
+//                                     stage transition; an error is logged and undone (SAVEPOINT)
 //
+// 2.3.0 ctx also carries force (boolean) and layers (the layers of the command); after an auto
+//   image reference: afterRef ('hero.look'), afterUnit (its unit_key). Image units may carry
+//   input.asset_meta (object) — copied into scene_assets.metadata.gen_parts[unit_key].
 // 1.3.0 planUnits(book, scope, layer, ctx): ctx = {db} — the command / acceptance transaction
 //   client (read-only use). For layer 'video' the result may be {units, waits, skipped}:
 //     waits   [{chapter_id, scene_id}] — the scene waits for live images / audio: the command
@@ -56,7 +63,7 @@ const REQUIRED = Object.freeze([
     'planUnits', 'buildPayload', 'artifactPath', 'validateResult',
     'runLocal', 'laneFor', 'timeoutFor', 'retryPolicy',
 ]);
-const OPTIONAL = Object.freeze(['maxAttemptsFor', 'isLayerEnabled', 'onArtifactPlaced', 'inputFiles', 'scopeScenes']);
+const OPTIONAL = Object.freeze(['maxAttemptsFor', 'isLayerEnabled', 'onArtifactPlaced', 'inputFiles', 'scopeScenes', 'onJobFailed']);
 
 // ── default retry policy: gpu-retry-policy.cjs:50–53 ─────────────────────
 const RETRY_POLICY = Object.freeze({

@@ -57,6 +57,9 @@ module.exports = function(app, redis, deps) {
                 analysis_parallelism: cfg.analysis_parallelism,
                 // VBOOK_FORMAT_V4 §4b — read by the analysis, default true
                 imagined_passports: cfg.imagined_passports,
+                // IMAGE_REFERENCES.md §2 — how frames are drawn: passport | reference (quality | draft)
+                image_profile: cfg.image_profile,
+                image_reference_mode: cfg.image_reference_mode,
             });
         } catch (err) {
             console.error('[LAYER-CONFIG] GET error:', err.message);
@@ -67,11 +70,12 @@ module.exports = function(app, redis, deps) {
     app.put('/api/v1/book/:bookId/layer-config', async (req, res) => {
         try {
             const { bookId } = req.params;
-            const { audio_enabled, image_enabled, video_enabled, chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes, analysis_mode, analysis_parallelism, imagined_passports } = req.body || {};
+            const { audio_enabled, image_enabled, video_enabled, chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes, analysis_mode, analysis_parallelism, imagined_passports, image_profile, image_reference_mode } = req.body || {};
             const cfg = await layerConfig.set(bookId, {
                 audio_enabled, image_enabled, video_enabled,
                 chunk_size, audio_timeout_minutes, image_timeout_minutes, video_timeout_minutes,
                 analysis_mode, analysis_parallelism, imagined_passports,
+                image_profile, image_reference_mode,
             });
             log(`[LAYER-CONFIG] book=${bookId} → a=${cfg.audio_enabled} i=${cfg.image_enabled} v=${cfg.video_enabled} cs=${cfg.chunk_size} ato=${cfg.audio_timeout_minutes} ito=${cfg.image_timeout_minutes} vto=${cfg.video_timeout_minutes} am=${cfg.analysis_mode} ap=${cfg.analysis_parallelism}`);
 
@@ -81,6 +85,15 @@ module.exports = function(app, redis, deps) {
             const off = ['audio', 'image', 'video'].filter((stage) =>
                 (req.body || {})[`${stage}_enabled`] === false && cfg[`${stage}_enabled`] === false);
             const cancelledStages = await requireOrchV2().onLayersDisabled(bookId, off);
+
+            // §2.3: a switch starts nothing; the answer says how many ready frames and videos are out of
+            // date now — the client offers «Перегенерировать N». Unknown (v2 off) → null, the write stands.
+            let affected = null;
+            if (image_profile !== undefined || image_reference_mode !== undefined) {
+                try { affected = (await requireOrchV2().affectedImages(bookId)).affected_count; } catch (err) {
+                    log(`[LAYER-CONFIG] book=${bookId}: affected frames not counted (${err.message})`);
+                }
+            }
 
             res.json({
                 book_id: bookId,
@@ -94,11 +107,16 @@ module.exports = function(app, redis, deps) {
                 analysis_mode: cfg.analysis_mode,
                 analysis_parallelism: cfg.analysis_parallelism,
                 imagined_passports: cfg.imagined_passports,
+                image_profile: cfg.image_profile,
+                image_reference_mode: cfg.image_reference_mode,
+                ...(image_profile !== undefined || image_reference_mode !== undefined ? { affected_count: affected } : {}),
                 cancelled_stages: cancelledStages,
             });
         } catch (err) {
             // VBook 5 step 4c: PG is the only store — a book without a books row cannot keep a config
             if (err && err.code === 'book_not_registered') return res.status(409).json({ error: 'book_not_registered', message: err.message });
+            // unknown image profile / mode → 400; images being generated → 409 image_profile_busy
+            if (err && (err.code === 'invalid_image_profile' || err.code === 'image_profile_busy')) return res.status(err.status).json({ ...err.details, error: err.code, code: err.code, message: err.message });
             console.error('[LAYER-CONFIG] PUT error:', err.message);
             res.status(500).json({ error: err.message });
         }

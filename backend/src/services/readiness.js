@@ -65,6 +65,7 @@ function result(state, extra = {}) {
  * @param {Function} [o.pageHold]  (page) → seconds (book-timeline.pageHoldSeconds)
  * @param {Function} [o.estimate]  (bookId, ch, sc) → Promise<seconds> (text estimate: storyboard
  *                                 timings and the player's preview length — services/text-duration)
+ * @param {Function} [o.imageProfile] (bookId) → Promise<{image_profile, image_reference_mode}> (absent: passport)
  * @param {Function} [o.log]
  */
 function createReadiness(o) {
@@ -90,6 +91,11 @@ function createReadiness(o) {
             // no PG → nothing is accepted → nothing is ready (never a false READY)
             log(`[READINESS] ${bookId}: scene_assets unreadable (${err.message}) — nothing ready`);
             rows = [];
+        }
+        // IMAGE_REFERENCES.md §2: the image profile of the book decides the current hash of its frames
+        let imageProfile;
+        if (typeof o.imageProfile === 'function') {
+            try { imageProfile = await o.imageProfile(bookId); } catch (err) { log(`[READINESS] ${bookId}: image profile unreadable (${err.message})`); }
         }
         const key = (c, s, l) => `${c}\u0000${s}\u0000${l}`;
         const rowOf = new Map(rows.map((r) => [key(r.chapter_id, r.scene_id, r.asset_type), r]));
@@ -131,7 +137,7 @@ function createReadiness(o) {
 
         function imageOf(entry, ch, sc) {
             let units = [];
-            try { units = o.imagePorts._sceneUnits(loaded, entry, buildId); } catch (_) { units = []; }
+            try { units = o.imagePorts._sceneUnits(loaded, entry, buildId, imageProfile); } catch (_) { units = []; }
             if (!units.length) return result('none', { reason: 'no_image_units' });
             const row = rowOf.get(key(ch, sc, 'image'));
             const parts = row && row.metadata && row.metadata.gen_parts && typeof row.metadata.gen_parts === 'object'
@@ -190,7 +196,7 @@ function createReadiness(o) {
                 let why = 'hash_unavailable';
                 if (o.videoPorts && typeof o.videoPorts._planScene === 'function' && typeof o.db === 'function') {
                     try {
-                        const plan = await o.videoPorts._planScene(o.db(), bookId, loaded, entry, buildId);
+                        const plan = await o.videoPorts._planScene(o.db(), bookId, loaded, entry, buildId, { profile: imageProfile });
                         if (plan && plan.groups && plan.groups.length) current = plan.groups[0].scene_hash;
                         else why = plan && plan.skip ? plan.skip : (plan && plan.wait ? 'inputs_in_work' : why);
                     } catch (err) { why = 'hash_unavailable'; }

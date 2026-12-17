@@ -203,3 +203,21 @@ describe('appearance marks cleanup', () => {
         expect(clean(undefined).appearance).to.equal('');
     });
 });
+
+describe('asymmetricMarks — «проверьте приметы» (0.13.0, IMAGE_REFERENCES Р25)', () => {
+    const { asymmetricMarks } = require('../src/appearance-marks.cjs');
+    const { expect } = require('chai');
+    it('finds moles, scars and anything on one side; tells whether the side is the hero\'s own', () => {
+        expect(asymmetricMarks('Young woman, oval face, small dark mole on the left cheek, grey eyes'))
+            .to.deep.equal([{ text: 'small dark mole on the left cheek', side: 'left', side_clear: false }]);
+        expect(asymmetricMarks('Man with a thin scar on his right temple and a short beard.'))
+            .to.deep.equal([{ text: 'a thin scar on his right temple', side: 'right', side_clear: true }]);
+        expect(asymmetricMarks('tattoo of an anchor; one-eyed').map((m) => m.side)).to.deep.equal([null, null]);
+        expect(asymmetricMarks('hair parted on the left side')).to.have.length(1);
+    });
+    it('is silent about symmetric faces', () => {
+        expect(asymmetricMarks('Slim adult man with a narrow face, high forehead, freckles, scarce hair, bright eyes')).to.deep.equal([]);
+        expect(asymmetricMarks('')).to.deep.equal([]);
+        expect(asymmetricMarks(null)).to.deep.equal([]);
+    });
+});

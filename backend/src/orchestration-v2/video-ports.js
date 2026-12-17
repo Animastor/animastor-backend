@@ -110,7 +110,7 @@ function createVideoPorts(opts = {}) {
      * Decide one scene: {groups:[unit…]} | {wait:true} | {skip:'skipped_*'}.
      * Read-only on db (the caller's transaction).
      */
-    async function planScene(db, bookId, loadedBook, sceneData, buildId) {
+    async function planScene(db, bookId, loadedBook, sceneData, buildId, opts = {}) {
         const ch = sceneData.chapter_id;
         const sc = sceneData.scene_id;
         const units = videoUnits(sceneData);
@@ -153,7 +153,9 @@ function createVideoPorts(opts = {}) {
         }
 
         // images: clean / dirty / missing / in work (current workflow hash from image-ports)
-        const current = new Map(d.imagePorts._sceneUnits(loadedBook, sceneData, buildId).map((u) => [u.unit_key, u.input.part_hash]));
+        const profile = opts.profile || (d.imagePorts.imageProfile ? await d.imagePorts.imageProfile(bookId) : undefined);
+        const frames = d.imagePorts._sceneUnits(loadedBook, sceneData, buildId, profile);
+        const current = new Map(frames.map((u) => [u.unit_key, u.input.part_hash]));
         let missing = 0; let dirty = 0; let inWork = 0;
         for (const u of needed) {
             const id = String(u.id);
@@ -164,6 +166,11 @@ function createVideoPorts(opts = {}) {
         }
         // reasons in the order of resources: audio → images → video (§13 п.11)
         if (!audioLive && !audioReady) return { skip: 'skipped_needs_audio', why: audio ? `audio ${audio.status}` : 'no audio' };
+        // IMAGE_REFERENCES.md §5: the frames wait for a reference being made; this command draws them after it
+        if ((missing || dirty) && Array.isArray(opts.layers) && opts.layers.includes('image')
+            && d.imagePorts.referencesInWork && await d.imagePorts.referencesInWork(db, bookId, loadedBook, frames)) {
+            return { wait: true, why: 'image references in work' };
+        }
         if (missing) return { skip: 'skipped_needs_image', why: `${missing} IU without a v2 picture` };
         if (dirty) return { skip: 'skipped_image_dirty', why: `${dirty} IU changed after its picture` };
         if (audioLive || inWork) return { wait: true, why: `${audioLive ? 'audio' : ''}${audioLive && inWork ? ' + ' : ''}${inWork ? `${inWork} IU` : ''} in work` };
@@ -214,11 +221,13 @@ function createVideoPorts(opts = {}) {
         const loadedBook = d.book.loadBook(bookRef.bookId);
         if (!loadedBook) throw Object.assign(new Error(`book ${bookRef.bookId} not found`), { status: 404 });
         const buildId = loadedBook.manifest?.build_id || 'default';
+        const profile = d.imagePorts.imageProfile ? await d.imagePorts.imageProfile(bookRef.bookId) : undefined;
+        const layers = ctx && ctx.layers;
         const out = { units: [], waits: [], skipped: [] };
         const notes = [];
         for (const s of d.book.collectScenes(loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
-            const r = await planScene(db, bookRef.bookId, loadedBook, s, buildId);
+            const r = await planScene(db, bookRef.bookId, loadedBook, s, buildId, { profile, layers });
             const at = { chapter_id: s.chapter_id, scene_id: s.scene_id };
             if (r.groups) { out.units.push(...r.groups); notes.push(`${s.scene_id}: ${r.groups.length} group(s)`); }
             else if (r.wait) { out.waits.push(at); notes.push(`${s.scene_id}: wait (${r.why})`); }

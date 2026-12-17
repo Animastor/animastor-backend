@@ -47,6 +47,23 @@ function voicesPreparing(c, bookData) {
 }
 
 /**
+ * [{hero_id, look, name, status}] — auto image references a command is making or waiting for
+ * (IMAGE_REFERENCES.md §5): the portrait of a look, then its full-length reference.
+ */
+function imageRefsPreparing(c, bookData) {
+    if (c.kind === 'image_reference') return [];
+    const out = [];
+    for (const s of c.scenes) {
+        if (s.chapter_id !== IMAGE_REFS_CHAPTER || !((s.queued || 0) + (s.running || 0))) continue;
+        const [heroId, look] = String(s.scene_id).split('.');
+        if (out.some((v) => v.hero_id === heroId && v.look === look)) continue;
+        const hero = bookData && Array.isArray(bookData.heroes) ? bookData.heroes.find((h) => h && h.id === heroId) : null;
+        out.push({ hero_id: heroId, look, name: (hero && typeof hero.name === 'string' && hero.name.trim()) || heroId, status: s.running ? 'running' : 'queued' });
+    }
+    return out;
+}
+
+/**
  * Labels of a loaded book (VBOOK_FORMAT_V5 §5): the one server helper
  * `labels` in the book language — the chapter label («Глава первая — Утро»)
  * and the label of every playback element by its generation pair
@@ -189,6 +206,8 @@ function createProgressAdapter({ orch, book = null, readiness = null, log = () =
                     }),
                 // auto voice references the audio of this command waits for (AUTO_VOICE_REFERENCE.md)
                 voices_preparing: voicesPreparing(c, bookData),
+                // auto image references its frames wait for (IMAGE_REFERENCES.md §5)
+                image_refs_preparing: imageRefsPreparing(c, bookData),
             };
         }));
         return {
@@ -226,4 +245,4 @@ function createProgressAdapter({ orch, book = null, readiness = null, log = () =
     return { aggregate, onNotify };
 }
 
-module.exports = { createProgressAdapter, labelsOf, voicesPreparing };
+module.exports = { createProgressAdapter, labelsOf, voicesPreparing, imageRefsPreparing };

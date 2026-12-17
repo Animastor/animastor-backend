@@ -52,15 +52,19 @@ async function insertIfMissing(bookId, config) {
  * @param {string} bookId
  * @param {(current: object|null) => object} compute
  * @param {(next: object) => void} [afterWrite]
+ * @param {{guard?: (client: object, current: object|null, next: object) => Promise<void>}} [opts]
+ *        guard — a check inside the transaction before the write; throwing refuses it
  * @returns {Promise<object>} the stored config
  */
-async function update(bookId, compute, afterWrite) {
+async function update(bookId, compute, afterWrite, { guard = null } = {}) {
     return withTransaction(async (client) => {
         await client.query(
             `SELECT pg_advisory_xact_lock(hashtext('book_layer_config'), hashtext($1))`, [bookId]);
         const { rows } = await client.query(
             'SELECT config FROM book_layer_config WHERE book_id = $1', [bookId]);
-        const next = compute(rows.length ? rows[0].config : null);
+        const current = rows.length ? rows[0].config : null;
+        const next = compute(current);
+        if (guard) await guard(client, current, next);
         await client.query(
             `INSERT INTO book_layer_config (book_id, config, updated_at) VALUES ($1, $2::jsonb, NOW())
              ON CONFLICT (book_id) DO UPDATE SET config = EXCLUDED.config, updated_at = NOW()`,

@@ -404,7 +404,7 @@ describe('0.2.16 H7 no loop, opt-out', () => {
         assert.strictEqual(parsed.flags['no-self-update'], true);
     });
 
-    it('H7c: the version is 0.2.18', () => {
-        assert.strictEqual(pkg.version, '0.2.18');
+    it('H7c: the version is 0.2.20', () => {
+        assert.strictEqual(pkg.version, '0.2.20');
     });
 });

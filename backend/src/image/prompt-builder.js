@@ -87,7 +87,7 @@ function resolveFrameParticipants(scenePayload, unit) {
     ];
 }
 
-function buildCharacters(scenePayload, unit, chapter, book) {
+function buildCharacters(scenePayload, unit, chapter, book, heroLine = null) {
     // The heroes of the frame (unit.state keys) or, without them, the scene
     // participants — see resolveFrameParticipants. A hero of the scene who is
     // not in this frame must not bring its passport into the frame's prompt.
@@ -115,6 +115,9 @@ function buildCharacters(scenePayload, unit, chapter, book) {
         const look = resolveHeroLook(book, chapter, scenePayload, c.id);
         const { appearance, clothing } = buildCharacterPassport(look);
         const state = resolveState(c, chapter, scenePayload, unit);
+        // the reference profile (image/reference-frame.js) writes the line of a hero with a picture itself
+        const own = heroLine ? heroLine(c.id, { appearance, clothing, state }) : null;
+        if (own) { result.push(own); continue; }
         let desc;
         if (appearance) {
             // appearance is a full description that may end with '.', so strip the
@@ -308,8 +311,8 @@ const IMAGE_SECTIONS = {
         || null,
     atmosphere: ({ env }) => env?.atmosphere || null,
     shot: ({ iuPayload }) => buildShotPrompt(iuPayload),
-    characters: ({ scenePayload, iuPayload, chapterPayload, bookPayload }) =>
-        buildCharacters(scenePayload, iuPayload, chapterPayload, bookPayload),
+    characters: ({ scenePayload, iuPayload, chapterPayload, bookPayload, heroLine }) =>
+        buildCharacters(scenePayload, iuPayload, chapterPayload, bookPayload, heroLine),
     directPrompt: ({ directPrompt, bookPayload }) =>
         directPrompt ? charUtils.normalizeCharacterRefs(directPrompt, passportHeroes(bookPayload)) : null,
     quality: ({ iuPayload, scenePayload, defaults }) => {
@@ -339,6 +342,12 @@ function buildSectionCtx(iuPayload, scenePayload, chapterPayload, bookPayload) {
     return { iuPayload, scenePayload, chapterPayload, bookPayload, directPrompt, renderMode, visualStyle, env, loc };
 }
 
+/** What the frame itself says (its own prompt, the place, the atmosphere) — searched for people who are not references. */
+function frameText(iuPayload, scenePayload, chapterPayload, bookPayload) {
+    const ctx = buildSectionCtx(iuPayload, scenePayload, chapterPayload, bookPayload);
+    return [ctx.directPrompt, ctx.loc?.description, ctx.env?.atmosphere, ctx.env?.mood].filter((x) => typeof x === 'string').join('\n');
+}
+
 function buildImagePrompt(iuPayload, scenePayload, chapterPayload, bookPayload, options = {}) {
     if (!bookPayload) {
         helpers.error("buildImagePrompt: bookPayload is undefined");
@@ -359,6 +368,7 @@ function buildImagePrompt(iuPayload, scenePayload, chapterPayload, bookPayload, 
     const ctx = {
         ...buildSectionCtx(iuPayload, scenePayload, chapterPayload, bookPayload),
         defaults: assemblyCfg.defaults,
+        heroLine: options.heroLine || null,
     };
 
     const parts = [];
@@ -424,6 +434,7 @@ module.exports = {
     resolveVisualStyle,
     resolveLocationFromPrompt,
     buildImagePrompt,
+    frameText,
     buildPagePrompt,
     isPagePayload,
     buildIUImageWorkflow,

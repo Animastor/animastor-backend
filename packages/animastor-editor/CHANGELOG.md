@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.1 (2026-12-17)
+
+- Fix: 0.15.0 was published with `@animastor/vbook-runtime: file:../animastor-vbook-runtime`, so installed on its own it does
+  not find the runtime. The dependency is `^0.13.0` again. `src/` is the same as in 0.15.0.
+
+## 0.15.0 (2026-12-17)
+
+- `outfit_refs[look]` (the look reference A, vbook-runtime 0.13.0) in the hero answer: computed `state`, `freshness`,
+  `warning`, never stored. Deleting a look deletes its `outfit_refs` entry.
+
+
 ## 0.14.0 (2026-12-13, unpublished)
 
 - `PATCH …/scene/:ch/:sc` with `unit_id` and a scene-level key (`scene_title`, `style`, `participants`, `location`,

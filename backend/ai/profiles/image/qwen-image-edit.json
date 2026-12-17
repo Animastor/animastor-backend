@@ -1,0 +1,29 @@
+{
+  "profile": "qwen-image-edit",
+  "type": "image",
+  "model": "Qwen2.5-VL",
+  "workflow": "img-qwen-edit-quality",
+  "skill": "image/qwen-image",
+  "assembly": {
+    "sections": [
+      "renderMode",
+      "visualStyle",
+      "country",
+      "epoch",
+      "location",
+      "time",
+      "season",
+      "weather",
+      "mood",
+      "lighting",
+      "atmosphere",
+      "shot",
+      "characters",
+      "directPrompt"
+    ],
+    "defaults": {
+      "quality": "",
+      "negativeBase": "other people, crowd"
+    }
+  }
+}

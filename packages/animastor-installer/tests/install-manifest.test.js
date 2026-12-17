@@ -7,7 +7,7 @@ const manifest = require('../src/installer/install-manifest');
 const PROFILES = ['audio/qwen-tts', 'image/qwen-image', 'image/qwen-image-edit', 'video/ltx-2.3'];
 // status=internal: hidden from the setup UI; may ship without baseline workflows until they exist
 // (IMAGE_REFERENCES stage 0 → stage 2)
-const INTERNAL_WITHOUT_WORKFLOWS = ['image/qwen-image-edit'];
+const INTERNAL_WITHOUT_WORKFLOWS = [];
 
 describe('Install Manifest — loader & validator', () => {
     describe('canonical manifests on disk', () => {
@@ -146,6 +146,7 @@ describe('Install Manifest — loader & validator', () => {
         const EXPECTED_WORKFLOWS = {
             'audio/qwen-tts': ['workflow:tts-qwen-narrator', 'workflow:tts-qwen-dialogue', 'workflow:tts-qwen-voice-reference', 'workflow:tts-qwen-voice-transcribe'],
             'image/qwen-image': ['workflow:img-qwen-image'],
+            'image/qwen-image-edit': ['workflow:img-qwen-edit-quality', 'workflow:img-qwen-edit-draft', 'workflow:img-qwen-edit-outfit', 'workflow:img-qwen-image-portrait'],
             'video/ltx-2.3': ['workflow:video-ltx-1p', 'workflow:video-ltx-2p', 'workflow:video-ltx-3p', 'workflow:video-ltx-4p'],
         };
 

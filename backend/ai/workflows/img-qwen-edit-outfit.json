@@ -1,0 +1,206 @@
+{
+  "10": {
+    "inputs": {
+      "unet_name": "qwen-image-edit-2511-Q4_K_M.gguf"
+    },
+    "class_type": "UnetLoaderGGUF",
+    "_meta": {
+      "title": "Qwen-Image-Edit-2511 (GGUF Q4_K_M)"
+    }
+  },
+  "11": {
+    "inputs": {
+      "clip_name": "Qwen2.5-VL-7B-Instruct-Q8_0.gguf",
+      "type": "qwen_image"
+    },
+    "class_type": "CLIPLoaderGGUF",
+    "_meta": {
+      "title": "Qwen2.5-VL encoder"
+    }
+  },
+  "12": {
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Qwen-Image VAE"
+    }
+  },
+  "1011": {
+    "inputs": {
+      "shift": 3.1,
+      "model": [
+        "10",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "ModelSamplingAuraFlow"
+    }
+  },
+  "1012": {
+    "inputs": {
+      "strength": 1.0,
+      "model": [
+        "1011",
+        0
+      ]
+    },
+    "class_type": "CFGNorm",
+    "_meta": {
+      "title": "CFGNorm"
+    }
+  },
+  "201": {
+    "inputs": {
+      "image": "iref_1.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Reference 1"
+    }
+  },
+  "108": {
+    "inputs": {
+      "prompt": "",
+      "clip": [
+        "11",
+        0
+      ],
+      "vae": [
+        "12",
+        0
+      ],
+      "image1": [
+        "201",
+        0
+      ]
+    },
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "_meta": {
+      "title": "Positive prompt + references"
+    }
+  },
+  "109": {
+    "inputs": {
+      "prompt": "",
+      "clip": [
+        "11",
+        0
+      ],
+      "vae": [
+        "12",
+        0
+      ]
+    },
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "_meta": {
+      "title": "Negative prompt"
+    }
+  },
+  "111": {
+    "inputs": {
+      "reference_latents_method": "index_timestep_zero",
+      "conditioning": [
+        "108",
+        0
+      ]
+    },
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "_meta": {
+      "title": "References: index_timestep_zero (positive)"
+    }
+  },
+  "112": {
+    "inputs": {
+      "reference_latents_method": "index_timestep_zero",
+      "conditioning": [
+        "109",
+        0
+      ]
+    },
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "_meta": {
+      "title": "References: index_timestep_zero (negative)"
+    }
+  },
+  "110": {
+    "inputs": {
+      "width": 1024,
+      "height": 1360,
+      "batch_size": 1
+    },
+    "class_type": "EmptySD3LatentImage",
+    "_meta": {
+      "title": "Empty latent"
+    }
+  },
+  "120": {
+    "inputs": {
+      "seed": 0,
+      "steps": 20,
+      "cfg": 2.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "1012",
+        0
+      ],
+      "positive": [
+        "111",
+        0
+      ],
+      "negative": [
+        "112",
+        0
+      ],
+      "latent_image": [
+        "110",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "KSampler"
+    }
+  },
+  "130": {
+    "inputs": {
+      "samples": [
+        "120",
+        0
+      ],
+      "vae": [
+        "12",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "VAE decode"
+    }
+  },
+  "1013": {
+    "inputs": {
+      "filename_prefix": "image_refs/ref",
+      "face_model": "face_detection_yunet_2023mar.onnx",
+      "kind": "full_body",
+      "identity_model": "face_recognition_sface_2021dec.onnx",
+      "images": [
+        "130",
+        0
+      ],
+      "portrait": [
+        "201",
+        0
+      ]
+    },
+    "class_type": "SaveImageAnimastorReference",
+    "_meta": {
+      "title": "Animastor image reference (PNG + face, feet and likeness check, tEXt animastor.image_ref.v2)"
+    }
+  }
+}

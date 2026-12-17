@@ -29,7 +29,7 @@ const PINNED = {
     // + voice.reference.origin / verdict (AUTO_VOICE_REFERENCE, 06.12)
     // + imageRef.origin / auto_verdict / appearance_sha256 (IMAGE_REFERENCES §6.2, 11.12)
     // descriptions of appearance_sha256 / source_timbre_sha256 (IMAGE_REFERENCES §7.1, 12.12)
-    'animastor.character-1.schema.json': 'ec1f83aae3bedc1556c95bcf56c5334262ef0f6b395fb92e02298104636fbdf1',
+    'animastor.character-1.schema.json': '08971e7586fd2f065991b7e81d0749bce63051a2dd18ffcd8eb67b0ac9bfe95c',
     'examples/narrator.json': '23e83d39207fe5a07fecfbfa85dfb03eaf7a93fcf9e4fcd0a2d85fa658529215',
     'examples/shop_women.json': '639b44d4b817745305de157b3998393ddd2605a3bc751a6a5b8743e20afcc5de',
     'examples/yura.json': 'fd21db3499040caf17b83374e7878938f812dfdd8312fb9d74709e92995f697f',

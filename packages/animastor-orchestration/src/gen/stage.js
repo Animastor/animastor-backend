@@ -8,7 +8,7 @@
 
 'use strict';
 
-const { GenError, LAYER_OF_KIND, LIVE } = require('./util');
+const { GenError, LAYER_OF_KIND, LIVE, AUTO_VOICE_PREFIX } = require('./util');
 
 /** part kind → its merge kind (a part kind with input.merge_parts ends in this local job) */
 const MERGE_OF_PART = Object.freeze({ video_group: 'video_merge', audio_chunk: 'audio_merge' });
@@ -133,7 +133,7 @@ async function mergeUnitFor(client, bookId, partUnit) {
 }
 
 /** Link commands to every live job of `kinds` in the given scenes (a waiting command joins them). */
-async function linkSceneLive(client, commandIds, bookId, scenes, kinds = VIDEO_WAIT_KINDS) {
+async function linkSceneLive(client, commandIds, bookId, scenes, kinds = VIDEO_WAIT_KINDS, unitPrefix = '') {
     if (!commandIds.length || !scenes.length) return 0;
     const r = await client.query(
         `INSERT INTO gen_command_jobs (command_id, job_id)
@@ -142,9 +142,46 @@ async function linkSceneLive(client, commandIds, bookId, scenes, kinds = VIDEO_W
          JOIN unnest($2::text[], $3::text[]) AS s(ch, sc) ON j.chapter_id = s.ch AND j.scene_id = s.sc
          CROSS JOIN unnest($4::uuid[]) AS c
          WHERE j.book_id = $1 AND j.kind = ANY($5::text[]) AND j.status IN ('queued','running')
+           AND starts_with(j.unit_key, $6)
          ON CONFLICT DO NOTHING`,
-        [bookId, scenes.map((s) => s.chapter_id), scenes.map((s) => s.scene_id), commandIds, kinds]);
+        [bookId, scenes.map((s) => s.chapter_id), scenes.map((s) => s.scene_id), commandIds, kinds, unitPrefix]);
     return r.rowCount;
+}
+
+/**
+ * Of the auto reference jobs a plan waits for (waits = [{chapter_id, scene_id}]): those still live.
+ * @returns {Promise<Set<string>>} keys `chapter\u0000scene`
+ */
+async function liveAutoRefs(client, bookId, waits, kind) {
+    const r = await client.query(
+        `SELECT DISTINCT j.chapter_id, j.scene_id FROM gen_jobs j
+         JOIN unnest($2::text[], $3::text[]) AS w(ch, sc) ON j.chapter_id = w.ch AND j.scene_id = w.sc
+         WHERE j.book_id = $1 AND j.kind = $4 AND starts_with(j.unit_key, $5) AND j.status IN ('queued','running')`,
+        [bookId, waits.map((w) => w.chapter_id), waits.map((w) => w.scene_id), kind, AUTO_VOICE_PREFIX]);
+    return new Set(r.rows.map((x) => `${x.chapter_id}\u0000${x.scene_id}`));
+}
+
+/**
+ * 2.3.0 — frames of a scene planned in two steps (first those without a missing reference, the
+ * rest after the reference is pinned): the parts manifest of the scene changes with the reference,
+ * so the live sibling jobs get the new one — the last acceptance of the scene then completes it.
+ * @param {object[]} units iu_image units just planned (input.scene_parts, input.scene_hash)
+ */
+async function refreshSceneParts(client, bookId, units) {
+    const scenes = new Map();
+    for (const u of units) {
+        if (u.kind === 'iu_image' && Array.isArray(u.input.scene_parts)) scenes.set(`${u.chapter_id}\u0000${u.scene_id}`, u);
+    }
+    for (const u of scenes.values()) {
+        await client.query(
+            `UPDATE gen_jobs SET input = input || $5::jsonb
+             WHERE book_id = $1 AND chapter_id = $2 AND scene_id = $3 AND kind = 'iu_image' AND build_id = $4
+               AND status IN ('queued','running')
+               AND EXISTS (SELECT 1 FROM jsonb_array_elements($5::jsonb->'scene_parts') p
+                           WHERE p->>'unit_key' = gen_jobs.unit_key AND p->>'part_hash' = gen_jobs.input->>'part_hash')`,
+            [bookId, u.chapter_id, u.scene_id, u.build_id,
+                JSON.stringify({ scene_parts: u.input.scene_parts, scene_hash: u.input.scene_hash ?? null })]);
+    }
 }
 
 /** Record skip reasons for commands (insert-only, idempotent). */
@@ -180,6 +217,8 @@ module.exports = {
     anyLive,
     mergeUnitFor,
     linkSceneLive,
+    liveAutoRefs,
+    refreshSceneParts,
     recordSkips,
     skipSummary,
 };

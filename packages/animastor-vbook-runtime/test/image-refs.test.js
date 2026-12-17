@@ -165,4 +165,82 @@ describe('image-refs port (0.11.0)', () => {
                 .to.equal(path.join(dir, 'refs/images/yura/base.auto-1-1.png'));
         });
     });
+
+    describe('look reference A (0.13.0, §3.5)', () => {
+        let dir;
+        const write = (name, data) => { fs.writeFileSync(path.join(dir, 'refs/images/yura', name), data); return sha(data); };
+        beforeEach(() => {
+            dir = fs.mkdtempSync(path.join(os.tmpdir(), 'outfit-'));
+            fs.mkdirSync(path.join(dir, 'refs/images/yura'), { recursive: true });
+        });
+        afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+        const withRefs = () => {
+            const h = hero();
+            const p = write('base.p.png', 'portrait');
+            ir.setLookImageRef(h, 'base', { file: 'refs/images/yura/base.p.png', sha256: p, source: 'generated', appearance_sha256: ir.appearanceSha256(h.passport.appearance) });
+            const a = write('coat.a.png', 'A'); const w = write('coat.a.waist.png', 'W');
+            ir.setOutfitRef(h, 'coat', {
+                file: 'refs/images/yura/coat.a.png', sha256: a, source: 'generated', outfit_sha256: ir.outfitOf(h, 'coat').outfit_sha256,
+                portrait_sha256: p, waist: { file: 'refs/images/yura/coat.a.waist.png', sha256: w, extra: 1 },
+            });
+            return h;
+        };
+
+        it('outfitOf: clothes of the look, inherited clothes and appearance; every look has its own hash', () => {
+            const h = hero();
+            expect(ir.outfitOf(h, 'base')).to.include({ clothes: 'grey shirt', appearance: 'Slim adult man with a narrow face' });
+            expect(ir.outfitOf(h, 'coat')).to.include({ clothes: 'long dark coat', appearance: 'Slim adult man with a narrow face' });
+            expect(ir.outfitOf(h, 'beard').clothes).to.equal('grey shirt');
+            expect(new Set(['base', 'coat', 'beard'].map((l) => ir.outfitOf(h, l).outfit_sha256)).size).to.equal(3);
+            expect(ir.outfitOf(h, 'nope')).to.equal(null);
+            expect(ir.outfitOf({ id: 'x' }, 'base')).to.equal(null);
+        });
+
+        it('stored in outfit_refs[look] as full_body with waist; valid for the validator; null removes it', () => {
+            const h = withRefs();
+            const ref = ir.getOutfitRef(h, 'coat');
+            expect(ref.kind).to.equal('full_body');
+            expect(ref.waist).to.have.all.keys('file', 'sha256');
+            expect(ir.getOutfitRef(h, 'base')).to.equal(null);
+            expect(ir.getOutfitRef(h, 'constructor')).to.equal(null);
+            const v = validateCharacter(h);
+            expect(v.errors).to.deep.equal([]);
+            expect(v.warnings).to.deep.equal([]);
+            expect(() => ir.setOutfitRef(h, 'nope', ref)).to.throw().with.property('code', 'look_not_found');
+            expect(() => ir.setOutfitRef(h, 'coat', { ...ref, waist: { file: 'refs/images/anna/x.png', sha256: H } })).to.throw().with.property('code', 'bad_reference');
+            ir.setOutfitRef(h, 'coat', null);
+            expect(h).to.not.have.property('outfit_refs');
+        });
+
+        it('stale after an edit of clothes or appearance, after another portrait, without a portrait; usable only when fresh', () => {
+            const h = withRefs();
+            expect(ir.outfitRefFreshness(dir, h, 'coat')).to.deep.equal({ state: 'fresh', warning: null, reasons: [] });
+            expect(ir.usableOutfitRef(dir, h, 'coat')).to.equal(h.outfit_refs.coat);
+            expect(ir.outfitRefState(dir, h, 'coat')).to.equal('ok');
+            const clothes = withRefs(); clothes.looks[1].fields.clothes = 'red coat';
+            expect(ir.outfitRefFreshness(dir, clothes, 'coat').reasons).to.deep.equal(['outfit_changed']);
+            expect(ir.usableOutfitRef(dir, clothes, 'coat')).to.equal(null);
+            expect(ir.outfitRefState(dir, clothes, 'coat')).to.equal('outdated');
+            const other = withRefs(); other.image_refs[0].sha256 = H;
+            expect(ir.outfitRefFreshness(dir, other, 'coat').reasons).to.deep.equal(['portrait_changed']);
+            const none = withRefs(); delete none.image_refs;
+            expect(ir.outfitRefFreshness(dir, none, 'coat').state).to.equal('stale');
+            const face = withRefs(); face.passport.appearance = 'Other man';
+            expect(ir.outfitRefFreshness(dir, face, 'coat').reasons).to.deep.equal(['outfit_changed', 'portrait_changed']);
+            fs.writeFileSync(path.join(dir, 'refs/images/yura/coat.a.png'), 'changed');
+            expect(ir.outfitRefState(dir, h, 'coat')).to.equal('mismatch');
+        });
+
+        it('a portrait without appearance_sha256: the appearance comes from the old and the new prompt', () => {
+            const h = hero();
+            for (const suffix of [ir.PORTRAIT_SUFFIX, ...ir.OLD_PORTRAIT_SUFFIXES]) {
+                const s1 = write('base.old.png', suffix);
+                fs.writeFileSync(path.join(dir, 'refs/images/yura/base.old.json'), JSON.stringify({ prompt: `Slim adult man with a narrow face, ${suffix}` }));
+                const ref = { file: 'refs/images/yura/base.old.png', sha256: s1, source: 'generated' };
+                expect(ir.imageRefFreshness(dir, ref, 'yura', h.passport.appearance).state).to.equal('fresh');
+                expect(ir.imageRefFreshness(dir, ref, 'yura', 'Other man').state).to.equal('stale');
+            }
+            expect(ir.OLD_PORTRAIT_SUFFIXES).to.have.length(1);
+        });
+    });
 });

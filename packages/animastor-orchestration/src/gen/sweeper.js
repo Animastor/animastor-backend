@@ -72,6 +72,44 @@ function createSweeper({ pool, accept, ports = null, outputDir = null, offlineAf
         return lost;
     }
 
+    /**
+     * 2.3.0 — the same net for images made with references: every image job of the command in a
+     * listed scene is done, yet the scene asset is not ready and no skip is recorded → its frames
+     * waiting for a reference were lost: skipped_image_reference_wait_lost.
+     */
+    async function lostImageScenes(client, c, k) {
+        if (!ports || typeof ports.scopeScenes !== 'function') return [];
+        if (c.kind === 'voice_reference' || c.kind === 'image_reference' || !c.layers.includes('image') || k.cancelled > 0) return [];
+        let scenes;
+        try {
+            scenes = await ports.scopeScenes({ bookId: c.book_id, workspaceId: c.workspace_id, userId: c.user_id }, c.scope, 'image');
+        } catch (err) {
+            genLog.event('error', { book_id: c.book_id, command_id: c.command_id, code: 'scope_scenes_failed' });
+            return [];
+        }
+        const list = (Array.isArray(scenes) ? scenes : [])
+            .filter((s) => s && typeof s.chapter_id === 'string' && typeof s.scene_id === 'string');
+        if (!list.length) return [];
+        const r = await client.query(
+            `SELECT s.ch AS chapter_id, s.sc AS scene_id FROM unnest($2::text[], $3::text[]) AS s(ch, sc)
+             WHERE NOT EXISTS (SELECT 1 FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
+                               WHERE l.command_id = $1 AND j.chapter_id = s.ch AND j.scene_id = s.sc AND j.layer = 'image'
+                                 AND j.status <> 'done')
+               AND NOT EXISTS (SELECT 1 FROM gen_command_skips x
+                               WHERE x.command_id = $1 AND x.chapter_id = s.ch AND x.scene_id = s.sc)
+               AND NOT EXISTS (SELECT 1 FROM scene_assets a
+                               WHERE a.book_id = $4 AND a.chapter_id = s.ch AND a.scene_id = s.sc
+                                 AND a.asset_type = 'image' AND a.status = 'ready')`,
+            [c.command_id, list.map((s) => s.chapter_id), list.map((s) => s.scene_id), c.book_id]);
+        if (!r.rows.length) return [];
+        const lost = r.rows.map((x) => ({ chapter_id: x.chapter_id, scene_id: x.scene_id, reason: 'skipped_image_reference_wait_lost' }));
+        await recordSkips(client, [c.command_id], lost);
+        genLog.event('error', {
+            book_id: c.book_id, command_id: c.command_id, code: 'image_reference_wait_lost', scenes: lost.map((x) => x.scene_id),
+        });
+        return lost;
+    }
+
     const NOTHING_LIVE_SQL = `
         NOT EXISTS (SELECT 1 FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
                     WHERE l.command_id = c.command_id AND j.status IN ('queued','running'))`;
@@ -93,6 +131,7 @@ function createSweeper({ pool, accept, ports = null, outputDir = null, offlineAf
                      FROM gen_command_jobs l JOIN gen_jobs j ON j.job_id = l.job_id
                      WHERE l.command_id = $1`, [id])).rows[0];
                 await lostAudioScenes(client, c, k);
+                await lostImageScenes(client, c, k);
                 let status;
                 if (k.failed === 0 && k.cancelled === 0) status = 'done';
                 else if (k.done > 0) status = 'partial';
