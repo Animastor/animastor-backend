@@ -431,6 +431,7 @@ def run(cfg2=None):
     R = STATE = S["runs"]
     S["system_stats"] = http("/system_stats")
     (S["system_stats"].get("system") or {}).pop("argv", None)
+    log("карта: " + "; ".join(d.get("name", "?") for d in S["system_stats"].get("devices", [])))
     S["encoder_source"] = encoder_source()
     given(R)
     threading.Thread(target=vram_loop, daemon=True).start()
