@@ -1201,10 +1201,20 @@ function resolveInstallation({ manifests, environment = null, mode = 'existing',
         }
     }
 
-    // --- worker entries (Phase 1.5: one per profile/worker_type) ----------
+    // --- worker entries (Phase 1.5: one per worker_type) ------------------
+    // Profiles of one type share the node's single worker: one entry, the one
+    // that needs the most (its id names the manifest the engine installs from).
+    const workerNeed = { skip: 0, configure: 1 };
+    const workerByType = new Map();
     for (const m of list) {
-        entries.push(checkWorker(m, env));
+        const entry = checkWorker(m, env);
+        const prev = workerByType.get(entry.worker_type);
+        if (!prev) { workerByType.set(entry.worker_type, entry); continue; }
+        const need = (e) => workerNeed[e.action] ?? 2;
+        const kept = need(entry) > need(prev) ? entry : prev;
+        workerByType.set(entry.worker_type, { ...kept, profiles: [...prev.profiles, ...entry.profiles] });
     }
+    entries.push(...workerByType.values());
 
     // --- extras: unused / unknown (never removed) -------------------------
     entries.push(...classifyExtras(list, env, matchedNodeDirs, matchedModelPaths, matchedWorkflowPaths));

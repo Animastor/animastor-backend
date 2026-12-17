@@ -1,6 +1,6 @@
 {
   "manifest_version": "1.0.0",
-  "revision": "2026.12.17-r5",
+  "revision": "2026.12.17-r6",
   "status": "internal",
   "profile": {
     "id": "image/qwen-image-edit",
@@ -20,15 +20,15 @@
       "reports/2026-12-10/image-refs-spike.md, image-refs-spike-2.md (sha256 / sizes of the Edit files, measured on the image node)",
       "reports/2026-12-11/image-refs-stage0.md, image-refs-stage0-final.md (encoder sha256 on the node, face check calibration)"
     ],
-    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with the look references of the heroes (A — full length, A-waist — its crop); A is made by img-qwen-edit-outfit from the pinned portrait, the portrait by Qwen-Image 2512 (txt2img, Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). The four workflows are canonical files of backend/ai/workflows with connectors (stage 2, r5). status=internal: hidden from the setup UI; making it public is a release decision of the owner.",
+    "note": "Profile 'reference' of IMAGE_REFERENCES: frames of a book by Qwen-Image-Edit-2511 with the look references of the heroes (A — full length, A-waist — its crop); A is made by img-qwen-edit-outfit from the pinned portrait, the portrait by Qwen-Image 2512 (txt2img, Р16), so this profile builds on image/qwen-image: its UNet 2512, text encoder and VAE are the same files (one copy on the node). The four workflows are canonical files of backend/ai/workflows with connectors (stage 2, r6). status=internal: hidden from the setup UI; making it public is a release decision of the owner.",
     "builds_on_profile": "image/qwen-image"
   },
   "hardware": {
     "gpu_min_vram_gb": null,
     "basis": "unknown",
     "reference_gpu": "NVIDIA A100 80GB PCIe (81920 MiB)",
-    "derivation": "Measured peak 22.4–23.6 GiB for the whole GPU (Edit-2511 Q4_K_M, 20 steps cfg 4, 1–2 references, 768x1024; spike 2 and the stage-0 run, 10–11.12.2026, A100). Portraits by 2512: ≈23.6 GiB (stage 0). The portrait check (animastor-image-ref) runs YuNet on the CPU — no VRAM. Not measured on the L40S 46 GB reference of image/qwen-image.",
-    "todo": "Set a floor after a run on an L40S."
+    "derivation": "Measured peak 22.4–23.6 GiB for the whole GPU (Edit-2511 Q4_K_M, 20 steps cfg 4, 1–2 references, 768x1024; spike 2 and the stage-0 run, 10–11.12.2026, A100). Portraits by 2512: ≈23.6 GiB (stage 0). The portrait check (animastor-image-ref) runs YuNet on the CPU — no VRAM. NVIDIA L40S 48 GB (17.12.2026, cfg 2.0): peak 22.8–23.2 GiB for the whole GPU — Edit-2511 Q4_K_M, 1–2 references, hero look reference 1024x1360.",
+    "todo": "Set a floor after a run on a 24 GB card: the measured peak on 48 and 80 GB cards says what ComfyUI takes when there is room, not the minimum."
   },
   "runtime_requirements": {
     "comfyui": {
@@ -159,11 +159,11 @@
         "kind": "huggingface",
         "repository": "unsloth/Qwen-Image-Edit-2511-GGUF",
         "file_path": "qwen-image-edit-2511-Q4_K_M.gguf",
-        "revision": "main",
+        "revision": "52838251db242ddd8e8d0118de36c71006d7c397",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-12-10",
-        "download_url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q4_K_M.gguf"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/52838251db242ddd8e8d0118de36c71006d7c397/qwen-image-edit-2511-Q4_K_M.gguf"
       },
       "provenance": {
         "workflows": [
@@ -194,11 +194,11 @@
         "kind": "huggingface",
         "repository": "unsloth/Qwen-Image-2512-GGUF",
         "file_path": "qwen-image-2512-Q4_K_M.gguf",
-        "revision": "main",
+        "revision": "1626d7531f84b4d2ea1cd6d2e69f41ec027dd354",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/main/qwen-image-2512-Q4_K_M.gguf"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/unsloth/Qwen-Image-2512-GGUF/resolve/1626d7531f84b4d2ea1cd6d2e69f41ec027dd354/qwen-image-2512-Q4_K_M.gguf"
       },
       "provenance": {
         "workflows": [
@@ -209,7 +209,8 @@
         ]
       },
       "notes": [
-        "Shared with image/qwen-image (one file on the node). Draws the hero portraits of this profile (IMAGE_REFERENCES Р16: Qwen-Image 2512, txt2img, portrait prompt v2); frames use Edit-2511."
+        "Shared with image/qwen-image (one file on the node). Draws the hero portraits of this profile (IMAGE_REFERENCES Р16: Qwen-Image 2512, txt2img, portrait prompt v2); frames use Edit-2511.",
+        "Pinned to the HF revision 1626d753 (2026-01-06). On 2026-10-29 the repository replaced this file on main ('Better quants': 13299575328 B, sha256 134aa66a…): with revision main a clean install downloaded the new file and failed the sha256 check. The pinned file is the one production and all tests run; moving to the new quant is a separate decision with its own comparison."
       ]
     },
     {
@@ -271,11 +272,11 @@
         "kind": "huggingface",
         "repository": "zhenshipo/qwen_image_vae_models",
         "file_path": "qwen_image_vae.safetensors",
-        "revision": "main",
+        "revision": "86bc7c913eb9c1d40ca6f9dfa935736688b60713",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/zhenshipo/qwen_image_vae_models/resolve/main/qwen_image_vae.safetensors"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/zhenshipo/qwen_image_vae_models/resolve/86bc7c913eb9c1d40ca6f9dfa935736688b60713/qwen_image_vae.safetensors"
       },
       "provenance": {
         "workflows": [
@@ -310,11 +311,11 @@
         "kind": "huggingface",
         "repository": "lightx2v/Qwen-Image-Edit-2511-Lightning",
         "file_path": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
-        "revision": "main",
+        "revision": "107d238d68b8387e32843d0b4a2e24ceb0d3ad86",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-12-10",
-        "download_url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/107d238d68b8387e32843d0b4a2e24ceb0d3ad86/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
       },
       "provenance": {
         "workflows": [
@@ -325,7 +326,7 @@
         ]
       },
       "notes": [
-        "Used only by the draft mode (Lightning 4 steps, cfg 1); quality mode (20 steps, cfg 4, default — IMAGE_REFERENCES Р2) runs without it. Required so that a book can switch modes without a new install."
+        "Used only by the draft mode (Lightning 4 steps, cfg 1); quality mode (20 steps, cfg 2.0, default — IMAGE_REFERENCES Р2, Р24) runs without it. Required so that a book can switch modes without a new install."
       ]
     },
     {
@@ -346,11 +347,11 @@
         "kind": "huggingface",
         "repository": "Wuli-art/Qwen-Image-2512-Turbo-LoRA",
         "file_path": "Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors",
-        "revision": "main",
+        "revision": "5f56f05d8c57093e1f2d27826bc9a6c8b16869f7",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-08-27",
-        "download_url": "https://huggingface.co/Wuli-art/Qwen-Image-2512-Turbo-LoRA/resolve/main/Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/Wuli-art/Qwen-Image-2512-Turbo-LoRA/resolve/5f56f05d8c57093e1f2d27826bc9a6c8b16869f7/Wuli-Qwen-Image-2512-Turbo-LoRA-4steps-V3.0-bf16.safetensors"
       },
       "provenance": {
         "workflows": [
@@ -380,11 +381,11 @@
         "kind": "huggingface",
         "repository": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF",
         "file_path": "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf",
-        "revision": "main",
+        "revision": "508edd0afaa66bb9e9f40587acc2184f02daf1f6",
         "gated": false,
         "verification": "confirmed",
-        "verified_at": "2026-12-10",
-        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/main/mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf"
+        "verified_at": "2026-12-17",
+        "download_url": "https://huggingface.co/ggml-org/Qwen2.5-VL-7B-Instruct-GGUF/resolve/508edd0afaa66bb9e9f40587acc2184f02daf1f6/mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf"
       },
       "provenance": {
         "workflows": [

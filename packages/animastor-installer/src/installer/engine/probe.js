@@ -531,16 +531,26 @@ function probeWorker(io, workerDir) {
         env = { present: true, set_keys: parseEnvKeys(io.fs.readFileSync(envPath, 'utf8')) };
     }
     return {
-        worker_type: null, // resolved by the engine against the manifest worker_type
+        worker_type: null, // set by probeEnvironment from the manifests
         bundle: { present: files.includes('worker.cjs'), dir: workerDir, files },
         env,
     };
 }
 
 /**
+ * The worker type the given profiles share, or null when they differ. A node
+ * runs ONE worker: several profiles of one type (image/qwen-image +
+ * image/qwen-image-edit) are served by the same bundle and .env.
+ */
+function commonWorkerType(manifests) {
+    const types = new Set((manifests || []).map((m) => (m.worker_bundle || {}).worker_type || (m.profile || {}).type || null));
+    return types.size === 1 ? [...types][0] : null;
+}
+
+/**
  * Probe the full environment.
  * @param {object} io
- * @param {object} opts { root: ComfyUI root, workerDir, crypto, manifests: loaded manifests (model folders) }
+ * @param {object} opts { root: ComfyUI root, workerDir, crypto, manifests: loaded manifests (model folders, worker type) }
  * @returns resolver-compatible environment object
  */
 function probeEnvironment(io, { root = null, workerDir = null, crypto = null, workerType = null, manifests = [] } = {}) {
@@ -588,7 +598,7 @@ function probeEnvironment(io, { root = null, workerDir = null, crypto = null, wo
 
     const worker = probeWorker(io, workerDir);
     if (worker) {
-        worker.worker_type = workerType;
+        worker.worker_type = workerType || commonWorkerType(manifests);
         env.worker = worker;
     } else {
         env.worker = null;

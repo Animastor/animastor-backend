@@ -272,7 +272,6 @@ async function runInstallation(args) {
         ? { gpu: null, device: 'cpu', comfyui: null, python: null, torch: null, nodejs: null, custom_nodes: [], models: [], workflows: [], worker: null }
         : probe.probeEnvironment(io, {
             root: comfyuiRoot, workerDir, crypto,
-            workerType: manifests.length === 1 ? (manifests[0].worker_bundle || {}).worker_type : null,
             manifests,
         })
     );

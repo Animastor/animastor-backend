@@ -11,9 +11,44 @@
 - Реф облика A и обрезка по пояс, серии всегда из двух кандидатов, автозакрепление, цепочка портрет → A → кадры внутри команды;
   409 `image_reference_required` / `image_reference_auto_exhausted`.
 - API `…/image-refs/…` с `kind=full_body`, `GET …/looks/:lookId/image-refs`, `…/outfit`, `…/image-refs/affected`.
-- Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r5`.
-- Пакеты: `orchestration` 2.3.0, `vbook-runtime` 0.13.0, `editor` 0.15.0, `installer` 0.2.18 — **не опубликованы**, backend берёт их через
+- Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r6`: workflow этапа 2, SFace, узел 0.3.0
+  поверх закреплённых коммитов Hugging Face и замера L40S из r5 (r5 уже на проде).
+- Пакеты: `orchestration` 2.3.0, `vbook-runtime` 0.13.0, `editor` 0.15.0, `installer` 0.2.19 (0.2.18 вышла с другим содержанием) — **не опубликованы**, backend берёт их через
   `file:`. До merge вернуть версии из реестра: иначе `packages-published.test.js` падает.
+
+## 2026-12-17 — `@animastor/installer` 0.2.18: воркер при двух профилях и sha256 после `curl` (ветка `fix/installer-worker-missing`)
+
+Отчёт — `reports/2026-12-17/installer-0218.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`.
+
+- **Ложное «Missing: Animastor worker».** `probeEnvironment` получал тип воркера только при одном профиле; с `image/qwen-image` +
+  `image/qwen-image-edit` установленный воркер числился отсутствующим. Тип берётся из манифестов, если он у всех один; то же в `plan`.
+  Резолвер держит одну запись на тип воркера, а не на профиль.
+- **Установка через `curl | bash` записывает sha256 бандла** в `install-state.json` (`self_update`). Раньше это делало только
+  самообновление, и `doctor` не замечал бандл, пересобранный хабом под той же версией (новые манифесты). Хаб не менялся.
+- Тесты: `installer-worker-two-profiles.test.js`, `installer-0218-curl-bundle-record.test.js`.
+
+## 2026-12-17 — состояния картинок книги для редактора (ветка `feat/editor-image-states`)
+
+Контракт — `animastor-docs` `VBOOK_V5_API.md` §4.6; отчёт — `reports/2026-12-17/editor-image-states.md`.
+
+- `GET /api/v1/book/:bookId/image-states` (`routes/book/image-states-routes.cjs`): состояние и версия картинки каждого модуля и
+  страницы. Источник — `services/readiness`, только слой `image`; доступ — общая проверка книги, `Cache-Control: no-store`.
+  Устаревшая запись без файла отдаётся как `pending`. `scene_assets` не читается — 503, а не «вся книга устарела».
+- `services/readiness`: у картинки модуля добавлено `file_version` — версия файла на диске в любом состоянии; `version`
+  (плеер) по-прежнему только у `ready`. У среза книги — `assets_read`.
+- `image/preview`: превью, которое собиралось из старого кадра в момент приёма нового, больше не остаётся: оно несёт время
+  исходника и пересобирается, если старше кадра. Файл превью ставится на место целиком.
+- Тесты: `image-states.test.js`, `no-store-headers.test.js`. npm-пакеты не менялись.
+
+## 2026-12-17 — манифесты image: модели с закреплённых коммитов Hugging Face (ветка `fix/installer-image-pins`)
+
+Отчёт — `reports/2026-12-17/installer-image-check.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`, Download Safety.
+
+- `image/qwen-image` `2026.12.17-r1`, `image/qwen-image-edit` `2026.12.17-r5`: `revision` каждой модели — коммит вместо `main`.
+  `qwen-image-2512-Q4_K_M.gguf` на `main` заменён 29.10.2026, чистая установка падала бы на sha256; закреплён прежний файл (`1626d753`).
+- `image/qwen-image-edit`: замер VRAM на L40S, cfg 2.0 (Р24), UNet Edit-2511 больше не числится за портретом.
+- Тест: у моделей обоих профилей `revision` — только коммит. Код установщика и его версия (0.2.17) не менялись, npm не нужен;
+  на ноды попадёт с перевыпуском gpu-hub.
 
 ## 2026-12-13 — выпуск: `@animastor/editor` 0.14.0 из реестра, пин backend
 

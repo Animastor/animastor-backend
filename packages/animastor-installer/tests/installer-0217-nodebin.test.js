@@ -18,7 +18,7 @@
  *      the run is used
  *  N3  any exception inside the self-update is a warning, not a fatal error:
  *      doctor and boot continue with the local version
- *  N4  the version is 0.2.17
+ *  N4  the version is the current one
  */
 
 const assert = require('assert');
@@ -281,8 +281,8 @@ describe('installer 0.2.17 hotfix — nodeBin', () => {
     });
 
     describe('0.2.17 N4 version', () => {
-        it('N4a: the version is 0.2.17', () => {
-            assert.strictEqual(pkg.version, '0.2.17');
+        it('N4a: the version is 0.2.19', () => {
+            assert.strictEqual(pkg.version, '0.2.19');
         });
     });
 });

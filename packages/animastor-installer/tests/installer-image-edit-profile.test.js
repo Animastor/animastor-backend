@@ -34,8 +34,23 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
             expect([d.filename, d.target_dir, d.size_bytes_approx, d.checksum.value, d.source.repository])
                 .to.deep.equal([file, dir, bytes, sha, repo]);
             expect(d.requirement).to.equal('required');
-            expect(d.source.download_url).to.equal(`https://huggingface.co/${repo}/resolve/main/${file}`);
+            expect(d.source.revision).to.match(/^[0-9a-f]{40}$/);
+            expect(d.source.download_url).to.equal(`https://huggingface.co/${repo}/resolve/${d.source.revision}/${file}`);
         }
+    });
+
+    // 17.12.2026: unsloth replaced qwen-image-2512-Q4_K_M.gguf on main — revision 'main' + a pinned sha256 = a failed clean install
+    it('every model of both image profiles is downloaded from a pinned HF commit, never from a moving branch', () => {
+        for (const m of [BASE, EDIT]) {
+            for (const d of m.dependencies.filter((x) => x.kind === 'model')) {
+                expect(d.source.revision, `${m.profile.id} ${d.filename}`).to.match(/^[0-9a-f]{40}$/);
+                expect(d.source.download_url, d.filename)
+                    .to.equal(`https://huggingface.co/${d.source.repository}/resolve/${d.source.revision}/${d.source.file_path}`);
+            }
+        }
+        const unet = dep(BASE, 'model:image.unet.qwen-image-2512-q4-k-m');
+        expect([unet.source.revision, unet.size_bytes_approx, unet.checksum.value]).to.deep.equal(
+            ['1626d7531f84b4d2ea1cd6d2e69f41ec027dd354', 13244758560, 'b2a5f6249eb58ee10c9e2ce8cb1114b89897db23de2fdf7dc49140800aa928fc']);
     });
 
     it('mmproj sits in the encoder folder (ComfyUI-GGUF finds it by the encoder base name)', () => {
@@ -58,7 +73,8 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(dep(EDIT, 'model:image.unet.qwen-image-2512-q4-k-m').provenance.workflows).to.deep.equal(['img-qwen-image-portrait']);
         // IMAGE_REFERENCES stage 1: the portrait workflow is img-qwen-image + the reference node, Turbo LoRA 0.6
         expect(dep(EDIT, 'model:image.loras.wuli-qwen-image-2512-turbo-4steps').provenance.workflows).to.deep.equal(['img-qwen-image-portrait']);
-        expect(EDIT.revision).to.equal('2026.12.17-r5');
+        expect(dep(EDIT, 'model:image.unet.qwen-image-edit-2511-q4-k-m').provenance.workflows).to.not.include('img-qwen-image-portrait');
+        expect(EDIT.revision).to.equal('2026.12.17-r6');
         expect(dep(EDIT, 'custom-node:comfyui-gguf').install.source.commit)
             .to.equal(dep(BASE, 'custom-node:comfyui-gguf').install.source.commit);
     });
@@ -85,7 +101,7 @@ describe('install manifest image/qwen-image-edit (IMAGE_REFERENCES stage 0)', ()
         expect(y.license.spdx).to.equal('MIT');
     });
 
-    it('SFace model (look reference A, r5): pinned HF revision, sha256, Apache-2.0, next to YuNet', () => {
+    it('SFace model (look reference A, r6): pinned HF revision, sha256, Apache-2.0, next to YuNet', () => {
         const f = dep(EDIT, 'model:image.facedetection.sface-2021dec');
         expect([f.filename, f.target_dir, f.size_bytes_approx, f.checksum.value, f.requirement]).to.deep.equal(
             ['face_recognition_sface_2021dec.onnx', 'models/facedetection', 38696353, '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79', 'required']);

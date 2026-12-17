@@ -15,6 +15,7 @@ const POLL_PATHS = [
     '/book/ba_1/layer-config',
     '/book/ba_1/events',
     '/book/ba_1/version',
+    '/book/ba_1/image-states',
     '/scene/ba_1/ch-1/sc-1/status',
     '/worker/counts',
     '/generate/commands/abc',
