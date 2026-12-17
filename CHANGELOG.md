@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-17 — референсы изображений, этап 2: профиль книги `reference` (ветка `feat/image-refs-stage2`, не влита)
+
+Контракт — `animastor-docs` `architecture/IMAGE_REFERENCES.md` (Р14, Р20–Р25, §9.9), `05-frontend/HERO_CARD.md` §6; отчёт —
+`reports/2026-12-17/image-refs-stage2.md`.
+
+- `book_layer_config`: `image_profile`, `image_reference_mode`; 400 `invalid_image_profile`, 409 `image_profile_busy`; `GET …/image-profile/affected`.
+- Кадры профиля `reference`: `src/image/reference-frame.js` — Edit-2511 по рефу облика, план, обувь, негатив, seed на кадр, метаданные в
+  `gen_parts`. Профиль `passport` не изменился.
+- Реф облика A и обрезка по пояс, серии всегда из двух кандидатов, автозакрепление, цепочка портрет → A → кадры внутри команды;
+  409 `image_reference_required` / `image_reference_auto_exhausted`.
+- API `…/image-refs/…` с `kind=full_body`, `GET …/looks/:lookId/image-refs`, `…/outfit`, `…/image-refs/affected`.
+- Workflow `img-qwen-edit-quality`, `-draft`, `-outfit`; манифест `image/qwen-image-edit` `2026.12.17-r5`.
+- Пакеты: `orchestration` 2.3.0, `vbook-runtime` 0.13.0, `editor` 0.15.0, `installer` 0.2.18 — **не опубликованы**, backend берёт их через
+  `file:`. До merge вернуть версии из реестра: иначе `packages-published.test.js` падает.
+
 ## 2026-12-13 — выпуск: `@animastor/editor` 0.14.0 из реестра, пин backend
 
 Отчёт — `reports/2026-12-13/book-events.md`.
