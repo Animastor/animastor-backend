@@ -6,13 +6,14 @@
   python3 outfit.py run CFG stage 1 if unfinished, then stage 2 with this cfg (one of "stage2_cfg" in prompts.json)
   python3 outfit.py pack    results.zip only
 
-Installs, downloads and restarts NOTHING; neither the worker nor ComfyUI is touched.
+Installs and restarts NOTHING; neither the worker nor ComfyUI is touched. Downloads only the files listed in "models" of
+prompts.json (none in tests 1-5), next to the model of the canonical workflow, and before the first image.
 One prompt at a time, and only when the ComfyUI queue is empty: worker jobs go first.
 Writes: ./work, ./results.zip and <SUB>/ in ComfyUI input and output. Stdlib only.
 Env: COMFY_URL; PICK_P_YURA=b2, PICK_H_SVETLANA=2 and so on — choose the reference candidate by hand.
 """
-import hashlib, json, os, subprocess, sys, threading, time, traceback
-import struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import hashlib, json, os, shutil, subprocess, sys, threading, time, traceback
+import http.client as http_client, struct, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.join(HERE, "work")
@@ -60,6 +61,9 @@ def connect():
     global BASE, ROOT
     cands = [(os.environ["COMFY_URL"].rstrip("/"), None)] if os.environ.get("COMFY_URL") else []
     for host, prefix, root in find_comfy():
+        if cands and cands[0][0] in (host + prefix, host):      # COMFY_URL names a local one: its folder is known too
+            cands = [(cands[0][0], root)]
+            break
         cands += [(host + prefix, root), (host, root)]
     for url, root in cands:
         BASE = url
@@ -86,6 +90,111 @@ def latent_refs(g, n):
         g[f"31{i}"] = {"class_type": "ReferenceLatent", "inputs": {"conditioning": last, "latent": [f"30{i}", 0]}}
         last = [f"31{i}", 0]
     g["111"]["inputs"]["conditioning"] = last
+
+
+def model_dir():
+    """Folder of the running ComfyUI that holds the workflow's UNet: it is scanned for models and has room planned for them."""
+    name = wf("img-qwen-edit-quality.json")["10"]["inputs"]["unet_name"]
+    return next((d for d in (f"{ROOT}/models/unet", f"{ROOT}/models/diffusion_models") if ROOT and os.path.isfile(f"{d}/{name}")), None)
+
+
+def size_of(path):
+    return os.path.getsize(path) if os.path.isfile(path) else 0
+
+
+def models_missing():
+    """What prevents the download of "models": folder, ComfyUI too old for the format, disk space."""
+    out, d = [], model_dir()
+    if not P.get("models"):
+        return out
+    if not d:
+        return ["каталог моделей ComfyUI (рядом с Q4 Edit-2511)"]
+    ops = f"{ROOT}/comfy/ops.py"
+    if not os.path.isfile(ops) or "full_precision_matrix_mult" not in open(ops, encoding="utf-8").read():
+        out.append("поддержка fp8mixed в ComfyUI (comfy/ops.py); ComfyUI не обновляю")
+    if not os.access(d, os.W_OK):
+        out.append("право записи в " + d)
+    todo = [m for m in P["models"] if size_of(f"{d}/{m['name']}") != m["size"]]
+    if todo:
+        need = P["free_gb"] * 1e9 - sum(size_of(f"{d}/{m['name']}.part") for m in todo)
+        free = shutil.disk_usage(d).free
+        log(f"место в {d}: свободно {free / 1e9:.1f} ГБ, нужно {max(need, 0) / 1e9:.1f} ГБ")
+        if free < need:
+            out.append(f"свободное место: есть {free / 1e9:.1f} ГБ, нужно {need / 1e9:.1f} ГБ в {d}")
+    return out
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while b := f.read(1 << 24):
+            h.update(b)
+    return h.hexdigest()
+
+
+def fetch(m, part):
+    """Resumes until the size matches; gives up after 8 attempts in a row that brought nothing."""
+    idle, shown = 0, time.time()
+    while size_of(part) < m["size"]:
+        have = start = size_of(part)
+        try:
+            req = urllib.request.Request(m["url"], headers={"User-Agent": "model-fetch/1", **({"Range": f"bytes={have}-"} if have else {})})
+            with urllib.request.urlopen(req, timeout=60) as r, open(part, "ab" if r.status == 206 else "wb") as f:
+                if r.status != 206:
+                    have = start = 0
+                while b := r.read(1 << 22):
+                    f.write(b)
+                    have += len(b)
+                    if have > m["size"]:
+                        raise RuntimeError("файл длиннее ожидаемого")
+                    if time.time() - shown > 20:
+                        shown = time.time()
+                        log(f"    {have / 1e9:.1f} из {m['size'] / 1e9:.1f} ГБ")
+        except (OSError, urllib.error.URLError, http_client.HTTPException) as e:
+            if getattr(e, "errno", None) == 28:
+                raise RuntimeError("кончилось место на диске")
+            log(f"    обрыв: {type(e).__name__}: {str(e)[:120]}")
+        idle = 0 if size_of(part) > start else idle + 1
+        if idle >= 8:
+            raise RuntimeError("8 попыток подряд без данных; скачанное сохранено, та же команда продолжит")
+        if size_of(part) < m["size"]:
+            time.sleep(min(60, 3 * 2 ** idle))
+
+
+def get_models():
+    """Downloads and verifies "models"; the final name appears only after the sha256 matched."""
+    d = model_dir()
+    for m in P.get("models", []):
+        dst, part = f"{d}/{m['name']}", f"{d}/{m['name']}.part"
+        for attempt in (1, 2):
+            src = dst if size_of(dst) == m["size"] else part
+            if src == part:
+                if os.path.exists(dst):
+                    raise RuntimeError(f"{dst} уже есть, но другого размера; не перезаписываю")
+                if size_of(part) > m["size"]:
+                    os.remove(part)
+                log(f"качаю {m['name']} ({m['size'] / 1e9:.1f} ГБ), уже есть {size_of(part) / 1e9:.1f} ГБ")
+                fetch(m, part)
+            log(f"проверяю sha256 {m['name']} (1-3 минуты)")
+            got = sha256_file(src)
+            if got == m["sha256"]:
+                if src == part:
+                    os.rename(part, dst)
+                log("    размер и sha256 совпали с Hugging Face")
+                break
+            if src == dst:
+                raise RuntimeError(f"{dst}: sha256 не совпал ({got}); не удаляю, решите сами")
+            os.remove(part)
+            log("    sha256 не совпал, " + ("качаю заново" if attempt == 1 else "остановка"))
+        else:
+            raise RuntimeError("sha256 не совпал дважды")
+        for _ in range(10):      # ComfyUI rescans a folder when its mtime changes
+            seen = http("/object_info/UNETLoader")["UNETLoader"]["input"]["required"]["unet_name"]
+            if m["name"] in (seen[0] if isinstance(seen[0], list) else seen[1]["options"]):
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError(f"ComfyUI не видит {m['name']} без перезапуска; перезапуск не делаю")
 
 
 def check():
@@ -128,7 +237,14 @@ def check():
             miss.append("mmproj энкодера Qwen2.5-VL (models/clip)")
         if not os.path.isfile(f"{ROOT}/models/facedetection/face_detection_yunet_2023mar.onnx"):
             miss.append("YuNet models/facedetection/face_detection_yunet_2023mar.onnx")
-    return sorted(set(miss))
+    for c in {"UNETLoader"} if P.get("models") else ():
+        try:
+            ok = bool((http("/object_info/" + c) or {}).get(c))
+        except urllib.error.HTTPError:
+            ok = False
+        if not ok:
+            miss.append("узел " + c)
+    return sorted(set(miss + models_missing()))
 
 
 def png_meta(buf):
@@ -303,6 +419,11 @@ def run(cfg2=None):
     if miss:
         log("СТОП, не хватает:\n  - " + "\n  - ".join(miss))
         return 3
+    try:
+        get_models()
+    except Exception as e:
+        log(f"СТОП до первой генерации: {type(e).__name__}: {e}")
+        return 4
     for d in ("images", "workflows-sent"):
         os.makedirs(os.path.join(WORK, d), exist_ok=True)
     sp = os.path.join(WORK, "state.json")
@@ -317,13 +438,13 @@ def run(cfg2=None):
     for i, r in enumerate(todo, 1):
         rid = r["id"]
         rec = {k: r[k] for k in ("id", "kind", "seed", "size", "prompt", "negative")}
-        rec.update({k: r[k] for k in ("frame", "variant", "n", "cfg", "ref_mode", "stage") if k in r})
+        rec.update({k: r[k] for k in ("frame", "variant", "n", "cfg", "ref_mode", "stage", "unet", "group") if k in r})
         try:
             refs = [pick(R, g) for g in r["refs"]]
             rec["refs"] = refs
             rec["ref_sha"] = [hashlib.sha256(open(img(x), "rb").read()).hexdigest() for x in refs]
             old = R.get(rid) or {}
-            if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and all(old.get(k) == r.get(k) for k in ("prompt", "negative", "cfg", "ref_mode", "size")) and os.path.exists(img(rid)):
+            if old.get("ok") and old.get("ref_sha") == rec["ref_sha"] and all(old.get(k) == r.get(k) for k in ("prompt", "negative", "cfg", "ref_mode", "size", "seed", "unet")) and os.path.exists(img(rid)):
                 log(f"{rid}: уже готово")
                 continue
             if not refs:
@@ -348,11 +469,13 @@ def run(cfg2=None):
                     if any(v % 16 for s in rec["ref_size"] for v in s):
                         raise RuntimeError(f"реф не кратен 16: {rec['ref_size']}")
                     latent_refs(g, len(refs))
+            if r.get("unet"):
+                g["10"] = {"class_type": "UNETLoader", "inputs": {"unet_name": r["unet"], "weight_dtype": "default"}}
             g["110"]["inputs"].update(width=r["size"][0], height=r["size"][1])
             g["120"]["inputs"]["seed"] = r["seed"]
             g["120"]["inputs"]["cfg"] = r.get("cfg", g["120"]["inputs"]["cfg"])
             json.dump(g, open(os.path.join(WORK, "workflows-sent", rid + ".json"), "w"), ensure_ascii=False, indent=1)
-            log(f"{i}/{len(todo)} {rid}  cfg {g['120']['inputs']['cfg']}  рефы: {', '.join(refs) or '—'}{' (свои латенты)' if r.get('ref_mode') else ''}")
+            log(f"{i}/{len(todo)} {rid}  cfg {g['120']['inputs']['cfg']}  {r.get('unet', 'Q4')[-21:]}  рефы: {', '.join(refs) or '—'}{' (свои латенты)' if r.get('ref_mode') else ''}")
             execute(g, rec, img(rid))
             rec["ok"] = True
             if r["kind"] != "frame":
