@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-17 — состояния картинок книги для редактора (ветка `feat/editor-image-states`)
+
+Контракт — `animastor-docs` `VBOOK_V5_API.md` §4.6; отчёт — `reports/2026-12-17/editor-image-states.md`.
+
+- `GET /api/v1/book/:bookId/image-states` (`routes/book/image-states-routes.cjs`): состояние и версия картинки каждого модуля и
+  страницы. Источник — `services/readiness`, только слой `image`; доступ — общая проверка книги, `Cache-Control: no-store`.
+  Устаревшая запись без файла отдаётся как `pending`. `scene_assets` не читается — 503, а не «вся книга устарела».
+- `services/readiness`: у картинки модуля добавлено `file_version` — версия файла на диске в любом состоянии; `version`
+  (плеер) по-прежнему только у `ready`. У среза книги — `assets_read`.
+- `image/preview`: превью, которое собиралось из старого кадра в момент приёма нового, больше не остаётся: оно несёт время
+  исходника и пересобирается, если старше кадра. Файл превью ставится на место целиком.
+- Тесты: `image-states.test.js`, `no-store-headers.test.js`. npm-пакеты не менялись.
+
 ## 2026-12-17 — манифесты image: модели с закреплённых коммитов Hugging Face (ветка `fix/installer-image-pins`)
 
 Отчёт — `reports/2026-12-17/installer-image-check.md`; `animastor-docs` `04-planning/INSTALLER_ARCHITECTURE.md`, Download Safety.
