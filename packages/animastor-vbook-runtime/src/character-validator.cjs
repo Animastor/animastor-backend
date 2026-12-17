@@ -39,7 +39,7 @@ const BASE_LOOK_ID = 'base';
 // Keys the format (or the voice-reference task, §5.2) defines. Anything else
 // is preserved and reported as `unknown_key`.
 const KNOWN_KEYS = Object.freeze({
-    root: ['schema', 'id', 'name', 'role', 'aliases', 'passport', 'looks', 'voice', 'behaviour', 'image_refs', 'notes'],
+    root: ['schema', 'id', 'name', 'role', 'aliases', 'passport', 'looks', 'voice', 'behaviour', 'image_refs', 'outfit_refs', 'notes'],
     passport: ['appearance', 'appearance_rules_version', 'clothes', 'video_tokens', 'provenance'],
     provenance: ['appearance', 'clothes', 'video_tokens'],
     provenanceEntry: ['origin', 'basis', 'quote', 'chapter_id', 'scene_id', 'unit_id', 'source_offset', 'confidence'],
@@ -47,7 +47,7 @@ const KNOWN_KEYS = Object.freeze({
     reference: ['file', 'sha256', 'ref_text', 'source', 'model', 'seed', 'verification', 'locked', 'candidate_id', 'language', 'source_timbre_sha256', 'verification_override', 'origin', 'verdict'],
     profile: ['baseline', 'quirks', 'reactions'],
     look: ['id', 'label', 'fields', 'appearance_rules_version', 'image_ref', 'notes', 'evidence'],
-    imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note', 'origin', 'auto_verdict', 'appearance_sha256'],
+    imageRef: ['file', 'sha256', 'kind', 'source', 'model', 'seed', 'locked', 'note', 'origin', 'auto_verdict', 'appearance_sha256', 'outfit_sha256', 'portrait_sha256', 'waist'],
     globals: ['schema', 'defaults', 'rules'],
 });
 
@@ -307,9 +307,14 @@ function checkImageRef(report, ref, path, heroId) {
     // the verdict it was pinned with, and the appearance it was drawn from
     if (hasOwn(ref, 'origin')) checkEnum(report, ref.origin, `${path}.origin`, ['auto']);
     if (hasOwn(ref, 'auto_verdict')) checkEnum(report, ref.auto_verdict, `${path}.auto_verdict`, ['approved', 'review']);
-    if (hasOwn(ref, 'appearance_sha256') && (typeof ref.appearance_sha256 !== 'string' || !SHA256_RE.test(ref.appearance_sha256))) {
-        report.schema(`${path}.appearance_sha256`, 'must be 64 lowercase hex characters');
+    // 0.13.0 — §3.5: of a look reference (full_body) also the hash of appearance + clothes, the portrait
+    // it was made from and its crop to the waist
+    for (const key of ['appearance_sha256', 'outfit_sha256', 'portrait_sha256']) {
+        if (hasOwn(ref, key) && (typeof ref[key] !== 'string' || !SHA256_RE.test(ref[key]))) {
+            report.schema(`${path}.${key}`, 'must be 64 lowercase hex characters');
+        }
     }
+    if (hasOwn(ref, 'waist')) checkImageRef(report, ref.waist, `${path}.waist`, heroId);
     if (typeof ref.file === 'string' && ref.file.includes('..')) report.schema(`${path}.file`, 'must not contain ".."');
     warnUnknownKeys(report, ref, KNOWN_KEYS.imageRef, path);
 }
@@ -507,6 +512,10 @@ function validateCharacterFile(doc, options = {}) {
 
     if (hasOwn(doc, 'image_refs') && checkArray(report, doc.image_refs, 'image_refs', { max: 32 })) {
         doc.image_refs.forEach((ref, i) => checkImageRef(report, ref, `image_refs[${i}]`, heroId));
+    }
+
+    if (hasOwn(doc, 'outfit_refs') && checkObject(report, doc.outfit_refs, 'outfit_refs')) {
+        for (const [lookId, ref] of Object.entries(doc.outfit_refs)) checkImageRef(report, ref, `outfit_refs.${lookId}`, heroId);
     }
 
     warnUnknownKeys(report, doc, KNOWN_KEYS.root, '');

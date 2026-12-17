@@ -58,6 +58,13 @@
         "$ref": "#/$defs/imageRef"
       }
     },
+    "outfit_refs": {
+      "type": "object",
+      "description": "Рефы облика A (IMAGE_REFERENCES.md §3.5): id облика (или base) → герой в полный рост в одежде облика, kind full_body.",
+      "additionalProperties": {
+        "$ref": "#/$defs/imageRef"
+      }
+    },
     "notes": {
       "type": "string",
       "maxLength": 10000,
@@ -543,6 +550,35 @@
         "appearance_sha256": {
           "$ref": "#/$defs/sha256",
           "description": "sha256 нормализованного appearance облика, по которому сделан портрет (у загруженного — на момент загрузки); другой appearance сейчас → stale (state outdated), у загруженного — только предупреждение reference_passport_changed."
+        },
+        "outfit_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "IMAGE_REFERENCES.md §3.5: sha256 нормализованных appearance + «\\n» + clothes облика, по которым сделан реф облика (kind full_body)."
+        },
+        "portrait_sha256": {
+          "$ref": "#/$defs/sha256",
+          "description": "sha256 файла портрета, из которого сделан реф облика; другой портрет сейчас → реф устарел."
+        },
+        "waist": {
+          "type": "object",
+          "required": [
+            "file",
+            "sha256"
+          ],
+          "description": "A-waist: программная обрезка рефа облика по пояс, файл рядом с ним.",
+          "properties": {
+            "file": {
+              "type": "string",
+              "pattern": "^refs/images/[a-z0-9_]+/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\\.(png|jpg|jpeg|webp)$",
+              "not": {
+                "pattern": "\\.\\."
+              }
+            },
+            "sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          },
+          "additionalProperties": true
         }
       },
       "additionalProperties": true

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 (2026-12-17, unpublished)
+
+The look reference A (animastor-docs `architecture/IMAGE_REFERENCES.md` §3.5, Р20–Р25; stage 2).
+
+- `hero.outfit_refs{look_id | base: ref}` — the hero from head to toe in the clothes of the look: `kind: "full_body"`,
+  `outfit_sha256` (normalised appearance + "\n" + clothes), `portrait_sha256`, `waist {file, sha256}`. Validator and
+  schema `animastor.character/1` know the fields; older versions keep the key and warn `unknown_key`.
+- `./image-refs.cjs`: `outfitOf`, `getOutfitRef`, `setOutfitRef`, `outfitRefFreshness` (stale: `outfit_changed`,
+  `portrait_changed`), `usableOutfitRef`, `outfitRefState`.
+- `PORTRAIT_SUFFIX` is the prompt of Р20; the previous one is still recognised (`OLD_PORTRAIT_SUFFIXES`).
+- `./appearance-marks.cjs`: `asymmetricMarks(appearance)` — marks a picture may put on the wrong side (Р25).
+
+
 ## 0.12.0 (2026-12-12, unpublished)
 
 Staleness of hero references (animastor-docs `architecture/IMAGE_REFERENCES.md` §7.1).
