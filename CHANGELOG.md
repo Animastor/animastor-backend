@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-17 — референсы изображений, этап 2: профиль книги `reference` (ветка `feat/image-refs-stage2`, не влита)
+## 2026-12-17 — референсы изображений, этап 2: профиль книги `reference` (в main, не выкачен)
 
 Контракт — `animastor-docs` `architecture/IMAGE_REFERENCES.md` (Р14, Р20–Р25, §9.9), `05-frontend/HERO_CARD.md` §6; отчёт —
 `reports/2026-12-17/image-refs-stage2.md`.
