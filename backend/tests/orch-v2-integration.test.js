@@ -606,6 +606,94 @@ describe('orchestration v2 — backend integration (fake worker over HTTP)', fun
         await orch().cancel({ bookId });
     });
 
+    // reports/2026-12-19/voice-pin-not-applied.md (book za_predelami_algoritmov_1797619817093):
+    // auto reference → «Открепить» → candidates → a person pins one of them → «Перегенерировать»
+    // the voiced scene and voice a new one. Every chunk after the pin is cloned from the pinned
+    // file (input_files sha256 + LoadAudio name), the scene made with the auto one is affected
+    // (В9) and its regeneration has a new scene_hash. The same for a hero (dialogue line).
+    for (const voice of ['narrator', 'anna']) {
+        it(`ручное закрепление поверх auto (${voice}): перегенерация и новая сцена клонируются с закреплённого sha256, старое аудио — в «affected»`, async () => {
+            const b = books.get(bookId);
+            b.book = { language: 'ru' };
+            const line = 'Привет, это я, и мой голос звучит ровно и спокойно весь вечер.';
+            if (voice === 'anna') {
+                b.heroes.push({ schema: 'animastor.character/1', id: 'anna', voice: { timbre: 'Warm female voice.', manner: '', timbre_source: 'user' } });
+                for (const [i, s] of b.chapters[0].scenes.entries()) {
+                    s.type = 'dialogue';
+                    s.units = [{ id: `iu-${i + 1}`, type: 'dialogue', text: line, audio: { speaker: 'anna', text: line } }];
+                }
+            }
+            const hero = `/api/v1/book/${bookId}/heroes/${voice}/voice`;
+            // 1. the auto reference (pinned by the backend, origin auto) voices sc-1
+            const auto = lockReference(b, config.OUTPUT_DIR, voice, { candidateId: 'auto-1-1' });
+            voiceOf(b, voice).reference.origin = 'auto';
+            // made from the voice's current description → fresh (not §7.1 stale)
+            voiceOf(b, voice).reference.source_timbre_sha256 = require('@animastor/vbook-runtime/voice').voiceSourceSha256({ id: voice, ...voiceOf(b, voice) });
+            const refsOf = (t) => t.input_files.filter((f) => f.name.startsWith('vref_')).map((f) => f.sha256);
+            const voiceChunk = async (sceneId) => {
+                const tasks = [];
+                for (let t = (await worker.claim()).body.task; t; t = (await worker.claim()).body.task) {
+                    expect(t).to.include({ kind: 'audio_chunk', scene_id: sceneId });
+                    tasks.push(t);
+                    expect((await worker.put(t)).status).to.equal(200);
+                }
+                while (await orch().runLocalOnce()) { /* merge */ }
+                await orch().sweepOnce();
+                return tasks;
+            };
+            expect((await runScene('ch-1', 'sc-1')).status).to.equal(200);
+            const first = await voiceChunk('sc-1');
+            expect(first.length).to.be.above(0);
+            for (const t of first) expect(refsOf(t)).to.include(auto.sha256);
+            const firstHash = (await query(`SELECT input->>'scene_hash' AS h FROM gen_jobs WHERE job_id = $1`, [first[0].job_id])).rows[0].h;
+
+            // 2. the person unpins the auto one, makes a candidate and pins it
+            expect((await api('DELETE', `${hero}/reference`)).status).to.equal(200);
+            const design = await api('POST', `${hero}/candidates/design`, { count: 1, client_action: { kind: 'user_click', source: 'hero_card.voice_design', action_id: `pin-${voice}`, trusted: true } });
+            expect(design.status, JSON.stringify(design.body)).to.equal(200);
+            const ct = (await worker.claim()).body.task;
+            expect(ct.kind).to.equal('voice_reference');
+            const phrase = ct.params['71'].inputs.text;
+            expect((await worker.put(ct, candidateWav({ asr_transcript: phrase, verification_model: 'faster-whisper-small', words: phraseWords(phrase, { start: 0.2, end: 8.6 }) }))).status).to.equal(200);
+            const cand = (await api('GET', `${hero}/candidates`)).body.candidates.find((c) => c.candidate_id === ct.unit_key);
+            expect(cand).to.include({ status: 'ready', verification: 'passed' });
+            expect(cand.sha256).to.not.equal(auto.sha256);
+            const pin = await api('POST', `${hero}/reference`, { name: `${ct.unit_key}.wav`, locked: true });
+            expect(pin.status, JSON.stringify(pin.body)).to.equal(200);
+            expect(voiceOf(b, voice).reference).to.include({ candidate_id: ct.unit_key, sha256: cand.sha256, locked: true });
+            expect(voiceOf(b, voice).reference).to.not.have.property('origin');
+            const aff = (await api('GET', `${hero}/affected`)).body;
+            expect(aff).to.include({ count: 1, hero_id: voice });
+            expect(aff.scenes.map((s) => s.scene_id)).to.deep.equal(['sc-1']);
+
+            // 3. «Перегенерировать» sc-1: the pinned file, a new scene_hash
+            expect((await runScene('ch-1', 'sc-1')).status).to.equal(200);
+            const regen = await voiceChunk('sc-1');
+            expect(regen.length).to.equal(first.length);
+            const pinnedName = `vref_${cand.sha256.slice(0, 32)}.wav`;
+            for (const t of regen) {
+                expect(refsOf(t)).to.include(cand.sha256);
+                expect(refsOf(t)).to.not.include(auto.sha256);
+                expect(JSON.stringify(t.params)).to.include(pinnedName);
+                expect(JSON.stringify(t.params)).to.not.include(auto.name);
+            }
+            const regenHash = (await query(`SELECT input->>'scene_hash' AS h FROM gen_jobs WHERE job_id = $1`, [regen[0].job_id])).rows[0].h;
+            expect(regenHash).to.not.equal(firstHash);
+            expect((await api('GET', `${hero}/affected`)).body.count).to.equal(0);
+
+            // 4. a scene voiced for the first time after the pin
+            expect((await runScene('ch-1', 'sc-2')).status).to.equal(200);
+            for (const t of await voiceChunk('sc-2')) {
+                expect(refsOf(t)).to.include(cand.sha256);
+                expect(refsOf(t)).to.not.include(auto.sha256);
+            }
+            // 5. a late auto candidate never replaces the person's pin (pinAuto, AUTO_VOICE_REFERENCE.md)
+            const late = host.voiceRefs().pinAuto(b, heroStore(bookId), voice, 'auto-1-1');
+            expect(late).to.include({ pinned: false, reason: 'pinned_by_person' });
+            expect(voiceOf(b, voice).reference.candidate_id).to.equal(ct.unit_key);
+        });
+    }
+
     it('AUTO_VOICE_REFERENCE: серия без годного кандидата → сцены пропущены с причиной (В2); 2 серии в сутки → 409 auto_exhausted (В8); «Создать заново» → новая серия; review закрепляется с вердиктом (В5)', async () => {
         const b = books.get(bookId);
         b.book = { language: 'ru' };
