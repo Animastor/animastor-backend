@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-18 — реф A: подошвы у края — `review` (ветка `fix/image-refs-feet`)
+
+Решение владельца по `reports/2026-12-18/image-refs-auto-live.md` §2; отчёт — `reports/2026-12-18/image-refs-feet.md`;
+`animastor-docs` `architecture/IMAGE_REFERENCES.md` §3.5, §5.3, `05-frontend/HERO_CARD.md` §6.
+
+- `outfitCandidateVerdict`: `feet_cut` — единственная проблема и сходство посчитано → `review`, предупреждение `feet_near_edge`,
+  `score` = 100 · сходство; закрепляется кодом, как любой `review`. Без сходства, без лица, два лица, пустой кадр — `retry_needed`.
+- `GET …/looks/:lookId/image-refs`, `…/image-refs/candidates`: `check_feet` у кандидата A; у `outfit` — закреплён ли такой кандидат.
+- Узел-двойник (`facecheck.candidate_verdict`) не менялся — хвост. Кандидаты, принятые до выкатки, не пересчитываются.
+
 ## 2026-12-18 — референсы картинок автоматически во всех книгах (`feat/image-refs-auto`)
 
 Решение владельца 18.12.2026: Р1 и Р4 `animastor-docs` `architecture/IMAGE_REFERENCES.md` изменены (§2, §5, §8.1, §9.10); отчёт —

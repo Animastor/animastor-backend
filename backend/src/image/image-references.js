@@ -165,10 +165,15 @@ function imageCandidateVerdict(check, policy = {}) {
 
 /**
  * THE verdict of a candidate of A (§3.5) — the twin of facecheck.candidate_verdict(kind full_body):
- *   retry_needed — no_check, blank, no_face, multiple_faces, feet_cut (the figure reaches the bottom edge);
+ *   retry_needed — no_check, blank, no_face, multiple_faces; feet_cut without a measured likeness;
  *   review       — no_identity: the likeness to the portrait could not be measured;
+ *                  feet_near_edge (owner 18.12.2026): feet_cut is the ONLY problem and the likeness is
+ *                  measured — the soles reach the bottom strip (BA: 0 and 5 px of floor), the shoes are
+ *                  whole; pinned like any review, the card asks «проверьте ступни»;
  *   approved     — one face, feet in the frame. score = 100 · SFace similarity to the portrait.
  * A low similarity is NOT a problem: it only orders the candidates (SFace is no judge here, §9.8).
+ * The node (facecheck.candidate_verdict) still says retry_needed for feet_cut: the backend's verdict
+ * is the one that counts; the twin is a known tail (IMAGE_REFERENCES §5.3).
  */
 function outfitCandidateVerdict(check, policy = {}) {
     const base = imageCandidateVerdict(check, { ...policy, share_review_min: 0, share_approved_min: 0 });
@@ -177,6 +182,10 @@ function outfitCandidateVerdict(check, policy = {}) {
     if (!problems.length && !(c.bottom && c.bottom.clear === true)) problems.push('feet_cut');
     const similarity = num(c.identity && c.identity.similarity);
     const warnings = similarity === null ? ['no_identity'] : [];
+    if (similarity !== null && problems.length === 1 && problems[0] === 'feet_cut') {
+        problems.length = 0;
+        warnings.push('feet_near_edge');
+    }
     return {
         ...base, problems, warnings,
         verdict: problems.length ? 'retry_needed' : warnings.length ? 'review' : 'approved',

@@ -218,6 +218,8 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, imageP
             verdict: ['approved', 'review', 'retry_needed'].includes(c.verdict) ? c.verdict : null,
             problems: Array.isArray(c.problems) ? c.problems : [],
             warnings: Array.isArray(c.warnings) ? c.warnings : [],
+            // A (owner 18.12.2026): the soles reach the bottom edge — taken, the card asks «проверьте ступни»
+            check_feet: Array.isArray(c.warnings) && c.warnings.includes('feet_near_edge'),
             score: typeof c.score === 'number' ? c.score : null,
             check: c.check && typeof c.check === 'object'
                 ? {
@@ -293,6 +295,8 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, imageP
                 clothes_empty: !info.episodic && !info.clothes,
                 portrait_ready: !!info.portrait,
                 stale_reasons: cur.reasons || [],           // outfit_changed | portrait_changed
+                // the pinned A has the soles at the bottom edge (feet_near_edge): «проверьте ступни»
+                check_feet: candidates.some((c) => c.pinned && c.check_feet),
             } : {}),
             reference: cur.reference,
             reference_state: cur.state,
