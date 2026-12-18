@@ -11,8 +11,10 @@
 // (packages/animastor-orchestration/src/legacy/orchestration/scene-callbacks.js:215–269):
 //   computeUnitTimings(units, realDurationSec, records) — the same formulas:
 //     records with unit_id (measured audio chunks) → actual per-unit sums, the
-//     last chunk counted by its tail duration; a unit without a chunk keeps zero
-//     width; no per-unit data → split of the merged duration by text length
+//     last chunk counted by its tail duration; a record with unit_spans (a
+//     narration chunk that reads several units) splits its duration between
+//     them by the characters each covers (19.12.2026: before, only the first
+//     unit of the chunk got it); a unit without a chunk keeps zero width; no per-unit data → split of the merged duration by text length
 //     (min 200 ms, clamped to the scene end).
 //   writeUnitTimings(db, …) — written inside the audio_merge acceptance
 //     transaction (start_ms, end_ms, estimated_duration_sec, scene_duration_sec,
@@ -48,7 +50,7 @@ const textLen = (u) => {
  * Legacy IU-RECALC formulas.
  * @param {Array<{unit_id:string, text_length?:number, text?:string}>} units scene units in order
  * @param {number} realDurationSec duration of the merged scene audio
- * @param {Array<{chunk_index:number, unit_id:string|null, raw_duration_sec:number, tail_duration_sec:number}>|null} records
+ * @param {Array<{chunk_index:number, unit_id:string|null, unit_spans?:Array<{unit_id:string, chars:number}>, raw_duration_sec:number, tail_duration_sec:number}>|null} records
  * @returns {Array<{unit_id, scene_order, start_ms, end_ms, estimated_duration_sec, text_proportion, scene_duration_sec, mode}>}
  */
 function computeUnitTimings(units, realDurationSec, records) {
@@ -57,18 +59,28 @@ function computeUnitTimings(units, realDurationSec, records) {
     const lastIdx = recs.length ? Math.max(...recs.map((r) => r.chunk_index)) : null;
     const perUnit = {};
     for (const r of recs) {
+        const dur = Number(r.chunk_index === lastIdx && r.tail_duration_sec ? r.tail_duration_sec : r.raw_duration_sec) || 0;
+        // a chunk that reads several units (narration: sentences packed up to 250 chars)
+        // → its duration split between them by the characters each one covers
+        const spans = Array.isArray(r.unit_spans) ? r.unit_spans.filter((x) => x && x.unit_id && Number(x.chars) > 0) : [];
+        if (spans.length) {
+            const chars = spans.reduce((t, x) => t + Number(x.chars), 0);
+            for (const x of spans) perUnit[x.unit_id] = (perUnit[x.unit_id] || 0) + dur * (Number(x.chars) / chars);
+            continue;
+        }
         if (!r.unit_id) continue;
-        const dur = r.chunk_index === lastIdx && r.tail_duration_sec ? r.tail_duration_sec : r.raw_duration_sec;
-        perUnit[r.unit_id] = (perUnit[r.unit_id] || 0) + (Number(dur) || 0);
+        perUnit[r.unit_id] = (perUnit[r.unit_id] || 0) + dur;
     }
     const out = [];
     if (Object.keys(perUnit).length > 0) {
         let cursor = 0;
+        let acc = 0;
         units.forEach((u, i) => {
             const actual = perUnit[u.unit_id] ?? null;
             const start = cursor;
             let end; let est;
-            if (actual != null && actual > 0) { end = cursor + Math.round(actual * 1000); est = parseFloat(actual.toFixed(3)); }
+            // the cursor is kept in seconds and rounded per boundary: split shares never drift
+            if (actual != null && actual > 0) { acc += actual; end = Math.round(acc * 1000); est = parseFloat(actual.toFixed(3)); }
             else { end = cursor; est = 0; }                         // no chunk for this unit → zero width
             cursor = end;
             out.push({ unit_id: u.unit_id, scene_order: i, start_ms: start, end_ms: end, estimated_duration_sec: est,
