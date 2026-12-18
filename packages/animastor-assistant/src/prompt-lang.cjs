@@ -19,7 +19,7 @@ const FIELD_LANGUAGE_RULES = [
     '- unit: `image` (prompt, shot, style, lighting, quality, negative), `video.action`, `state` (the emotions of the heroes);',
     '- `locations.*.description`, every value of `environment` (of a location and of `scene.location`);',
     '- `bible.render_rules.style`, `bible.country`, `bible.epoch`;',
-    '- `image/prompt` of a page — only the inscription itself, in double quotes after `text on the page:`, stays in the language of the book.',
+    '- `image/prompt` of a page — it describes the background only, without the text of the page (the server lays the text over it);',
     'In these fields name a hero by its id (`yura`), not by its name («Юра»).',
     'These fields are in the language of the BOOK: hero `name`, `aliases`, `notes`, `behaviour.profile` (baseline, quirks, reactions); titles of the book, chapters and scenes; unit `text`; `audio.text`; page `text` and `audio/text`.',
     'The server refuses an edit whose model fields are not in English, and tells the user itself that they were written in English.',

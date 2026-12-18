@@ -82,8 +82,10 @@ async function reconcileFromDiff(bookId, dirtyScenes, loadedBook) {
             scenesUpdated = items.length;
         }
 
-        // Mark scene_assets as stale for changed scenes
-        assetsStale = await markSceneAssetsStale(bookId, changedKeys);
+        // Mark scene_assets as stale for changed scenes — only the asset types of their dirty
+        // layers (18.12.2026: an audio.text edit no longer makes the picture stale)
+        const layersOf = new Map(changed.map((d) => [SCENE_KEY(d.chapter_id, d.scene_id), d.dirty_layers]));
+        assetsStale = await markSceneAssetsStale(bookId, changedKeys, layersOf);
 
         // (2026-11-28, этап 4: the legacy generation_tasks registry is gone —
         // nothing to cancel here; orchestration v2 compares hashes at claim time.)
@@ -218,10 +220,37 @@ async function updateSceneHashes(bookId, items) {
     }
 }
 
-async function markSceneAssetsStale(bookId, chapterSceneKeys) {
+/**
+ * The asset types a set of dirty layers makes stale (18.12.2026). A video is made
+ * of the picture and the voice; storyboard / preview of the picture; subtitles of
+ * the voice; the manifest of everything. No layers known (the full sync, an old
+ * caller) → null: every type, as before.
+ */
+const LAYER_ASSETS = Object.freeze({
+    image: ['image', 'video', 'storyboard', 'preview', 'manifest'],
+    audio: ['audio', 'video', 'subtitle', 'manifest'],
+    video: ['video', 'manifest'],
+});
+function assetTypesOf(layers) {
+    if (!Array.isArray(layers) || !layers.length) return null;
+    const out = new Set();
+    for (const l of layers) {
+        if (!LAYER_ASSETS[l]) return null;            // a layer this table does not know → all types
+        for (const t of LAYER_ASSETS[l]) out.add(t);
+    }
+    return [...out];
+}
+
+/**
+ * @param {string} bookId
+ * @param {string[]} chapterSceneKeys
+ * @param {Map<string,string[]>} [layersOf]  key → dirty_layers (book-diff); absent → all asset types
+ */
+async function markSceneAssetsStale(bookId, chapterSceneKeys, layersOf = null) {
     let total = 0;
     for (const key of chapterSceneKeys) {
         const [chapterId, sceneId] = splitKey(key);
+        const types = assetTypesOf(layersOf && layersOf.get(key));
 
         // R15+: Upsert — garantiert, dass für jede geänderte Szene ein
         // scene_assets-Eintrag existiert. So kann die Versionsprüfung in
@@ -240,14 +269,16 @@ async function markSceneAssetsStale(bookId, chapterSceneKeys) {
             FROM scenes sv
             WHERE sa.book_id = $1 AND sa.chapter_id = $2 AND sa.scene_id = $3
               AND sa.status = 'ready'
+              AND ($4::text[] IS NULL OR sa.asset_type = ANY($4::text[]))
               AND sv.book_id = $1 AND sv.chapter_id = $2 AND sv.scene_id = $3
-        `, [bookId, chapterId, sceneId]);
+        `, [bookId, chapterId, sceneId, types]);
 
         // 2. No ready row changed: existing rows of the key get the new version
         //    stamp (ensureSyntheticStaleAsset). 10.12.2026: when the element has
         //    no asset rows at all, no synthetic 'stale' row is created any more
         //    (nothing generated → nothing outdated).
-        if (updateResult.rowCount === 0) {
+        //    Its rows are audio rows: only when the audio layer is dirty (or the layers are unknown).
+        if (updateResult.rowCount === 0 && (types === null || types.includes('audio'))) {
             const ensured = await ensureSyntheticStaleAsset(bookId, chapterId, sceneId);
             total += ensured || 0;
         } else {
@@ -337,5 +368,6 @@ module.exports = {
     reconcileFromDiff,
     updateSceneHashes,
     markSceneAssetsStale,
+    assetTypesOf,
     purgeRemovedSceneRows,
 };

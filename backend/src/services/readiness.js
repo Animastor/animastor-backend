@@ -37,11 +37,21 @@ const fs = require('fs');
 const path = require('path');
 const genTargets = require('../orchestration-v2/gen-targets');
 const { noReferenceOf } = require('../orchestration-v2/image-ports');
+const composite = require('../image/page-composite');
 
 const STATES = Object.freeze(['ready', 'stale', 'pending', 'missing', 'none']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
 
 const short = (h) => (typeof h === 'string' && h ? h.replace(/^[a-z0-9-]+:/, '').slice(0, 16) : null);
+/**
+ * The file to show / export for an image answer: an overlay page → its composite
+ * (drawn now when missing), anything else → the file as it is. Null — nothing.
+ */
+async function pictureFile(img) {
+    if (!img) return null;
+    if (img.overlay) return img.overlay.render();
+    return img.file || null;
+}
 const exists = (p) => { try { return !!p && fs.statSync(p).isFile(); } catch (_) { return false; } };
 const mtimeVersion = (p) => { try { return Math.floor(fs.statSync(p).mtimeMs).toString(16); } catch (_) { return null; } };
 
@@ -196,6 +206,24 @@ function createReadiness(o) {
                 };
             }
             const page = genTargets.isPageEntry(entry);
+            // VBOOK_FORMAT_V5 §6.5: an overlay page shows its background WITH the text laid over it —
+            // the composite (page-composite): its own file name and version (background version + text
+            // layer), drawn on first read through `overlay.render()`; readiness stays the background's
+            let overlay = null;
+            const pu = page ? unitStates[genTargets.PAGE_IMAGE_UNIT] : null;
+            if (pu && pu.file && units[0].text_mode === 'overlay' && entry.page) {
+                const bgFile = pu.file;
+                const bgVersion = pu.file_version;
+                const cVersion = composite.compositeVersion(bgVersion, entry.page);
+                overlay = {
+                    background: bgFile,
+                    background_version: bgVersion,
+                    file: file(composite.compositeName(path.basename(bgFile), bgVersion, entry.page)),
+                    version: cVersion,
+                    render: () => composite.ensure({ background: bgFile, backgroundVersion: bgVersion, page: entry.page, log }),
+                };
+                Object.assign(pu, { background_file: bgFile, file: overlay.file, file_version: cVersion, version: pu.version ? cVersion : null });
+            }
             const base = {
                 // the element's picture: a page → its `page` unit; a scene → the
                 // picture of its first unit (JSON order) that has a file (exact names)
@@ -203,13 +231,14 @@ function createReadiness(o) {
                     ? (unitStates[genTargets.PAGE_IMAGE_UNIT] ? unitStates[genTargets.PAGE_IMAGE_UNIT].file : null)
                     : ((units.map((u) => unitStates[u.unit_key]).find((x) => x.file) || {}).file || null),
                 hash: row ? row.scene_hash || null : null, current_hash: current, units: unitStates,
+                ...(overlay ? { overlay } : {}),
             };
             if (row && row.status === 'ready') {
                 if (!allFiles) return result('missing', { ...base, reason: 'file_absent' });
                 // a scene whose other frames are current and some are «без референса» is ready to play
                 const allReady = units.every((u) => unitStates[u.unit_key].state === 'ready');
                 if (row.scene_hash !== current && !allReady) return result('stale', { ...base, reason: 'hash_differs' });
-                return result('ready', { ...base, version: short(row.sha256) || short(row.scene_hash) });
+                return result('ready', { ...base, version: overlay ? overlay.version : (short(row.sha256) || short(row.scene_hash)) });
             }
             if (row && row.status === 'stale') return result('stale', { ...base, reason: 'row_stale' });
             if (anyFile) return result('stale', { ...base, reason: 'not_accepted' });
@@ -317,4 +346,4 @@ function createReadiness(o) {
     return { forBook, readiness };
 }
 
-module.exports = { createReadiness, STATES, LAYERS };
+module.exports = { createReadiness, pictureFile, STATES, LAYERS };

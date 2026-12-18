@@ -12,6 +12,9 @@
 //     ({book}__pages_{page_id}_page.png); a scene: {prefix}.png — never «the
 //     first png of the prefix»; it carries ETag / Last-Modified /
 //     Cache-Control like the audio and the video (streamFileWithRange).
+// 0.5.0 (VBook 5 §6.5, page text by overlay): a page whose text is laid over
+//     its background is served as the composite ({…}_page.t<hash>.png) the
+//     readiness answer names; a new text → a new file → a new ETag.
 // The playback queue hands out these URLs with `?v=<version>`; the routes
 // serve the current file whatever `v` is (the version is a cache key).
 
@@ -55,6 +58,17 @@ module.exports = function(app, ctx) {
             if (chapterId === PAGES_CHAPTER) {
                 const buildId = ctx.getEffectiveBuildId(bookId, req.query.build_id, ctx.log);
                 filePath = path.join(ctx.buildDir(buildId), naming.pageImageName(bookId, sceneId));
+                // 0.5.0 (VBOOK_FORMAT_V5 §6.5): an overlay page — its background with the text laid
+                // over it (the host's readiness answer: `overlay.render()` draws the composite once)
+                const view = ctx.readinessOf ? await ctx.readinessOf(bookId) : null;
+                const img = view ? await view.get(chapterId, sceneId, 'image') : null;
+                if (img && img.overlay && img.overlay.background === filePath) {
+                    try {
+                        filePath = await img.overlay.render();
+                    } catch (err) {
+                        if (ctx.log) ctx.log(`[PLAYER] page ${sceneId}: the text could not be laid over (${err.message}) — the background is served`);
+                    }
+                }
             } else {
                 // a scene has one picture per unit: the scene picture is the one of
                 // its first unit (JSON order) that has a file — exact names from the

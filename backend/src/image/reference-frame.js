@@ -19,6 +19,7 @@ const assemblyProfile = require('@animastor/generation').promptProfiles.assembly
 const { passportHeroes } = require('@animastor/vbook-runtime/heroes.cjs');
 const { resolveHeroLook } = require('@animastor/vbook-runtime/looks.cjs');
 const promptBuilder = require('./prompt-builder');
+const pageTextMode = require('./page-text-mode');
 const genTargets = require('../orchestration-v2/gen-targets');
 
 const WORKFLOW_OF_MODE = Object.freeze({ quality: 'img-qwen-edit-quality', draft: 'img-qwen-edit-draft' });
@@ -203,7 +204,10 @@ function buildReferenceFrame(unit, sceneData, loadedBook, { mode, refOf, framesO
     const out = { workflow, workflow_name: workflowName, profile, inputs: [], refs: [], refs_truncated: [], needs: [], text_heroes: [], only_heroes: false, look_patch: [] };
     if (genTargets.isPageEntry(sceneData)) {
         out.prompt = promptBuilder.buildPagePrompt(unit);
-        out.negative = customNegative;
+        // §6.5: the background of an overlay page — no letters (the profile's pages.background_negative)
+        out.negative = unit && unit.text_mode !== 'model'
+            ? [customNegative, pageTextMode.backgroundNegative(profile)].filter(Boolean).join(', ')
+            : customNegative;
     } else {
         const cls = shotClass(unit && unit.image && unit.image.shot);
         const passport = new Set(passportHeroes(loadedBook).map((h) => h.id));

@@ -12,6 +12,7 @@ const charUtils = require('@animastor/generation').promptProfiles.characterUtils
 // resolution: placeholder stripping and gluing the description.
 const { passportHeroes } = require('@animastor/vbook-runtime/heroes.cjs');
 const { resolveHeroLook } = require('@animastor/vbook-runtime/looks.cjs');
+const pagesLib = require('@animastor/vbook-runtime/pages');
 const assembly = require('@animastor/generation').promptProfiles.assemblyProfile;
 
 function resolveRenderMode(scene, book) {
@@ -181,12 +182,31 @@ function isPagePayload(iuPayload) {
 }
 
 /**
- * The image prompt of a page: page.image.prompt as is + quality (when the
- * prompt has no «image quality:») + «text on the page» (when the prompt does
- * not mention the page text already).
+ * The image prompt of a page (VBOOK_FORMAT_V5 §6.2, §6.5). `mode` — how the text
+ * is drawn (image-ports: the page's text_rendering, else the image profile of the
+ * book's language; the unit carries it as `text_mode`):
+ *   overlay — the BACKGROUND (runtime pagePromptFor: no text block, the empty
+ *             area of the text zone, «no text, no letters»), + quality when the
+ *             prompt has none. The text never enters the prompt;
+ *   model   — the model writes the text: the typography prompt with the current
+ *             text (runtime pagePromptFor) + quality (when the prompt has no
+ *             «image quality:») + «text on the page» (when the prompt does not
+ *             mention the page text already) — the prompt of before 18.12.2026.
  */
-function buildPagePrompt(page) {
-    const directPrompt = String((page.image && page.image.prompt) || '').trim();
+function buildPagePrompt(page, mode = page && page.text_mode) {
+    if (mode !== 'model') {
+        let p = pagesLib.pagePromptFor(page, 'overlay');
+        if (!/image quality\s*:/i.test(p)) p += `, image quality: ${(page.image && page.image.quality) || 'high detail, sharp focus'}`;
+        return p;
+    }
+    // the prompt of before 18.12.2026: an auto prompt (the template of any zone / text) → the
+    // template with the CURRENT text (a text edit no longer rebuilds the stored prompt); a
+    // person's prompt as it is — only a text block of an older text is cut off
+    const pageText0 = String(page.text || '').trim().replace(/"/g, "'");
+    let stored = String((page.image && page.image.prompt) || '').trim();
+    if (pagesLib.isAutoPagePrompt(page)) stored = pagesLib.pagePrompt(page.kind, page.text || '', page.style);
+    else if (pageText0 && !promptMentionsPageText(stored, pageText0)) stored = pagesLib.stripPageTextBlock(stored);
+    const directPrompt = stored.trim();
     const instructionParts = [];
     if (directPrompt) instructionParts.push(directPrompt);
     // Only a REAL quality spec ("image quality: …") suppresses the default —
@@ -195,7 +215,7 @@ function buildPagePrompt(page) {
         instructionParts.push(`image quality: ${(page.image && page.image.quality) || 'high detail, crisp lettering, sharp focus'}`);
     }
     let finalPrompt = helpers.cleanJoin(instructionParts);
-    const pageText = String(page.text || '').trim().replace(/"/g, "'");
+    const pageText = pageText0;
     if (pageText && !promptMentionsPageText(directPrompt, pageText)) {
         finalPrompt += `. text on the page: "${pageText.slice(0, 300)}"`;
     }

@@ -43,6 +43,7 @@ const {
     validateCharacterFile, validateBehaviourGlobals,
 } = require('./character-validator.cjs');
 const { CANONICAL_ID_RE } = require('./heroes.cjs');
+const pagesLib = require('./pages.cjs');
 
 const CHAPTER_ID_RE = /^ch-[a-f0-9]{6,}$/;
 const SCENE_ID_RE = /^sc-[a-f0-9]{6,}$/;
@@ -177,6 +178,27 @@ function validatePage(page, label, errors, warnings) {
     }
     for (const key of ['source_start', 'source_end']) {
         if (!isOffset(page[key])) errors.push(`${label}: ${key} must be null or a non-negative integer`);
+    }
+    // §6.5 (18.12.2026): text by overlay
+    if (page.text_rendering !== undefined && page.text_rendering !== null && !pagesLib.TEXT_RENDERINGS.includes(page.text_rendering)) {
+        errors.push(`${label}: text_rendering must be null, "overlay" or "model"`);
+    }
+    if (page.text_layer !== undefined && page.text_layer !== null) {
+        if (!isPlainObject(page.text_layer)) {
+            errors.push(`${label}: text_layer must be an object or null`);
+        } else {
+            for (const [field, value] of Object.entries(page.text_layer)) {
+                if (!pagesLib.TEXT_LAYER_FIELDS.includes(field)) {
+                    warnings.push(`${label}: unknown text_layer field "${field}" — kept as it is`);
+                    continue;
+                }
+                const why = pagesLib.textLayerFieldError(field, value);
+                if (!why) continue;
+                // a font of a newer set is drawn with the default one: a warning, not an error
+                if (field === 'font' && typeof value === 'string' && value) warnings.push(`${label}: text_layer.font "${value}" is not in the font set — the default font is used`);
+                else errors.push(`${label}: text_layer.${why}`);
+            }
+        }
     }
 }
 

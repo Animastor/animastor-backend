@@ -387,13 +387,13 @@ describe('Coreference — buildImagePrompt passport injection', () => {
 // must know WHAT text to typeset, not just the visual style (P8)
 // ======================================================
 
-describe('buildImagePrompt — page text injection (VBook 5 pages)', () => {
+describe('buildImagePrompt — page text injection (VBook 5 pages, text_mode model)', () => {
 
     const bookPayload = { heroes: [], locations: {} };
 
     it('injects the page text when image.prompt carries only the style instruction', () => {
         const unit = {
-            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
+            type: 'page', text_mode: 'model', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог\nМир на переломе эпох',
             image: { prompt: 'Chapter 1 title page typography, book style' },
         };
@@ -405,7 +405,7 @@ describe('buildImagePrompt — page text injection (VBook 5 pages)', () => {
 
     it('does not duplicate the page text or quality when the prompt already carries them', () => {
         const unit = {
-            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
+            type: 'page', text_mode: 'model', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог\nМир на переломе эпох',
             image: { prompt: 'Пролог title page, Мир на переломе эпох, book style, image quality: high detail, crisp lettering, sharp focus. text on the page: "Пролог\nМир на переломе эпох"' },
         };
@@ -417,7 +417,7 @@ describe('buildImagePrompt — page text injection (VBook 5 pages)', () => {
 
     it('uses the unit image.quality override and keeps it before the content block', () => {
         const unit = {
-            type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
+            type: 'page', text_mode: 'model', page_id: 'pg-1a2b3c4d', kind: 'chapter_title',
             text: 'Пролог',
             image: { prompt: 'title page typography, soviet book style', quality: 'ultra sharp lettering' },
         };
@@ -430,11 +430,48 @@ describe('buildImagePrompt — page text injection (VBook 5 pages)', () => {
 
     it('adds the default quality when the unit has no page text', () => {
         const unit = {
-            type: 'page', page_id: 'pg-00000001', kind: 'cover',
+            type: 'page', text_mode: 'model', page_id: 'pg-00000001', kind: 'cover',
             image: { prompt: 'Book cover typography, elegant design' },
         };
         const result = buildImagePrompt(unit, { participants: [] }, {}, bookPayload);
         expect(result).to.equal('Book cover typography, elegant design, image quality: high detail, crisp lettering, sharp focus');
+    });
+});
+
+
+describe('buildImagePrompt — a page by overlay (VBOOK_FORMAT_V5 §6.5)', () => {
+    const pagesLib = require('@animastor/vbook-runtime/pages');
+    const bookPayload = { heroes: [], locations: {} };
+    const legacy = () => ({
+        type: 'page', page_id: 'pg-1a2b3c4d', kind: 'chapter_title', style: 'soviet_book_page',
+        text: 'Глава первая\nУтро',
+        image: { prompt: pagesLib.pagePrompt('chapter_title', 'Глава первая\nУтро', 'soviet_book_page') },
+    });
+    it('overlay (the default): the background prompt — no text, no «typography», the empty area of the zone', () => {
+        const result = buildImagePrompt(legacy(), { participants: [] }, {}, bookPayload);
+        expect(result).to.equal(pagesLib.pageBackgroundPrompt('chapter_title', 'soviet_book_page', 'center'));
+        expect(result).to.not.match(/typograph|text on the page|Глава|Утро/i);
+        expect(result).to.include('empty area for title in the center, no text, no letters');
+    });
+    it('overlay: a person\'s prompt loses its text block and gets the empty-area clause', () => {
+        const u = { ...legacy(), image: { prompt: 'a misty river at dawn. text on the page: "Глава первая"' }, text_layer: { zone: 'bottom' } };
+        const result = buildImagePrompt(u, { participants: [] }, {}, bookPayload);
+        expect(result).to.match(/^a misty river at dawn, empty area for title in the lower third, no text, no letters/);
+        expect(result).to.not.include('Глава');
+    });
+    it('model: a page of before 18.12.2026 keeps its prompt byte for byte (its hash in model mode stays)', () => {
+        const u = { ...legacy(), text_mode: 'model' };
+        expect(buildImagePrompt(u, { participants: [] }, {}, bookPayload)).to.equal(u.image.prompt);
+    });
+    it('model: a new text with the old auto prompt → the template with the new text', () => {
+        const u = { ...legacy(), text_mode: 'model', text: 'Глава вторая' };
+        const result = buildImagePrompt(u, { participants: [] }, {}, bookPayload);
+        expect(result).to.equal(pagesLib.pagePrompt('chapter_title', 'Глава вторая', 'soviet_book_page'));
+    });
+    it('model: a person\'s prompt with the text of an older text → the old block is replaced', () => {
+        const u = { ...legacy(), text_mode: 'model', text: 'Глава вторая', image: { prompt: 'old paper, image quality: crisp. text on the page: "Глава первая"' } };
+        const result = buildImagePrompt(u, { participants: [] }, {}, bookPayload);
+        expect(result).to.equal('old paper, image quality: crisp. text on the page: "Глава вторая"');
     });
 });
 

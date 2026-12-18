@@ -57,7 +57,7 @@ const chapterLabels = () => new Map([['ch-00000001', 'Пролог'], ['ch-00000
 
 const engine = createChatEngine({}, {
     validateBundleObject: () => ({ valid: true, errors: [] }), aiProfile: null,
-    collectPlaybackOrder, chapterLabels, pagePrompt: (kind, text, style) => `${kind}|${style}|${text}`,
+    collectPlaybackOrder, chapterLabels, pages: require('../../animastor-vbook-runtime/src/pages.cjs'),
 });
 const bare = createChatEngine({}, { validateBundleObject: () => ({ valid: true, errors: [] }), aiProfile: null });
 
@@ -129,12 +129,12 @@ describe('V5-6.3: a page path by storage is read as its id path', () => {
     ];
     const at = (o, keys) => keys.reduce((v, k) => v[k], o);
     for (const [path, keys] of cases) {
-        it(`${path} → applied like /pages/<id>/text (prompt rebuilt)`, () => {
+        it(`${path} → applied like /pages/<id>/text (the prompt is kept: the text is laid over, §6.5)`, () => {
             const r = engine.applyPatches(BOOK, [{ op: 'replace', path, value: 'X' }]);
             expect(r.errors).to.deep.equal([]);
             const pg = at(r.result, keys);
             expect(pg.text).to.equal('X');
-            expect(pg.image.prompt).to.equal(`${pg.kind}|soviet_book_page|X`);
+            expect(pg.image.prompt).to.equal(at(BOOK, keys).image.prompt);
         });
     }
     it('the same field rules: a non-editable field by storage path is refused with the id-path hint', () => {
@@ -145,11 +145,11 @@ describe('V5-6.3: a page path by storage is read as its id path', () => {
         expect(engine.applyPatches(BOOK, [{ op: 'remove', path: '/book/cover' }]).errors.join('\n')).to.include('/pages/pg-0000c0de/<field>');
         expect(engine.applyPatches(BOOK, [{ op: 'replace', path: '/chapters/9/title_page/text', value: 'X' }]).errors.join('\n')).to.include('/pages/<page_id>/<field>');
     });
-    it('the same edit by id applies (and rebuilds the prompt)', () => {
+    it('the same edit by id applies (the prompt is kept)', () => {
         const r = engine.applyPatches(BOOK, [{ op: 'replace', path: '/pages/pg-00000b02/text', value: 'Глава первая\nПолдень' }]);
         expect(r.errors).to.deep.equal([]);
         expect(r.result.chapters[1].title_page.text).to.equal('Глава первая\nПолдень');
-        expect(r.result.chapters[1].title_page.image.prompt).to.equal('chapter_title|soviet_book_page|Глава первая\nПолдень');
+        expect(r.result.chapters[1].title_page.image.prompt).to.equal(BOOK.chapters[1].title_page.image.prompt);
     });
     it('a scene by its real index: /chapters/1/scenes/0 is the first scene of the text', () => {
         const r = engine.applyPatches(BOOK, [{ op: 'replace', path: '/chapters/1/scenes/0/units/0/text', value: 'Он шёл быстро.' }]);

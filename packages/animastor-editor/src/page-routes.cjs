@@ -4,16 +4,24 @@
 //   POST  /api/v1/book/:bookId/cover          «Добавить обложку» { title, author? }
 //   DELETE /api/v1/book/:bookId/cover         remove the cover page + its files (as a scene)
 //   PATCH /api/v1/book/:bookId/pages/:pageId  { fields: { text, style, image.prompt,
-//                                               audio.text, audio.voice, audio, hold_seconds } }
+//                                               audio.text, audio.voice, audio, hold_seconds,
+//                                               text_layer, text_rendering } }
 //   POST  /api/v1/book/:bookId/chapters/:chapterId/title-page/rebuild
 //                                             rebuild the chapter title page from the chapter
 //                                             heading (label / number_text / title) — explicit:
 //                                             PATCH title never rebuilds it (manual edits stay)
 // A page is edited by its own panel (text, text for the voice, style,
-// prompt). Changing `text` or `style` re-builds `image.prompt` from the
-// template unless the same request sends its own prompt. Invalidation is the
-// page rule of step 3 (backend page-dirty via bookDiff): text/style/prompt →
-// image, audio.text/voice → audio, hold_seconds → nothing.
+// prompt, text layer). 0.16.0 (VBOOK_FORMAT_V5 §6.5, page text by overlay):
+// the stored auto prompt is the BACKGROUND prompt (no text); the text never
+// rebuilds it. `style` or the zone of `text_layer` rebuild it when it was auto
+// (runtime rebuiltPagePrompt) and the request sends no prompt of its own; a
+// person's prompt is kept. `text_layer` — an object of fields over the current
+// layer (font, weight, italic, size, zone, align, color, effect), null — the
+// defaults of the kind; `text_rendering` — null | "overlay" | "model".
+// Invalidation is the backend page rule (page-dirty via bookDiff, by mode):
+// overlay — style / zone / prompt → image, the text and the rest of the layer
+// → nothing (laid over on read); model — text / style / prompt → image;
+// audio.text/voice → audio; hold_seconds → nothing.
 
 'use strict';
 
@@ -22,7 +30,7 @@ const { revOf, refusedByRev } = require('./rev.cjs');
 
 // 0.9.0 (VBook 5 step 4c): the step after every commit (host book-persist)
 const { createAfterCommit } = require('./after-commit.cjs');
-const PAGE_FIELDS = new Set(['text', 'style', 'image.prompt', 'audio.text', 'audio.voice', 'audio', 'hold_seconds']);
+const PAGE_FIELDS = new Set(['text', 'style', 'image.prompt', 'audio.text', 'audio.voice', 'audio', 'hold_seconds', 'text_layer', 'text_rendering']);
 const TEXT_MAX = 2000;
 const PAGES_CHAPTER = '_pages';
 
@@ -38,6 +46,7 @@ function applyPageFields(page, fields, promptLimit) {
     const unknown = keys.filter((k) => !PAGE_FIELDS.has(k));
     if (unknown.length) throw new PageFieldError(unknown[0], `unknown page field: ${unknown.join(', ')}`);
     if (keys.length === 0) throw new PageFieldError(null, 'no fields');
+    const before = { ...page, image: page.image ? { ...page.image } : page.image };
 
     if (fields.text !== undefined) {
         if (!str(fields.text) || !fields.text.trim()) throw new PageFieldError('text', 'text must be a non-empty string');
@@ -75,13 +84,28 @@ function applyPageFields(page, fields, promptLimit) {
         }
         page.hold_seconds = h;
     }
+    if (fields.text_rendering !== undefined) {
+        const m = fields.text_rendering;
+        if (!(m === null || pages.TEXT_RENDERINGS.includes(m))) throw new PageFieldError('text_rendering', `text_rendering must be null or one of ${pages.TEXT_RENDERINGS.join(', ')}`);
+        page.text_rendering = m;
+    }
+    if (fields.text_layer !== undefined) {
+        const r = pages.patchTextLayer(page, fields.text_layer);
+        if (r.error) throw new PageFieldError(r.field ? `text_layer.${r.field}` : 'text_layer', r.error);
+        page.text_layer = r.layer;
+    }
     if (fields['image.prompt'] !== undefined) {
         const p = fields['image.prompt'];
         if (!str(p) || !p.trim()) throw new PageFieldError('image.prompt', 'image.prompt must be a non-empty string');
         if (promptLimit && p.length > promptLimit) throw new PageFieldError('image.prompt', `image.prompt is longer than ${promptLimit} characters`);
         page.image = { ...(page.image || {}), prompt: p };
-    } else if (fields.text !== undefined || fields.style !== undefined) {
-        page.image = { ...(page.image || {}), prompt: pages.pagePrompt(page.kind, page.text, page.style) };
+    } else if (fields.style !== undefined || fields.text_layer !== undefined) {
+        // §6.5: the background prompt follows the style and the zone — only when it was auto
+        const zoneBefore = pages.pageTextLayer(before).zone;
+        if (fields.style !== undefined || pages.pageTextLayer(page).zone !== zoneBefore) {
+            const rebuilt = pages.rebuiltPagePrompt(before, page);
+            if (rebuilt) page.image = { ...(page.image || {}), prompt: rebuilt };
+        }
     }
     return page;
 }
@@ -188,7 +212,8 @@ function registerPageRoutes(app, ctx) {
                     ...old,
                     text: built.text,
                     style,
-                    image: { ...(old.image || {}), prompt: pages.pagePrompt(old.kind || built.kind, built.text, style) },
+                    // §6.5: the background prompt of the style and of the page's zone (the text is laid over)
+                    image: { ...(old.image || {}), prompt: pages.pageBackgroundPrompt(old.kind || built.kind, style, pages.pageTextLayer({ ...old, style }).zone) },
                     audio: built.audio ? { ...built.audio, voice: (old.audio && old.audio.voice) || built.audio.voice } : null,
                 };
             }

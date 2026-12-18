@@ -1,0 +1,13 @@
+{
+    "_comment": "The OFL font set of page text overlay (animastor-docs VBOOK_FORMAT_V5 §6.5). Files are the unmodified TTF of github.com/google/fonts (ofl/<dir>, main, 2026-12-18) with their OFL.txt. Ids = @animastor/vbook-runtime pages.TEXT_FONTS. Variable fonts: Pango picks the named instance (Regular / Bold) — checked in the backend image.",
+    "fonts": {
+        "pt-serif": { "family": "PT Serif", "source": "ofl/ptserif", "faces": { "regular": "PT_Serif-Web-Regular.ttf", "bold": "PT_Serif-Web-Bold.ttf", "italic": "PT_Serif-Web-Italic.ttf", "bold_italic": "PT_Serif-Web-BoldItalic.ttf" } },
+        "pt-sans": { "family": "PT Sans", "source": "ofl/ptsans", "faces": { "regular": "PT_Sans-Web-Regular.ttf", "bold": "PT_Sans-Web-Bold.ttf", "italic": "PT_Sans-Web-Italic.ttf", "bold_italic": "PT_Sans-Web-BoldItalic.ttf" } },
+        "old-standard": { "family": "Old Standard TT", "source": "ofl/oldstandardtt", "faces": { "regular": "OldStandard-Regular.ttf", "bold": "OldStandard-Bold.ttf", "italic": "OldStandard-Italic.ttf", "bold_italic": "OldStandard-Italic.ttf" } },
+        "cormorant-garamond": { "family": "Cormorant Garamond", "source": "ofl/cormorantgaramond", "faces": { "regular": "CormorantGaramond[wght].ttf", "bold": "CormorantGaramond[wght].ttf", "italic": "CormorantGaramond-Italic[wght].ttf", "bold_italic": "CormorantGaramond-Italic[wght].ttf" } },
+        "playfair": { "family": "Playfair Display", "source": "ofl/playfairdisplay", "faces": { "regular": "PlayfairDisplay[wght].ttf", "bold": "PlayfairDisplay[wght].ttf", "italic": "PlayfairDisplay-Italic[wght].ttf", "bold_italic": "PlayfairDisplay-Italic[wght].ttf" } },
+        "lora": { "family": "Lora", "source": "ofl/lora", "faces": { "regular": "Lora[wght].ttf", "bold": "Lora[wght].ttf", "italic": "Lora-Italic[wght].ttf", "bold_italic": "Lora-Italic[wght].ttf" } },
+        "alegreya": { "family": "Alegreya", "source": "ofl/alegreya", "faces": { "regular": "Alegreya[wght].ttf", "bold": "Alegreya[wght].ttf", "italic": "Alegreya-Italic[wght].ttf", "bold_italic": "Alegreya-Italic[wght].ttf" } },
+        "ruslan": { "family": "Ruslan Display", "source": "ofl/ruslandisplay", "single_face": true, "faces": { "regular": "RuslanDisplay-Regular.ttf", "bold": "RuslanDisplay-Regular.ttf", "italic": "RuslanDisplay-Regular.ttf", "bold_italic": "RuslanDisplay-Regular.ttf" } }
+    }
+}

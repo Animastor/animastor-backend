@@ -71,6 +71,17 @@ function mergeEntries(facade, loaded) {
  *           audio_version, duration, hold: boolean, image: path|null, image_version,
  *           video_ready: boolean, video_version }
  */
+/** The picture of a page for the export: the composite of an overlay page (its background when drawing fails). */
+async function pictureOf(img, warn, pageId) {
+    if (!img || !img.overlay) return img ? img.file : null;
+    try {
+        return await img.overlay.render();
+    } catch (err) {
+        warn(`book timeline: page ${pageId} — the text could not be laid over (${err.message}); the background is used`);
+        return img.overlay.background;
+    }
+}
+
 async function buildBookTimeline({ entries, buildId, bookId, readiness, holdDefault, warn = () => {} }) {
     if (!readiness || typeof readiness.get !== 'function') throw new Error('buildBookTimeline: a readiness view is required (VBook 5 step 4c)');
     const items = [];
@@ -98,7 +109,8 @@ async function buildBookTimeline({ entries, buildId, bookId, readiness, holdDefa
                 audio_version: withAudio ? st.audio.version : null,
                 duration: withAudio ? audioSec : pageHoldSeconds(e.page || e.payload, holdDefault),
                 hold: !withAudio,
-                image: imageReady ? st.image.file : null,
+                // §6.5: an overlay page — the background with its text (the composite, drawn when missing)
+                image: imageReady ? await pictureOf(st.image, warn, e.scene_id) : null,
                 image_version: imageReady ? st.image.version : null,
                 video_ready: false, video_version: null,
             });

@@ -76,6 +76,182 @@ function pagePrompt(kind, text, style) {
     return buildTypographyPagePrompt(text, `${head}, ${typographyStyleDescriptor(style)}, ${TYPOGRAPHY_LAYOUT}${extra}`);
 }
 
+// ── Page text by overlay (VBOOK_FORMAT_V5 §6.5, 18.12.2026) ─────────────
+// The image model draws the BACKGROUND of a page only — an empty area where
+// the text goes; the host lays the text over it (backend page-text-render).
+// The text layer of a page (`page.text_layer`) says how: a font of the fixed
+// OFL set, weight, italic, size, zone, alignment, colour and effect. «auto» is
+// decided by the renderer from the background (brightness, busyness of the
+// zone). `page.text_rendering`: null — as the image profile of the book's
+// language says; "overlay" / "model" — the person's choice for this page.
+
+const TEXT_FONTS = Object.freeze(['pt-serif', 'pt-sans', 'old-standard', 'cormorant-garamond', 'playfair', 'lora', 'alegreya', 'ruslan']);
+const TEXT_WEIGHTS = Object.freeze(['regular', 'bold']);
+const TEXT_ZONES = Object.freeze(['top', 'center', 'bottom']);
+const TEXT_ALIGNS = Object.freeze(['left', 'center', 'right']);
+const TEXT_EFFECTS = Object.freeze(['auto', 'none', 'shadow', 'plate']);
+const TEXT_RENDERINGS = Object.freeze(['overlay', 'model']);
+/** size: "auto" or a share of the page height (font size of the main text). */
+const TEXT_SIZE_MIN = 0.02;
+const TEXT_SIZE_MAX = 0.2;
+const TEXT_LAYER_FIELDS = Object.freeze(['font', 'weight', 'italic', 'size', 'zone', 'align', 'color', 'effect']);
+const COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+// Stored style token → default font (owner 18.12.2026: soviet_book_page → pt-serif).
+const STYLE_FONT = Object.freeze({ soviet_book_page: 'pt-serif', book_style: 'pt-serif', typography_only: 'pt-sans' });
+const styleKey = (style) => String(style || '').toLowerCase().replace(/[\s_-]+/g, '_');
+
+/** The text layer a new page of this kind gets (owner 18.12.2026: the epigraph — Cormorant Garamond Italic, right). */
+function defaultTextLayer(kind, style) {
+    const base = {
+        font: STYLE_FONT[styleKey(style)] || 'pt-serif',
+        weight: 'bold', italic: false, size: 'auto', zone: 'center', align: 'center', color: 'auto', effect: 'auto',
+    };
+    if (kind === 'cover') return { ...base, zone: 'top' };
+    if (kind === 'epigraph') return { ...base, font: 'cormorant-garamond', weight: 'regular', italic: true, align: 'right' };
+    return base;
+}
+
+/** Why `value` is not a valid `text_layer.<field>` — or null when it is. */
+function textLayerFieldError(field, value) {
+    switch (field) {
+        case 'font': return TEXT_FONTS.includes(value) ? null : `font: one of ${TEXT_FONTS.join(', ')}`;
+        case 'weight': return TEXT_WEIGHTS.includes(value) ? null : `weight: one of ${TEXT_WEIGHTS.join(', ')}`;
+        case 'italic': return typeof value === 'boolean' ? null : 'italic: true or false';
+        case 'size': return value === 'auto' || (typeof value === 'number' && Number.isFinite(value) && value >= TEXT_SIZE_MIN && value <= TEXT_SIZE_MAX)
+            ? null : `size: "auto" or a share of the page height in [${TEXT_SIZE_MIN}, ${TEXT_SIZE_MAX}]`;
+        case 'zone': return TEXT_ZONES.includes(value) ? null : `zone: one of ${TEXT_ZONES.join(', ')}`;
+        case 'align': return TEXT_ALIGNS.includes(value) ? null : `align: one of ${TEXT_ALIGNS.join(', ')}`;
+        case 'color': return value === 'auto' || (typeof value === 'string' && COLOR_RE.test(value)) ? null : 'color: "auto" or "#rrggbb"';
+        case 'effect': return TEXT_EFFECTS.includes(value) ? null : `effect: one of ${TEXT_EFFECTS.join(', ')}`;
+        default: return `unknown text_layer field ${JSON.stringify(field)} (fields: ${TEXT_LAYER_FIELDS.join(', ')})`;
+    }
+}
+
+/**
+ * The full text layer of a page: its own valid values over the defaults of
+ * its kind and style. Invalid or unknown values fall back to the default (the
+ * validator reports them); the colour is lower-cased.
+ */
+function normalizeTextLayer(layer, kind, style) {
+    const out = defaultTextLayer(kind, style);
+    if (layer && typeof layer === 'object' && !Array.isArray(layer)) {
+        for (const f of TEXT_LAYER_FIELDS) {
+            if (layer[f] !== undefined && textLayerFieldError(f, layer[f]) === null) out[f] = layer[f];
+        }
+    }
+    if (out.color !== 'auto') out.color = out.color.toLowerCase();
+    return out;
+}
+
+/** The text layer of a page (normalised). */
+const pageTextLayer = (page) => normalizeTextLayer(page && page.text_layer, page && page.kind, page && page.style);
+
+/**
+ * A text layer after a partial edit (the editor PATCH `text_layer`, the assistant
+ * `text_layer/<field>`): `patch` null → the defaults of the page's kind and style;
+ * an object → its fields over the page's current layer. A bad field or value →
+ * { error, field } and nothing is applied.
+ * @returns {{ layer: object } | { error: string, field: string|null }}
+ */
+function patchTextLayer(page, patch) {
+    if (patch === null) return { layer: defaultTextLayer(page && page.kind, page && page.style) };
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return { error: 'text_layer must be an object or null', field: null };
+    for (const [f, v] of Object.entries(patch)) {
+        const why = textLayerFieldError(f, v);
+        if (why) return { error: `text_layer.${why}`, field: f };
+    }
+    return { layer: normalizeTextLayer({ ...pageTextLayer(page), ...patch }, page && page.kind, page && page.style) };
+}
+
+// Background bases by kind — no «typography»: that word asks the model for letters.
+const KIND_BACKGROUND = {
+    cover: 'book cover background illustration',
+    part_title: 'part opening page background illustration',
+    epigraph: 'epigraph page background, calm decorative composition',
+    chapter_title: 'chapter opening page background illustration',
+};
+const ZONE_WORDS = Object.freeze({ top: 'the upper third', center: 'the center', bottom: 'the lower third' });
+const BACKGROUND_QUALITY = 'image quality: high detail, sharp focus';
+
+/** The style token in background words (a descriptor that speaks of typography loses that word). */
+function backgroundStyleDescriptor(style) {
+    const d = typographyStyleDescriptor(style).replace(/\btypograph\w*\b/gi, '').replace(/\s+/g, ' ').trim();
+    return d || 'book style';
+}
+
+/** The «leave room, draw no letters» clause — in the POSITIVE prompt: cfg 1.0 (draft) ignores the negative one. */
+function emptyAreaClause(zone) {
+    return `empty area for title in ${ZONE_WORDS[zone] || ZONE_WORDS.center}, no text, no letters`;
+}
+
+/** The image prompt of a page background (overlay): kind, style, layout, the empty area of the zone, quality. */
+function pageBackgroundPrompt(kind, style, zone) {
+    const head = KIND_BACKGROUND[kind] || KIND_BACKGROUND.chapter_title;
+    return `${head}, ${backgroundStyleDescriptor(style)}, vertical full-page composition, ${emptyAreaClause(zone)}, ${BACKGROUND_QUALITY}`;
+}
+
+// `. text on the page: "…"` at the end of a stored prompt (buildTypographyPagePrompt).
+const TEXT_BLOCK_RE = /\.?\s*text on the page:\s*"[\s\S]*"\s*$/i;
+/** A stored page prompt without its trailing `text on the page: "…"` block. */
+function stripPageTextBlock(prompt) {
+    return String(prompt || '').replace(TEXT_BLOCK_RE, '').trim();
+}
+
+/**
+ * The stored prompt is one the code made (not a person's): empty, the v5
+ * typography prompt of this kind and style (any text), or the background
+ * prompt of this kind and style (any zone).
+ */
+function isAutoPagePrompt(page) {
+    if (!page) return true;
+    const p = stripPageTextBlock(page.image && page.image.prompt);
+    if (!p) return true;
+    // the background prompt of ANY zone: a zone edit leaves the stored prompt of the old zone behind
+    return p === pagePrompt(page.kind, '', page.style)
+        || TEXT_ZONES.some((z) => p === pageBackgroundPrompt(page.kind, page.style, z));
+}
+
+/**
+ * The prompt the image model gets for a page in `mode`:
+ *   overlay — the background: an auto prompt → pageBackgroundPrompt; a person's
+ *             prompt → without its text block, plus the empty-area clause
+ *             unless it already says «no text»;
+ *   model   — the model writes the text: an auto prompt → the typography prompt
+ *             with the current text (as before 18.12.2026); a person's prompt →
+ *             without the old text block, with the current text.
+ */
+function pagePromptFor(page, mode) {
+    const p = page || {};
+    const zone = pageTextLayer(p).zone;
+    if (mode === 'model') {
+        if (isAutoPagePrompt(p)) return pagePrompt(p.kind, p.text, p.style);
+        const own = stripPageTextBlock(p.image && p.image.prompt).replace(/[\s,.]+$/, '');
+        const head = /image quality\s*:/i.test(own) ? own : `${own}, ${TYPOGRAPHY_QUALITY}`;
+        const text = String(p.text || '').trim();
+        return text ? `${head}. text on the page: "${text.replace(/"/g, "'")}"` : head;
+    }
+    if (isAutoPagePrompt(p)) return pageBackgroundPrompt(p.kind, p.style, zone);
+    const own = stripPageTextBlock(p.image && p.image.prompt);
+    return /\bno text\b/i.test(own) ? own : `${own}, ${emptyAreaClause(zone)}`;
+}
+
+/**
+ * The stored prompt after an edit of the text, style or zone that sent no
+ * prompt of its own: the background prompt of the edited page when the prompt
+ * before was the code's; null — keep it (a person's prompt is never rewritten).
+ */
+function rebuiltPagePrompt(before, after) {
+    return isAutoPagePrompt(before) ? pageBackgroundPrompt(after.kind, after.style, pageTextLayer(after).zone) : null;
+}
+
+/** The page rendering mode: the page's own choice, else the profile's (model_strict is read as overlay, 18.12.2026). */
+function pageTextMode(page, profileMode) {
+    const own = page && page.text_rendering;
+    if (own === 'model' || own === 'overlay') return own;
+    return profileMode === 'model' ? 'model' : 'overlay';
+}
+
 const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 const endsWithStop = (s) => /[.!?…]["»”)]*$/.test(s);
 const stripStop = (s) => s.replace(/[.!?…:;,]+$/, '').trim();
@@ -145,7 +321,10 @@ function makePage({ kind, text, audioText, style, sourceStart, sourceEnd }) {
         text,
         audio: audioText && speechText(audioText) ? { voice: 'narrator', text: speechText(audioText) } : null,
         style: st,
-        image: { prompt: pagePrompt(kind, text, st) },
+        // the background only: the text is laid over it (§6.5); text_rendering null — by the image profile
+        image: { prompt: pageBackgroundPrompt(kind, st, defaultTextLayer(kind, st).zone) },
+        text_layer: defaultTextLayer(kind, st),
+        text_rendering: null,
         hold_seconds: null,
     };
     if (Number.isInteger(sourceStart)) page.source_start = sourceStart;
@@ -345,6 +524,27 @@ module.exports = {
     typographyStyleDescriptor,
     buildTypographyPagePrompt,
     pagePrompt,
+    TEXT_FONTS,
+    TEXT_WEIGHTS,
+    TEXT_ZONES,
+    TEXT_ALIGNS,
+    TEXT_EFFECTS,
+    TEXT_RENDERINGS,
+    TEXT_SIZE_MIN,
+    TEXT_SIZE_MAX,
+    TEXT_LAYER_FIELDS,
+    defaultTextLayer,
+    textLayerFieldError,
+    normalizeTextLayer,
+    pageTextLayer,
+    patchTextLayer,
+    pageBackgroundPrompt,
+    emptyAreaClause,
+    stripPageTextBlock,
+    isAutoPagePrompt,
+    pagePromptFor,
+    rebuiltPagePrompt,
+    pageTextMode,
     makePage,
     coverAudioText,
     buildCoverPage,

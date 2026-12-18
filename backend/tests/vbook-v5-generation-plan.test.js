@@ -181,8 +181,11 @@ describe('VBook 5 step 3 — pages as generation targets', () => {
                 expect(file).to.equal(artifactNaming.sceneImageName(bookId, '_pages', u.scene_id, 'page'));
             }
             const epi = pageJobs.find((u) => u.scene_id === pageOf('epigraph', 2).scene_id);
-            expect(epi.input.workflow_json).to.include('text on the page');
-            expect(epi.input.workflow_json).to.include('Пословица');
+            // §6.5 overlay (the default): the model draws the background — no text, a letters negative
+            expect(epi.input.workflow_json).to.not.include('text on the page');
+            expect(epi.input.workflow_json).to.not.include('Пословица');
+            expect(epi.input.workflow_json).to.include('no text, no letters');
+            expect(epi.input.workflow_json).to.include('typography, caption, title, watermark');
         });
 
         it('scenes keep their image units (one per IU)', () => {

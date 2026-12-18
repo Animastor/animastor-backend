@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0 (2026-12-18, unpublished)
+
+Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5).
+
+- New page paths: `text_layer/<font|weight|italic|zone|align|color|effect>`, `text_layer` (= null resets it) and
+  `text_rendering` (null | overlay | model). Values are checked with the injected runtime pages helpers
+  (`deps.pages` = `@animastor/vbook-runtime/pages`, replaces `deps.pagePrompt`). The fields of one page are written
+  as one `text_layer` object, so a page without a stored layer also works. Without `deps.pages` these edits are
+  refused.
+- A text edit keeps the prompt. A style or zone edit rebuilds an auto (background) prompt; a person's prompt stays.
+- Rules: the page picture is a background, `image/prompt` never holds the text; the fields of the text layer are
+  listed. prompt-lang: the page prompt rule no longer mentions `text on the page`.
+
 ## 0.7.2 (2026-12-12, unpublished)
 
 Mode switch in one session, the locked book and the remaining non-English fields

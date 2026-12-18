@@ -27,6 +27,7 @@ const { importRefusal } = require('../../services/vbook-import.cjs');
 // VBook 5 §6.3: every book export follows the playback order (scenes AND pages)
 const genTargets = require('../../orchestration-v2/gen-targets');
 const artifactNaming = require('@animastor/generation').artifactNaming;
+const pageComposite = require('../../image/page-composite');
 
 module.exports = function(app, redis, deps) {
     const { config, book, audio, utils } = deps;
@@ -136,10 +137,22 @@ module.exports = function(app, redis, deps) {
             const byName = new Map();
             // A build dir may contain files from more than one book; keep the
             // historical `${bookId}_` filter.
+            // §6.5: composites ({…}_page.t<hash>.png) are not files of their own in the archive —
+            // an overlay page is archived under its page name with the text laid over it (below)
             const pngs = fs.readdirSync(dir)
-                .filter(f => f.startsWith(`${bookId}_`) && f.endsWith('.png'))
+                .filter(f => f.startsWith(`${bookId}_`) && f.endsWith('.png') && !pageComposite.isComposite(f))
                 .sort();
             for (const f of pngs) byName.set(f, path.join(dir, f));
+            const pageEntries = ctx.scenes.filter((e) => genTargets.isPageEntry(e));
+            if (pageEntries.length && readiness && typeof readiness.forBook === 'function') {
+                const view = await readinessView(bookId, ctx);
+                for (const e of pageEntries) {
+                    const img = view ? await view.get(e.chapter_id, e.scene_id, 'image') : null;
+                    const name = img && img.overlay ? path.basename(img.overlay.background) : null;
+                    if (!name || !byName.has(name)) continue;
+                    try { byName.set(name, await img.overlay.render()); } catch (err) { log(`[EXPORT] storyboard ${bookId}: page ${e.scene_id} without its text (${err.message})`); }
+                }
+            }
 
             // Archive order = playback order: the pictures of each scene / page in
             // name order, element after element; files of no element last.
