@@ -22,6 +22,10 @@ Consider ALL the following Visual Units as sequential keyframes of ONE film (a s
 - Ensure natural shot size flow: wide → medium → close, or close → medium → wide. Avoid jarring jumps (close → extreme wide → close).
 - Vary shot sizes to create visual rhythm, but transitions should feel smooth.
 - Correct shot types that are clearly wrong for the content (e.g. "wide" for a single character's subtle facial expression → change to "medium" or "close").
+- Neighbouring units must differ by the shot or by the main subject. When several units in a row show
+  the same characters in the same composition, rewrite them: alternate speaker, listener and the detail
+  they look at; when a unit retells a speech, a thought or data, show what it is about (the image, object
+  or place it names). Never make neighbouring prompts the same.
 
 ### 4. Environment & composition continuity
 - If the same location appears across units, keep consistent environmental details.

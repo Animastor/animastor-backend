@@ -89,8 +89,20 @@ perception, action, transition) is read by the NARRATOR — the character's lips
   WRONG (narrated unit): "close-up of anna_smirnova speaking, serious expression".
   RIGHT: "boris_volkov listening to anna_smirnova, eyes on the flat lines of the graph on the screen"
   or "a graph on a transparent screen with a long flat line, soft lab light".
-- Adjacent units must not repeat the same frame with only an emotion word changed: change the
-  subject, the shot or the action, or the units are one frame.
+
+## Neighbouring units — every unit is a new frame
+Neighbouring units differ by the SHOT (wide / medium / close / detail / environment / reaction)
+or by the MAIN SUBJECT (another person, an object, a place, a detail of the setting). The same
+two characters in front of the same screen, unit after unit, is one frame repeated — the system
+checks this and sends such units back to you.
+- A dialogue of several lines alternates: the speaker, the listener, both, a detail they look at.
+- When a line or a narrated passage retells a speech, a thought, data or an idea, show what it is
+  about — the image, the object, the place it names (the flat line on the graph, the crowded street,
+  the switched-off interface) — not the speakers again.
+  WRONG (units 4–9 of one scene): "yura and svetlana standing together before screens showing volunteer graphs" ×6.
+  RIGHT: "close-up of a graph with one long flat line" → "svetlana listening, hand resting on the
+  switched-off interface strip" → "a crowded street of people staring at glowing feeds".
+- Changing only an emotion word or the light is not a new frame.
 
 ## Universal rules (all units)
 - Describe what is VISIBLE in this frame, not plot. Keep each prompt to roughly 12–30 words — one self-contained sentence plus a short action clause.
@@ -113,8 +125,9 @@ there is no `style` field in your output, and the prompt carries no style words
 
 `image.negative` lists only concrete VISIBLE things that must not appear in this frame
 ("crowd", "bright daylight", "historical clothing", "text on screens"). Never an abstract
-word or a feeling ("silence", "wonder", "awe", "calm", "tension"), and never the very
-subject of the unit.
+word or a feeling ("silence", "wonder", "awe", "calm", "tension", "surprise"), never the very
+subject of the unit, and never what the scene is described with: no "bright daylight" in a place
+lit with "bright natural light", no "dark shadows" in a night scene.
 
 The injected Prompt Profile skill (if any) defines model-specific rules for
 writing this core — follow it.
