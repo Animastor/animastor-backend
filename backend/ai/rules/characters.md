@@ -183,5 +183,8 @@ occasional description. "NEVER invent placeholder descriptions" stays in force: 
 description is expressed by null, not by words.
 
 For every character WITH a described appearance add "appearance_quote": one short VERBATIM fragment
-of THIS text (≤ 200 characters) where that appearance is described.
+of THIS text (≤ 200 characters) where that appearance is described, and — when the text describes
+the clothes in its own sentence — "clothes_quote": that VERBATIM fragment (≤ 200 characters).
+A body-attached device or mark (an implant, an interface strip behind the ear and whether it glows,
+a tattoo, a scar) is appearance, never clothes.
 <!-- imagined_passports:end -->
