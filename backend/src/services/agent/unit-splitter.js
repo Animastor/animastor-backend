@@ -24,6 +24,11 @@ const { PROGRESS_STAGES } = require('../agent-prompts');
 
 const MAX_UNIT_DURATION_SEC = 20;
 const MAX_UNIT_SPLIT_RETRIES = 2;
+// A split fragment shorter than this is merged with its neighbour (same type,
+// not dialogue) while the pair stays ≤ MAX_UNIT_DURATION_SEC: a 20 s+ narration
+// paragraph is cut into 2–3 frames, not one frame per sentence («А тишина даёт
+// ему отдых.» — 2 s, «За пределами алгоритмов», 18.12.2026).
+const MIN_UNIT_DURATION_SEC = 6;
 
 // ── Duration check ──
 
@@ -135,6 +140,51 @@ function emergencySplit(unit) {
     }));
 }
 
+/**
+ * Merge short adjacent fragments of ONE split unit back together.
+ * Two neighbours are merged when they have the same type, neither is dialogue,
+ * one of them is < MIN_UNIT_DURATION_SEC and the merged text is
+ * ≤ MAX_UNIT_DURATION_SEC. The merged text is cut from the original unit text
+ * (verbatim, original whitespace); when a fragment cannot be located there,
+ * the fragments are joined with a space.
+ * @param {Array<{text:string,type:string}>} fragments
+ * @param {string} [sourceText] the text of the unit that was split
+ * @returns {Array<{text:string,type:string}>}
+ */
+function mergeShortFragments(fragments, sourceText) {
+    if (!Array.isArray(fragments) || fragments.length < 2) return fragments;
+    const src = String(sourceText || '');
+    let cursor = 0;
+    const located = fragments.map((f) => {
+        const t = (f.text || '').trim();
+        const at = t ? src.indexOf(t, cursor) : -1;
+        if (at >= 0) cursor = at + t.length;
+        return { unit: f, start: at, end: at >= 0 ? at + t.length : -1 };
+    });
+    const out = [];
+    for (const item of located) {
+        const prev = out[out.length - 1];
+        const mergeable = prev
+            && prev.unit.type === item.unit.type
+            && prev.unit.type !== 'dialogue' && !prev.unit.audio && !item.unit.audio;
+        if (mergeable) {
+            const text = (prev.start >= 0 && item.start >= 0)
+                ? src.slice(prev.start, item.end)
+                : `${(prev.unit.text || '').trim()} ${(item.unit.text || '').trim()}`;
+            const short = getUnitDurationSec(prev.unit.text) < MIN_UNIT_DURATION_SEC
+                || getUnitDurationSec(item.unit.text) < MIN_UNIT_DURATION_SEC;
+            if (short && getUnitDurationSec(text) <= MAX_UNIT_DURATION_SEC) {
+                prev.unit = { ...prev.unit, text };
+                prev.end = item.end;
+                if (item.start < 0) prev.start = -1;
+                continue;
+            }
+        }
+        out.push({ ...item });
+    }
+    return out.map((x) => x.unit);
+}
+
 // ── AI reprompt logic ──
 
 /**
@@ -216,7 +266,7 @@ async function splitOneUnit(sessionId, units, longIndex, longUnit) {
             // Verify: each split piece must be ≤ MAX_UNIT_DURATION_SEC
             const allOk = result.every(u => getUnitDurationSec(u.text) <= MAX_UNIT_DURATION_SEC);
             if (allOk) {
-                return spliceUnits(units, longIndex, result);
+                return spliceUnits(units, longIndex, mergeShortFragments(result, longUnit.text));
             }
             // Some pieces are still too long — log and retry
             const longPieces = result.filter(u => getUnitDurationSec(u.text) > MAX_UNIT_DURATION_SEC);
@@ -225,7 +275,7 @@ async function splitOneUnit(sessionId, units, longIndex, longUnit) {
     }
 
     // If AI failed or returned still-long pieces, use emergency fallback
-    const emergencyUnits = emergencySplit(longUnit);
+    const emergencyUnits = mergeShortFragments(emergencySplit(longUnit), longUnit.text);
     return spliceUnits(units, longIndex, emergencyUnits);
 }
 
@@ -295,7 +345,9 @@ module.exports = {
     splitBySentences,
     splitByCommas,
     splitByWordCount,
+    mergeShortFragments,
     // Exported for testing
     MAX_UNIT_DURATION_SEC,
+    MIN_UNIT_DURATION_SEC,
     MAX_UNIT_SPLIT_RETRIES,
 };

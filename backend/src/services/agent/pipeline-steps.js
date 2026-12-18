@@ -82,6 +82,24 @@ function inActionRange(u) {
     return (u.video?.action || '').length <= IMAGE_PROMPT_MAX_CHARS;
 }
 
+// ── image.negative: concrete visible things only ─────────────────────
+// The negative prompt is a list of things the image model must NOT draw. An
+// abstract word there (iu-5ccce5d0 «silence», «wonder, awe») draws nothing and
+// only adds noise; the visuals rule asks for visible things, this drops the
+// abstract words the model still writes. Unknown words are kept.
+const ABSTRACT_NEGATIVE_TERMS = new Set([
+    'silence', 'quiet', 'noise', 'sound', 'sounds', 'music', 'voice', 'voices',
+    'wonder', 'awe', 'calm', 'peace', 'peaceful', 'tension', 'fear', 'joy', 'sadness', 'happiness',
+    'emotion', 'emotions', 'feeling', 'feelings', 'mood', 'thought', 'thoughts', 'idea', 'ideas',
+    'meaning', 'freedom', 'creativity', 'time',
+]);
+function sanitizeNegative(negative) {
+    if (typeof negative !== 'string') return negative;
+    const terms = negative.split(',').map((t) => t.trim()).filter(Boolean)
+        .filter((t) => !ABSTRACT_NEGATIVE_TERMS.has(t.toLowerCase()));
+    return terms.length ? terms.join(', ') : undefined;
+}
+
 // ── Static-copy guard for video.action ───────────────────────────────
 // The visuals step falls back to image.prompt when the agent omits
 // video.action, and the passport/storyboard passes re-use the prompt when the
@@ -520,8 +538,8 @@ async function stepReconcilePassports(sessionId, allVisualUnits, characters, ste
                     image: {
                         shot: rec.image.shot || original.image?.shot || 'wide',
                         prompt: mergedPrompt,
-                        style: rec.image?.style || original.image?.style,
-                        negative: rec.image?.negative || original.image?.negative,
+                        style: original.image?.style,
+                        negative: sanitizeNegative(rec.image?.negative) || original.image?.negative,
                     },
                     video: {
                         action: normalizeVisualText(original.video?.action || mergedPrompt, characters),
@@ -730,8 +748,8 @@ async function stepPolishStoryboard(sessionId, allVisualUnits, characters, locat
                     image: {
                         shot: polished.image.shot || original.image?.shot || 'wide',
                         prompt: mergedPrompt,
-                        style: polished.image?.style || original.image?.style,
-                        negative: polished.image?.negative || original.image?.negative,
+                        style: original.image?.style,
+                        negative: sanitizeNegative(polished.image?.negative) || original.image?.negative,
                     },
                     video: {
                         action: normalizeVisualText(original.video?.action || mergedPrompt, characters),
@@ -1034,8 +1052,9 @@ async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters
                 result.image = {
                     shot: imageSection.shot || (u.type === 'dialogue' ? 'medium' : 'wide'),
                     prompt,
-                    style: imageSection?.style,
-                    negative: imageSection?.negative,
+                    // no AI style: the book's style is bible.render_rules.style
+                    // (resolveVisualStyle) — one style for every unit of the book
+                    negative: sanitizeNegative(imageSection?.negative),
                 };
                 result.video = {
                     action,
@@ -1385,6 +1404,7 @@ module.exports = {
     parseSceneVideoTokens,
     // Deterministic static-copy guards (used by pipeline-runner's final sweep)
     isStaticActionCopy,
+    sanitizeNegative,
     needsVideoActionReconciliation,
     // Fantasy snake repair helpers (pure — exported for tests)
     repairRow,

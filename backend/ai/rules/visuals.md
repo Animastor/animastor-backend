@@ -77,6 +77,21 @@ When the Characters in scene list below contains character_ids, you MUST use tho
 - When the unit has no participants, describe the image itself in full: subject, setting, light, colour, texture, mood.
    Examples: "empty bench on a quiet path, still water reflecting golden sunset, no people, calm surreal mood" / "a worn leather manuscript on a dark table, warm candlelight, dust motes, symbolic literary atmosphere" / "abstract symbolic image of time burning, dark void, glowing embers drifting, surreal cinematic".
 
+## Who is heard — a narrated unit is NOT a talking character
+Only a unit of type `dialogue` is voiced by a character. Every other unit (narration, description,
+perception, action, transition) is read by the NARRATOR — the character's lips must not move.
+- In a non-dialogue unit NEVER write that a character speaks: no "speaking", "talking", "says",
+  "explains", "tells", "lips moving", "close-up of <id> speaking" — neither in `image.prompt` nor in
+  `video.action`.
+- When the narration retells what a character said ("Она объяснила, что…", "He told her that…"),
+  show WHAT the speech is about (the thing, the place, the data, the idea made visible) or the
+  LISTENER — the character who hears it, their reaction, the two of them in a pause.
+  WRONG (narrated unit): "close-up of anna_smirnova speaking, serious expression".
+  RIGHT: "boris_volkov listening to anna_smirnova, eyes on the flat lines of the graph on the screen"
+  or "a graph on a transparent screen with a long flat line, soft lab light".
+- Adjacent units must not repeat the same frame with only an emotion word changed: change the
+  subject, the shot or the action, or the units are one frame.
+
 ## Universal rules (all units)
 - Describe what is VISIBLE in this frame, not plot. Keep each prompt to roughly 12–30 words — one self-contained sentence plus a short action clause.
 - Each unit MUST have non-empty image.prompt and video.action.
@@ -91,6 +106,15 @@ mood, lighting, atmosphere), shot type, visual style, character passports, and
 quality are appended around your core. Do NOT repeat any of them — no passport
 re-description, no setting name, no "wide shot"/"close-up" phrasing, no style or
 quality words.
+
+The visual style is ONE for the whole book (the book bible) and is added by the system:
+there is no `style` field in your output, and the prompt carries no style words
+("cinematic", "sci-fi", "realistic", "anime").
+
+`image.negative` lists only concrete VISIBLE things that must not appear in this frame
+("crowd", "bright daylight", "historical clothing", "text on screens"). Never an abstract
+word or a feeling ("silence", "wonder", "awe", "calm", "tension"), and never the very
+subject of the unit.
 
 The injected Prompt Profile skill (if any) defines model-specific rules for
 writing this core — follow it.
@@ -166,8 +190,7 @@ neutral, joyful, sad, angry, afraid, surprised, disgusted, embarrassed, anxious,
       "image": {
         "shot": "wide|medium|close|detail|environment|reaction",
         "prompt": "Self-contained static composition: WHO (by character_id) + how arranged. No pronouns. NO temporal change — only what is visible in ONE still frame.",
-        "style": "visual style if different from scene default",
-        "negative": "things to avoid in this frame"
+        "negative": "concrete visible things the image model must not draw in this frame, comma-separated"
       },
       "video": {
         "action": "Temporal change in this unit: gestures, movement, camera motion, lighting shift, or dialogue delivery. What CHANGES during this unit compared to a static image."

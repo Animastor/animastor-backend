@@ -7,7 +7,9 @@ const {
     splitByWordCount,
     emergencySplit,
     splitLongUnits,
+    mergeShortFragments,
     MAX_UNIT_DURATION_SEC,
+    MIN_UNIT_DURATION_SEC,
 } = require('../src/services/agent/unit-splitter');
 
 describe('unit-splitter', function() {
@@ -199,9 +201,10 @@ describe('unit-splitter', function() {
             const unitSplitterMock = proxyquire('../src/services/agent/unit-splitter', {
                 './ai-caller': {
                     callAI: async () => ({
+                        // each part ≥ MIN_UNIT_DURATION_SEC (~25 words ≈ 7.5 s) — kept as the AI split it
                         units: [
-                            { text: 'First part of the long narration that goes on and on.', type: 'narration' },
-                            { text: 'Second part continuing the thought.', type: 'narration' },
+                            { text: 'First part of the long narration that goes on and on. ' + Array(20).fill('word').join(' '), type: 'narration' },
+                            { text: 'Second part continuing the thought. ' + Array(22).fill('word').join(' '), type: 'narration' },
                         ],
                     }),
                     logConversation: async () => {},
@@ -247,6 +250,66 @@ describe('unit-splitter', function() {
             // First fragment should get audio from original
             expect(result[0].audio).to.be.ok;
             expect(result[0].audio.speaker).to.equal('berlioz');
+        });
+    });
+
+    // «За пределами алгоритмов» ch-a556d0be / sc-6e6b7e02 (18.12.2026): one 446-char
+    // narration paragraph (≈22 s) was cut into 6 units, one per sentence (2–6 s each)
+    describe('short fragments are merged back (MIN_UNIT_DURATION_SEC)', () => {
+        const sentences = [
+            'Она объяснила, что за годы постоянного подключения часть коры головного мозга привыкла работать в паре с машинами.',
+            'Этот цифровой слой не отдыхает никогда.',
+            'А тишина даёт ему отдых.',
+            'Это не побег и не отказ от технологий.',
+            'Это отдых, после которого человек возвращается к машинам свободным: он снова сам выбирает, когда думать вместе с ними, а когда одному.',
+            'И именно в такой паузе рождается то, чего нет ни в одной ленте, — по-настоящему новая мысль.',
+        ];
+        const paragraph = sentences.join(' ');
+        const mock = (callAI) => require('proxyquire')('../src/services/agent/unit-splitter', {
+            './ai-caller': { callAI, logConversation: async () => {} },
+            '../agent-session': { updateSession: async () => {} },
+        });
+
+        it('the paragraph is long, the sentences are short', () => {
+            expect(getUnitDurationSec(paragraph)).to.be.above(MAX_UNIT_DURATION_SEC);
+            expect(sentences.filter((t) => getUnitDurationSec(t) < MIN_UNIT_DURATION_SEC).length).to.be.at.least(4);
+        });
+
+        const check = (result) => {
+            expect(result.length).to.be.within(2, 3);
+            for (const u of result) {
+                expect(getUnitDurationSec(u.text)).to.be.at.most(MAX_UNIT_DURATION_SEC);
+                expect(paragraph.includes(u.text)).to.equal(true); // verbatim slice
+                expect(u.type).to.equal('narration');
+            }
+            expect(result.map((u) => u.text).join(' ')).to.equal(paragraph); // nothing lost
+        };
+
+        it('AI split per sentence → 2–3 units', async () => {
+            const m = mock(async () => ({ units: sentences.map((text) => ({ text, type: 'narration' })) }));
+            check(await m.splitLongUnits('test-uuid', {}, [{ text: paragraph, type: 'narration' }], 0, 0, () => {}));
+        });
+
+        it('emergency sentence split → 2–3 units', async () => {
+            const m = mock(async () => ({ units: [] }));
+            check(await m.splitLongUnits('test-uuid', {}, [{ text: paragraph, type: 'narration' }], 0, 0, () => {}));
+        });
+
+        it('never merges dialogue fragments or different types', () => {
+            const out = mergeShortFragments([
+                { text: 'А тишина даёт ему отдых.', type: 'narration' },
+                { text: 'Это не побег.', type: 'action' },
+                { text: 'Да.', type: 'dialogue', audio: { text: 'Да.', speaker: 'x' } },
+                { text: 'Нет.', type: 'dialogue' },
+            ], 'А тишина даёт ему отдых. Это не побег. Да. Нет.');
+            expect(out).to.have.length(4);
+        });
+
+        it('keeps the original whitespace of the unit text', () => {
+            const out = mergeShortFragments([
+                { text: 'Раз.', type: 'narration' }, { text: 'Два.', type: 'narration' },
+            ], 'Раз.\nДва.');
+            expect(out).to.deep.equal([{ text: 'Раз.\nДва.', type: 'narration' }]);
         });
     });
 });

@@ -51,6 +51,8 @@ NEVER write per-second choreography ("waves his hand for 2 seconds", "squats for
 
 - Do NOT change unit.text, unit.type, unit.image.prompt, unit.image.shot, or unit.image.style
 - Do NOT add/remove units. Do NOT change character_ids.
+- A unit whose `type` is not `dialogue` is read by the NARRATOR: never make a character speak in it
+  (no "speaking", "talking", "explains", "says", lips moving) — show what the speech is about or the listener.
 
 ## What you MAY change
 
