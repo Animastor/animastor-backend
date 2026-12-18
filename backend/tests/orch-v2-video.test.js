@@ -337,6 +337,8 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         // the player and the editor read these rows (every unit timed): the same boundaries
         const sb = (await api('GET', `/api/v1/scene/${bookId}/ch-1/sc-1/storyboard?build_id=${buildId}`)).body;
         const tm = (await api('GET', `/api/v1/scene/${bookId}/ch-1/sc-1/timings?build_id=${buildId}`)).body;
+        expect(sb.timing_mode).to.equal('measured');
+        expect(tm.timing_mode).to.equal('measured');
         expect(sb.ius.map((u) => [u.start_ms, u.end_ms])).to.deep.equal(tm.units.map((u) => [u.start_ms, u.end_ms]));
         expect(sb.ius.map((u) => [u.start_ms, u.end_ms])).to.deep.equal(t.map((x) => [Number(x.start_ms), Number(x.end_ms)]));
         // video: both units are in the group with their real durations

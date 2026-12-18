@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 (2026-12-19)
+
+One source of unit timings for the editor and the player (animastor-docs `05-frontend/PLAYER_STATE.md`
+«Тайминги юнитов»).
+
+- `GET /scene/…/storyboard` and `GET /scene/…/timings` compute the unit boundaries by ONE function
+  (`sceneTimings`): ready audio and an `image_units` row with `end_ms > start_ms` for **every** unit →
+  those rows (end clamped to the audio); otherwise the text proportions of the scene duration. Before,
+  `/storyboard` used the rows even when some units had none and answered `start_ms: null` for them —
+  the player then read `null` as 0 and jumped to the last such unit (Пролог sc-42f603b3: unit 3 shown
+  from the start, units 1 and 2 never).
+- `/storyboard` never answers `start_ms` / `end_ms` = `null` for a unit; `duration_ms` = `end_ms − start_ms`.
+- Both answers get `timing_mode`: `measured` (the `image_units` rows) | `proportional` (text estimate).
+
 ## 0.5.0 (2026-12-18, unpublished)
 
 Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5).
