@@ -53,7 +53,7 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: animastor/animastor-backend
-  APPROVED_COMMIT: 1d2345e1c6f44fbfcb5ced11ec7680c1faf3474c
+  APPROVED_COMMIT: 4e471588b8af41816011db5e94a822c453755a94
 
 jobs:
   build-smoke-push:
