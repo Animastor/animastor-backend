@@ -364,17 +364,27 @@ function createImagePorts(opts = {}) {
         if (profile.image_profile === 'reference') return planByReferences(bookRef, loadedBook, buildId, scope, ctx, profile);
         if (ctx && ctx.afterRef) return [];      // the profile was switched back meanwhile
         const out = [];
+        // §8.1 (owner 18.12.2026): the node for references is gone or revoked — a frame drawn by
+        // references stays as it is, it is never redrawn by text (no GPU for it)
+        const kept = profile.reason && ctx && ctx.db ? await acceptedParts(ctx.db, bookRef.bookId, buildId) : null;
+        let keptCount = 0;
         // scenes AND pages, in playback order (VBook 5 §6.1)
         for (const s of genTargets.genEntries(d.book, loadedBook)) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             let units = sceneUnits(loadedBook, s, buildId);
             if (scope.level === 'unit') units = units.filter((u) => u.unit_key === scope.unit_id);
+            if (kept) {
+                const have = kept.get(`${s.chapter_id}\u0000${s.scene_id}`) || {};
+                const n = units.length;
+                units = units.filter((u) => !(have[u.unit_key] && have[u.unit_key].image_profile === 'reference'));
+                keptCount += n - units.length;
+            }
             // IMAGE_REFERENCES §8.1: by text because no node can draw by references — the frame
             // says so (the state «без референса» of readiness / image-states)
             if (profile.reason) units = units.map((u) => ({ ...u, input: { ...u.input, asset_meta: { image_profile: 'passport', image_path: 'text', reason: profile.reason } } }));
             out.push(...units);
         }
-        log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)${profile.reason ? ` by text (${profile.reason})` : ''}`);
+        log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)${profile.reason ? ` by text (${profile.reason})` : ''}${keptCount ? `, ${keptCount} drawn by references kept` : ''}`);
         return out;
     }
 

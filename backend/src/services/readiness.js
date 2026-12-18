@@ -145,6 +145,15 @@ function createReadiness(o) {
             let units = [];
             try { units = o.imagePorts._sceneUnits(loaded, entry, buildId, imageProfile, textFor); } catch (_) { units = []; }
             if (!units.length) return result('none', { reason: 'no_image_units' });
+            let refHashes = null;
+            const refHashOf = (unitKey) => {
+                if (!refHashes) {
+                    refHashes = new Map();
+                    const byRefs = { ...(imageProfile || {}), image_profile: 'reference', reason: null };
+                    try { for (const t of o.imagePorts._sceneUnits(loaded, entry, buildId, byRefs, textFor)) refHashes.set(t.unit_key, t.input.part_hash); } catch (_) { /* none */ }
+                }
+                return refHashes.get(unitKey);
+            };
             let textHashes = null;
             const textHashOf = (unitKey) => {
                 if (!textHashes) {
@@ -168,8 +177,12 @@ function createReadiness(o) {
                 // §8.1: drawn by text for want of a node for references — its own state, not stale, while the
                 // text of the frame is what it was drawn from (the hash of the by-text plan)
                 const noRef = noReferenceOf(p) && p.part_hash === textHashOf(u.unit_key) ? noReferenceOf(p) : null;
+                // §8.1 (owner 18.12.2026): drawn by references, the node is gone → it stays ready while its
+                // text is the same (the hash of the plan by references); it is never redrawn by text
+                const keptRef = !!(p && imageProfile && imageProfile.reason && p.image_profile === 'reference'
+                    && p.part_hash === refHashOf(u.unit_key));
                 let state;
-                if (p && (p.part_hash === u.input.part_hash || noRef)) state = has ? 'ready' : 'missing';
+                if (p && (p.part_hash === u.input.part_hash || noRef || keptRef)) state = has ? 'ready' : 'missing';
                 else if (p || has) state = 'stale';
                 else state = 'pending';
                 // file_version: the version of the picture on disk whatever its state (the

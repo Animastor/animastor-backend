@@ -566,6 +566,34 @@ describe('frames by references — an image command over HTTP (orchestration v2,
         expect((await states())['iu-a'].state).to.equal('ready');
     });
 
+    // §8.1 (owner 18.12.2026, before the release): a frame drawn by references is not redrawn by text when the node is gone
+    it('the node for references is revoked: frames drawn by references stay ready, missing redraws nothing by text (not even after an edit); a new frame goes by text', async () => {
+        await command();
+        await work();
+        await host.orch().sweepOnce();
+        const before = await parts('sc-1');
+        await query('UPDATE workers SET revoked_at = 1 WHERE worker_id = $1', [workerId]);
+        imagePath().clear();
+        try {
+            expect((await api('GET', `/api/v1/book/${bookId}/layer-config`)).body).to.include({ image_profile: 'passport', image_path_reason: 'no_reference_worker' });
+            const states = async () => Object.fromEntries((await api('GET', `/api/v1/book/${bookId}/image-states`)).body.items.flatMap((i) => Object.entries(i.units).map(([k, v]) => [k, v.state])));
+            expect(await states()).to.deep.equal({ 'iu-a': 'ready', 'iu-b': 'ready', 'iu-c': 'ready', 'iu-d': 'ready', 'iu-e': 'ready' });
+            const view = await createHostReadiness({ book: vbook, voiceRefs: host.voiceRefs(), imageRefs: host.imageRefs(), getPool, outputDir: config.OUTPUT_DIR }).forBook(bookId);
+            for (const sc of ['sc-1', 'sc-2', 'sc-3']) expect((await view.get('ch-1', sc, 'image')).state, sc).to.equal('ready');
+            expect((await command()).summary.jobs_created, 'missing: nothing by text').to.equal(0);
+            // an edit of the frame: stale, and still not redrawn by text
+            const b = JSON.parse(JSON.stringify(books.get(bookId)));
+            b.chapters[0].scenes[2].units[0].image.prompt = 'a quiet room at night';
+            books.set(bookId, b);
+            expect((await states())['iu-e']).to.equal('stale');
+            expect((await command({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-3' } })).summary.jobs_created).to.equal(0);
+            expect(await parts('sc-1')).to.deep.equal(before);
+        } finally {
+            await query('UPDATE workers SET revoked_at = NULL WHERE worker_id = $1', [workerId]);
+            imagePath().clear();
+        }
+    });
+
     it('image + video in one command: the video of a scene waits for the references, a video-only command is told what is missing', async () => {
         const v = await command({ layers: ['video'], scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' } });
         expect((await skips(v.command_id))[0]).to.match(/skipped_needs_/);
