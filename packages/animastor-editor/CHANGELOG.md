@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0 (2026-12-18, unpublished)
+
+Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5, `05-frontend/VBOOK_V5_API.md`). Needs
+vbook-runtime 0.14.0.
+
+- `PATCH /pages/:pageId` takes `text_layer` and `text_rendering`. `text_layer` is an object of fields laid over the
+  current layer (font, weight, italic, size, zone, align, color, effect), checked by runtime `patchTextLayer`; `null`
+  resets it to the defaults of the kind. `text_rendering` is `null`, `"overlay"` or `"model"`. A bad value →
+  400 `invalid_page_field` with `field` (`text_layer.font`, …).
+- A text edit no longer rebuilds `image.prompt`: the text is laid over the picture. A style edit or a new zone
+  rebuilds the prompt only when it was auto (runtime `rebuiltPagePrompt`); a person's prompt stays.
+- `title-page/rebuild` writes the background prompt of the style and of the page's zone.
+- Depends on `@animastor/vbook-runtime` `^0.14.0`.
+
 ## 0.15.1 (2026-12-17)
 
 - Fix: 0.15.0 was published with `@animastor/vbook-runtime: file:../animastor-vbook-runtime`, so installed on its own it does

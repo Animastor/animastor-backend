@@ -168,8 +168,9 @@ describe('VBook 5 step 6 — assistant on a v5 book (mocked model)', function ()
         expect(b.chapters[2].scenes[0].units[0].text).to.equal('Он вышел на рассвете.');
     });
 
-    it('3. the real-model shape (step 6 B): a page by its storage path → applied as the id path, prompt rebuilt', async () => {
+    it('3. the real-model shape (step 6 B): a page by its storage path → applied as the id path, the prompt kept (§6.5)', async () => {
         const coverId = disk().book.cover.page_id;
+        const prompt0 = disk().book.cover.image.prompt;
         script.push(answer({ content: 'Готово!', toolCalls: [toolCall([{ op: 'replace', path: '/book/cover/text', value: 'Новое название\n\nИван Петров' }])] }));
         const done = await turn('поменяй название на обложке');
         expect(done.data.edit_outcome).to.equal('applied');
@@ -177,7 +178,7 @@ describe('VBook 5 step 6 — assistant on a v5 book (mocked model)', function ()
         const cover = disk().book.cover;
         expect(cover.page_id).to.equal(coverId);
         expect(cover.text).to.equal('Новое название\n\nИван Петров');
-        expect(cover.image.prompt).to.include('Новое название');
+        expect(cover.image.prompt).to.equal(prompt0);
     });
 
     it('4. a non-editable page field + «Готово» → refused, nothing changed, never «Готово»', async () => {

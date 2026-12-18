@@ -202,7 +202,11 @@ describe('VBook 5 — pages, chapters, playback order, labels', () => {
             expect(cover).to.include({ kind: 'cover', text: 'Повесть о дальней дороге\n\nИван Петров', style: 'soviet_book_page' });
             expect(cover.audio).to.deep.equal({ voice: 'narrator', text: 'Иван Петров. «Повесть о дальней дороге».' });
             expect(cover.page_id).to.match(/^pg-[a-f0-9]{8}$/);
-            expect(cover.image.prompt).to.match(/^book cover typography/).and.to.include('text on the page: "Повесть о дальней дороге');
+            // §6.5 (18.12.2026): the stored prompt is the background — no text, an empty area at the top
+            expect(cover.image.prompt).to.match(/^book cover background illustration/).and.to.include('empty area for title in the upper third, no text, no letters');
+            expect(cover.image.prompt).to.not.match(/typograph|text on the page|Повесть/i);
+            expect(cover.text_layer).to.include({ zone: 'top', font: 'pt-serif' });
+            expect(cover.text_rendering).to.equal(null);
             expect(book.chapters.some(c => c.type === 'cover')).to.equal(false);
             expect(book.book.structure).to.not.have.property('has_prologue');
             expect(book.book.structure).to.not.have.property('has_epilogue');
@@ -247,7 +251,8 @@ describe('VBook 5 — pages, chapters, playback order, labels', () => {
             expect(book.chapters[4]).to.include({ number_text: 'первая', title: 'Вечер' });
             expect(book.chapters.every(c => c.title_page.kind === 'chapter_title' && c.title_page.style === 'soviet_book_page')).to.equal(true);
             expect(book.chapters[2].title_page.source_start).to.equal(at('Глава первая. Утро'));
-            expect(book.chapters[2].title_page.image.prompt).to.include('text on the page: "Глава первая\nУтро"');
+            expect(book.chapters[2].title_page.image.prompt).to.not.include('Утро');
+            expect(pages.pagePromptFor(book.chapters[2].title_page, 'model')).to.include('text on the page: "Глава первая\nУтро"');
         });
 
         it('parts: part_id, fields as in the book, a title page and the epigraph page (verbatim, read whole); chapters refer by part_id', () => {

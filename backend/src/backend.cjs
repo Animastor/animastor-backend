@@ -334,8 +334,9 @@ const chatEngine = createChatEngine(config, {
     // runtime labels helper and the playback order.
     chapterLabels: require('@animastor/vbook-runtime/labels').chapterLabels,
     collectPlaybackOrder: require('@animastor/vbook-runtime').collectPlaybackOrder,
-    // page prompt template (pages /pages/<page_id>/text|style patches, §8)
-    pagePrompt: require('@animastor/vbook-runtime/pages').pagePrompt,
+    // the pages helpers: text layer of /pages/<page_id>/text_layer/… patches, the background
+    // prompt after a style / zone edit (VBOOK_FORMAT_V5 §6.5, §8)
+    pages: require('@animastor/vbook-runtime/pages'),
     // the fields read by the models are English (LANGUAGE_ARCHITECTURE §8)
     promptLangLint: require('@animastor/vbook-runtime/prompt-lang-lint'),
 });

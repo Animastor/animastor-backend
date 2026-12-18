@@ -69,14 +69,14 @@ describe('VBook 5 step 4 — assistant position and computed fields', () => {
     describe('page patches /pages/<page_id>/<field> (§8)', () => {
         const apply = (patches) => engine.applyPatches(loaded, patches);
 
-        it('a chapter title page: text → stored text + template prompt rebuilt', () => {
+        it('a chapter title page: text → stored text, the prompt kept (§6.5: the text is laid over)', () => {
             const ch = 3;
             const id = loaded.chapters[ch].title_page.page_id;
             const r = apply([{ op: 'replace', path: `/pages/${id}/text`, value: 'Глава вторая\nПолдень' }]);
             expect(r.errors).to.deep.equal([]);
             const pg = r.result.chapters[ch].title_page;
             expect(pg.text).to.equal('Глава вторая\nПолдень');
-            expect(pg.image.prompt).to.include('Полдень');
+            expect(pg.image.prompt).to.equal(loaded.chapters[ch].title_page.image.prompt);
             expect(loaded.chapters[ch].title_page.text, 'the input book is not mutated').to.not.equal(pg.text);
         });
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 (2026-12-18, unpublished)
+
+Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5).
+
+- `GET /scene/:book/_pages/:page/image` serves the composite `{…}_page.t<hash12>.png` (background + text) when the
+  host readiness answer has `overlay` (`overlay.render()` draws it the first time). If drawing fails, it serves the
+  background and logs it. A model page is served as before. A new text gives a new file, so a new ETag.
+- Depends on `@animastor/vbook-runtime` `^0.14.0`.
+
 ## 0.4.0 (2026-12-10, черновой просмотр — не опубликован)
 
 animastor-docs `VBOOK_FORMAT_V5.md` решения 21 (поправка 10.12) и 23.

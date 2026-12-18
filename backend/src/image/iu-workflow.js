@@ -18,6 +18,7 @@ const helpers = require('./helpers');
 // S-4: filename grammar composed from the canonical owner (bytes unchanged)
 const artifactNaming = require('@animastor/generation').artifactNaming;
 const promptBuilder = require('./prompt-builder');
+const pageTextMode = require('./page-text-mode');
 const assemblyProfile = require('@animastor/generation').promptProfiles.assemblyProfile;
 
 // getSceneDuration — removed (VBook 5 step 4c, §4): the playback duration of an
@@ -47,7 +48,9 @@ function buildIUWorkflow(unit, sceneData, loadedBook) {
     const wfImg = provider.loadWorkflow(provider.WORKFLOW_NAMES.image);
     const baseNegative = assemblyCfg.defaults.negativeBase || 'blurry, low quality, artifacts';
     const customNegative = promptBuilder.resolveNegativePrompt(unit, sceneData.payload);
-    const negative = customNegative ? `${customNegative}, ${baseNegative}` : baseNegative;
+    // VBOOK_FORMAT_V5 §6.5: the background of an overlay page — no letters (the profile's pages.background_negative)
+    const pageNegative = promptBuilder.isPagePayload(unit) && unit.text_mode !== 'model' ? pageTextMode.backgroundNegative(imageProfileName) : '';
+    const negative = [customNegative, pageNegative, baseNegative].filter(Boolean).join(', ');
 
     provider.applyValue(wfImg, provider.WORKFLOW_NAMES.image, 'positivePrompt', finalPrompt);
     provider.applyValue(wfImg, provider.WORKFLOW_NAMES.image, 'negativePrompt', negative);

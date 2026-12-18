@@ -457,7 +457,10 @@ describe('structure-detector (v2)', () => {
             expect(bm.structure).to.not.have.property('has_prologue');
             expect(bm.cover).to.include({ kind: 'cover', text: 'За пределами алгоритмов\n\nС.А. Хабаров' });
             expect(bm.cover.audio.text).to.equal('С.А. Хабаров. «За пределами алгоритмов».');
-            expect(bm.cover.image.prompt).to.contain('За пределами алгоритмов');
+            // §6.5: the stored prompt is the background (the text is laid over); the text layer of a cover
+            expect(bm.cover.image.prompt).to.not.contain('За пределами алгоритмов');
+            expect(bm.cover.image.prompt).to.match(/^book cover background illustration, .*empty area for title in the upper third, no text, no letters/);
+            expect(bm.cover.text_layer).to.include({ zone: 'top', font: 'pt-serif' });
             expect(bm.cover).to.not.have.property('video');
         });
 
@@ -475,10 +478,10 @@ describe('structure-detector (v2)', () => {
             const prologue = chapters.find(c => c.type === 'prologue');
             expect(prologue.segment_index).to.equal(0);
             expect(prologue.title_page.text).to.equal('Пролог\nМир на переломе эпох');
-            // Typography prompt: English-only instructions + delimited content block
-            // (exact format is locked — no Russian inside the instructions, no dups).
+            // §6.5: the background prompt — English only, no text of the page, the empty area
+            // of the zone (exact format is locked). Model mode builds the typography prompt on the fly.
             expect(prologue.title_page.image.prompt).to.equal(
-                'title page typography, soviet book style, vertical full-page composition, centered text layout, image quality: high detail, crisp lettering, sharp focus. text on the page: "Пролог\nМир на переломе эпох"'
+                'chapter opening page background illustration, soviet book style, vertical full-page composition, empty area for title in the center, no text, no letters, image quality: high detail, sharp focus'
             );
 
             const numbered = chapters.filter(c => c.type === 'chapter').sort((a, b) => a.segment_index - b.segment_index);
@@ -486,7 +489,7 @@ describe('structure-detector (v2)', () => {
             expect(numbered.map(c => c.title)).to.deep.equal(['Земля', 'Первый полёт', 'Процветание']);
             expect(numbered.map(c => c.segment_index)).to.deep.equal([1, 2, 3]);
             expect(numbered[0].title_page.text).to.equal('Глава 1\nЗемля');
-            expect(numbered[0].title_page.image.prompt).to.contain('Глава 1').and.to.contain('Земля');
+            expect(numbered[0].title_page.image.prompt).to.not.contain('Глава 1');   // §6.5: the text is laid over
             // chapters_order is the reading order (prologue first)
             const order = JSON.parse(fs.readFileSync(lazyBook.getBookMetaPath(lazyBook.getBookDir(bookId)), 'utf8')).structure.chapters_order;
             expect(order).to.deep.equal([prologue, ...numbered].map(c => `${c.chapter_id}.json`));

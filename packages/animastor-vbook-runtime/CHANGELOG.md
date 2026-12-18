@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.14.0 (2026-12-18, unpublished)
+
+Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5; owner 18.12.2026). The image model draws
+the background of a page; the host lays the text over it.
+
+- Page fields `text_layer` {font, weight, italic, size, zone, align, color, effect} and `text_rendering`
+  (`null` | `"overlay"` | `"model"`); schema `vbook-page-5` and the validator know them (a bad value is an error; an
+  unknown font id or field — a warning).
+- `./pages`: font set `TEXT_FONTS` (pt-serif, pt-sans, old-standard, cormorant-garamond, playfair, lora, alegreya,
+  ruslan), `defaultTextLayer(kind, style)` (cover — top; epigraph — Cormorant Garamond Italic, right; soviet_book_page →
+  pt-serif), `normalizeTextLayer`, `pageTextLayer`, `textLayerFieldError`.
+- `pageBackgroundPrompt(kind, style, zone)` — bases without «typography», `empty area for title in <zone>, no text, no
+  letters` in the positive prompt (cfg 1.0 ignores the negative). `makePage` stores it as `image.prompt` (was the
+  typography prompt with the text).
+- `pagePromptFor(page, mode)` (overlay | model), `stripPageTextBlock`, `isAutoPagePrompt`, `rebuiltPagePrompt(before,
+  after)`, `pageTextMode(page, profileMode)` (`model_strict` reads as overlay in this release).
+- `patchTextLayer(page, patch)` — a partial edit of the layer (editor PATCH, assistant paths): `null` → defaults; an
+  object → its fields over the current layer; a bad field → `{ error, field }`.
+
 ## 0.13.0 (2026-12-17, unpublished)
 
 The look reference A (animastor-docs `architecture/IMAGE_REFERENCES.md` §3.5, Р20–Р25; stage 2).

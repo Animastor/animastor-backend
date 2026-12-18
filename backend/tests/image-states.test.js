@@ -123,7 +123,9 @@ describe('GET /book/:bookId/image-states', function () {
         const r = await get();
         expect(new Set(layers)).to.deep.equal(new Set(['image']));
         expect(r.body.items[1].units['iu-0a0a0a0a']).to.deep.equal({ state: 'ready', version: sha('picture of sc-1 iu-0a0a0a0a').slice(0, 16) });
-        expect(r.body.items[0].units.page).to.deep.equal({ state: 'ready', version: sha('picture of pg-cover page').slice(0, 16) });
+        // §6.5: an overlay page — the version of its composite (background version + text layer)
+        const composite = require('../src/image/page-composite');
+        expect(r.body.items[0].units.page).to.deep.equal({ state: 'ready', version: composite.compositeVersion(sha('picture of pg-cover page').slice(0, 16), book.book.cover) });
         expect(JSON.stringify(r.body)).to.not.match(/\.png|"file|"path/);
     });
 
@@ -146,7 +148,22 @@ describe('GET /book/:bookId/image-states', function () {
         expect((await get()).body.items[1].units['iu-0a0a0a0a']).to.deep.equal({ state: 'pending', version: null });
     });
 
-    it('a page: its text makes it stale; a file nobody accepted is stale with a version of its own', async () => {
+    it('an overlay page: its text keeps it ready with a new version; its zone or text_rendering model makes it stale', async () => {
+        await acceptAll();
+        const v0 = (await get()).body.items[0].units.page.version;
+        book.book.cover.text = 'Another title';
+        const p1 = (await get()).body.items[0].units.page;
+        expect(p1.state).to.equal('ready');
+        expect(p1.version).to.not.equal(v0);
+        book.book.cover.text_layer = { ...(book.book.cover.text_layer || {}), zone: 'bottom' };
+        expect((await states()).page).to.equal('stale');
+        book.book.cover.text_layer = { ...book.book.cover.text_layer, zone: 'top' };
+        book.book.cover.text_rendering = 'model';
+        expect((await states()).page).to.equal('stale');
+    });
+
+    it('a page in model mode: its text makes it stale; a file nobody accepted is stale with a version of its own', async () => {
+        book.book.cover.text_rendering = 'model';
         await acceptAll();
         book.book.cover.text = 'Another title';
         expect((await states()).page).to.equal('stale');

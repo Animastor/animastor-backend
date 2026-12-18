@@ -45,9 +45,13 @@ module.exports = function(config, deps = {}) {
     const chapterLabels = typeof deps.chapterLabels === 'function' ? deps.chapterLabels : null;
     const collectPlaybackOrder = typeof deps.collectPlaybackOrder === 'function' ? deps.collectPlaybackOrder : null;
     const PAGES_CHAPTER = '_pages';
-    // pages.pagePrompt(kind, text, style) — rebuilds a page prompt after an
-    // edit of its text or style, like the editor page panel (injected).
-    const pagePrompt = typeof deps.pagePrompt === 'function' ? deps.pagePrompt : null;
+    // 0.8.0 (VBOOK_FORMAT_V5 §6.5): the runtime pages helpers (injected —
+    // @animastor/vbook-runtime/pages): the text layer of a page (patchTextLayer,
+    // textLayerFieldError, TEXT_RENDERINGS) and the background prompt after a
+    // style / zone edit (rebuiltPagePrompt), like the editor page panel. The
+    // text of a page never rebuilds the prompt: it is laid over the picture.
+    // Not injected → text_layer / text_rendering edits are refused, no rebuild.
+    const pagesLib = deps.pages && typeof deps.pages.patchTextLayer === 'function' ? deps.pages : null;
 
     // The lint of the model fields (@animastor/vbook-runtime/prompt-lang-lint:
     // { writtenPromptFields, notEnglish }), injected by the composition root.
@@ -85,8 +89,11 @@ module.exports = function(config, deps = {}) {
             '## Pages (cover, title pages, epigraphs)',
             'Typography is a page, not a chapter and not a scene: the cover (`book.cover`), the title page and the epigraph of a part (`book.structure.parts[i].title_page`, `.epigraph_page`), the title page of a chapter (`chapters[i].title_page`). The import makes them from the text — you never create them.',
             'A page is addressed by its id: `/pages/<page_id>/<field>` (`page_id` is `pg-` + 8 hex; see the book map). A path into the stored page (`/book/cover/…`, `/chapters/<i>/title_page/…`) is read as the same page and follows the same rules.',
-            'Page fields: `text` (the text on the picture), `audio/text` (what the narrator reads), `audio/voice`, `audio` = null (the page without narration), `style`, `image/prompt`, `hold_seconds` (seconds on screen without narration; null — the default).',
-            'A new `text` or `style` without your own `image/prompt` rebuilds the picture prompt by itself.',
+            'Page fields: `text` (the text on the picture), `audio/text` (what the narrator reads), `audio/voice`, `audio` = null (the page without narration), `style`, `image/prompt`, `hold_seconds` (seconds on screen without narration; null — the default), `text_layer/<field>` (how the text is laid over the picture), `text_rendering`.',
+            'The picture of a page is a BACKGROUND: the server lays the page `text` over it. `image/prompt` describes the background only and never contains the text or quotes of it; a new `text` changes the inscription at once, the background is not redrawn.',
+            'Text layer fields: `text_layer/font` (pt-serif, pt-sans, old-standard, cormorant-garamond, playfair, lora, alegreya, ruslan), `text_layer/weight` (regular, bold), `text_layer/italic` (true, false), `text_layer/zone` (top, center, bottom — where the text stands; the background is redrawn with an empty area there), `text_layer/align` (left, center, right), `text_layer/color` ("auto" or "#rrggbb"), `text_layer/effect` (auto, none, shadow, plate). `text_layer` = null — the defaults of the page.',
+            '`text_rendering`: null — as the book is set up; "model" — the image model writes the text itself (only when the user asks for it); "overlay" — laid over.',
+            'A new `style` or `text_layer/zone` without your own `image/prompt` rebuilds the background prompt by itself.',
             'A page is never added or removed by a patch: the cover is added and removed in the editor («Добавить обложку» / «Удалить обложку»).',
             '',
             '## Captions',
@@ -693,7 +700,8 @@ module.exports = function(config, deps = {}) {
     // into the real pointer (/book/cover/…, /book/structure/parts/<i>/title_page/…,
     // /chapters/<i>/title_page/…). Editable fields only; a page is never added
     // or removed by a patch (the cover is added by «Добавить обложку»).
-    const PAGE_EDITABLE = new Set(['text', 'style', 'image/prompt', 'audio', 'audio/text', 'audio/voice', 'hold_seconds']);
+    const PAGE_EDITABLE = new Set(['text', 'style', 'image/prompt', 'audio', 'audio/text', 'audio/voice', 'hold_seconds', 'text_rendering', 'text_layer',
+        'text_layer/font', 'text_layer/weight', 'text_layer/italic', 'text_layer/zone', 'text_layer/align', 'text_layer/color', 'text_layer/effect']);
     const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
     function pagePointer(book, pageId) {
         if (!book) return null;
@@ -718,7 +726,7 @@ module.exports = function(config, deps = {}) {
             return { error: `Path ${patch.path}: pages are addressed by id — /pages/<page_id>/<field> (page_id is pg-xxxxxxxx)` };
         }
         if (!PAGE_EDITABLE.has(field)) {
-            return { error: `Path ${patch.path}: editable page fields are text, audio/text, audio/voice, style, image/prompt, hold_seconds` };
+            return { error: `Path ${patch.path}: editable page fields are text, audio/text, audio/voice, style, image/prompt, hold_seconds, text_rendering, text_layer/<font|weight|italic|zone|align|color|effect>` };
         }
         if (patch.op !== 'replace' && patch.op !== 'add') {
             return { error: `Path ${patch.path}: a page field is replaced, not ${patch.op === 'remove' ? 'removed' : patch.op} (audio: null removes the narration)` };
@@ -728,6 +736,22 @@ module.exports = function(config, deps = {}) {
         }
         const found = pagePointer(book, pageId);
         if (!found) return { error: `Path ${patch.path}: no page ${pageId} in this book` };
+        if (field === 'text_rendering' || field.startsWith('text_layer')) {
+            if (!pagesLib) return { error: `Path ${patch.path}: the text layer of pages is not available on this server` };
+            if (field === 'text_rendering') {
+                if (!(patch.value === null || pagesLib.TEXT_RENDERINGS.includes(patch.value))) {
+                    return { error: `Path ${patch.path}: text_rendering is null or one of ${pagesLib.TEXT_RENDERINGS.join(', ')}` };
+                }
+                return { patch: { op: 'add', path: `${found.ptr}/text_rendering`, value: patch.value }, found, field };
+            }
+            // the layer is collected per page and written whole (a page of before 18.12.2026 has no text_layer)
+            const layerPatch = field === 'text_layer' ? patch.value : { [field.slice('text_layer/'.length)]: patch.value };
+            if (layerPatch !== null) {
+                const r = pagesLib.patchTextLayer(found.page, layerPatch);
+                if (r.error) return { error: `Path ${patch.path}: ${r.error}` };
+            }
+            return { layer: layerPatch, found, field };
+        }
         if ((field === 'audio/text' || field === 'audio/voice') && !isObj(found.page.audio)) {
             // a page without narration: audio/text brings it back with the narrator
             if (field === 'audio/voice') return { error: `Path ${patch.path}: page ${pageId} has no narration — set /pages/${pageId}/audio/text first` };
@@ -785,13 +809,21 @@ module.exports = function(config, deps = {}) {
             if (pageParts) {
                 const r = pagePatch(book, patch, pageParts);
                 if (r.error) { errors.push(r.error); continue; }
+                const editOf = (found) => pageEdits.get(found.ptr) || { found, text: undefined, style: undefined, prompt: false, layer: undefined };
+                if (r.layer !== undefined) {
+                    // text_layer: null resets, objects merge (in the order of the patches)
+                    const e = editOf(r.found);
+                    e.layer = r.layer === null ? null : { ...(isObj(e.layer) ? e.layer : {}), ...r.layer, ...(e.layer === null ? { __reset: true } : {}) };
+                    pageEdits.set(r.found.ptr, e);
+                    continue;
+                }
                 out.push(r.patch);
                 if (r.found && (r.field === 'text' || r.field === 'style')) {
-                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    const e = editOf(r.found);
                     e[r.field] = patch.value;
                     pageEdits.set(r.found.ptr, e);
                 } else if (r.found && r.field === 'image/prompt') {
-                    const e = pageEdits.get(r.found.ptr) || { found: r.found, text: undefined, style: undefined, prompt: false };
+                    const e = editOf(r.found);
                     e.prompt = true;
                     pageEdits.set(r.found.ptr, e);
                 }
@@ -857,17 +889,34 @@ module.exports = function(config, deps = {}) {
             if (idx < 0) { errors.push(`Hero ${heroId} not found (add it first: add /heroes/${heroId})`); continue; }
             out.push({ ...patch, path: `/heroes/${idx}/${rest.join('/')}` });
         }
-        // text / style of a page changed without its own prompt → the template
-        // prompt from the new text and style (the editor page panel does the same)
-        if (pagePrompt) {
+        // §6.5 (0.8.0): the text layer of a page is written whole; a new style or zone without
+        // its own prompt → the background prompt, when the stored one was auto (runtime
+        // rebuiltPagePrompt — a person's prompt stays). The text never rebuilds it.
+        if (pagesLib) {
             for (const e of pageEdits.values()) {
-                if (e.prompt) continue;
                 const pg = e.found.page;
-                const text = e.text !== undefined ? e.text : pg.text;
                 const style = e.style !== undefined ? e.style : pg.style;
-                if (typeof text !== 'string' || !text.trim()) continue;
+                let layer = null;
+                if (e.layer !== undefined) {
+                    const base = { ...pg, style };
+                    if (e.layer === null) {
+                        layer = pagesLib.patchTextLayer(base, null).layer;
+                    } else {
+                        const { __reset, ...fields } = e.layer;
+                        const from = __reset ? { ...base, text_layer: null } : base;
+                        const r = pagesLib.patchTextLayer(from, fields);
+                        if (r.error) { errors.push(`Page ${pg.page_id}: ${r.error}`); continue; }
+                        layer = r.layer;
+                    }
+                    out.push({ op: 'add', path: `${e.found.ptr}/text_layer`, value: layer });
+                }
+                if (e.prompt) continue;
+                const after = { ...pg, style, ...(layer ? { text_layer: layer } : {}) };
+                const zoneMoved = layer && pagesLib.pageTextLayer(pg).zone !== layer.zone;
+                if (e.style === undefined && !zoneMoved) continue;
                 try {
-                    out.push({ op: 'add', path: `${e.found.ptr}/image`, value: { ...(isObj(pg.image) ? pg.image : {}), prompt: pagePrompt(pg.kind, text, style) } });
+                    const rebuilt = pagesLib.rebuiltPagePrompt(pg, after);
+                    if (rebuilt) out.push({ op: 'add', path: `${e.found.ptr}/image`, value: { ...(isObj(pg.image) ? pg.image : {}), prompt: rebuilt } });
                 } catch (_) { /* keep the stored prompt */ }
             }
         }

@@ -25,5 +25,14 @@
       "quality": "",
       "negativeBase": "other people, crowd"
     }
+  },
+  "pages": {
+    "_comment": "How the text of book pages is drawn, per language of the book (animastor-docs VBOOK_FORMAT_V5 §6.5). overlay — the model draws the background, the backend lays the text over it; model_strict — the model writes the text (read as overlay until the OCR check exists). No language and no default → overlay.",
+    "text_rendering": {
+      "ru": "overlay",
+      "en": "model_strict",
+      "default": "overlay"
+    },
+    "background_negative": "text, letters, words, typography, caption, title, watermark, signature, logo"
   }
 }

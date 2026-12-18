@@ -2,7 +2,7 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "$id": "https://animastor.dev/schemas/vbook-page-5.schema.json",
     "title": "VBook 5 page",
-    "description": "One page (architecture/VBOOK_FORMAT_V5.md §4.1): book.cover, structure.parts[].title_page / epigraph_page, chapter.title_page. A typography picture with optional narration — neither a chapter nor a scene. Mirrors validatePage in src/bundle-validator.cjs. An unknown `kind` is accepted (kept on read and write; the validator warns); `video.action` is reserved for animated pages (решение 16) — accepted, the validator warns. Other fields are kept (forward compatibility).",
+    "description": "One page (architecture/VBOOK_FORMAT_V5.md §4.1): book.cover, structure.parts[].title_page / epigraph_page, chapter.title_page. A typography picture with optional narration — neither a chapter nor a scene. Mirrors validatePage in src/bundle-validator.cjs. An unknown `kind` is accepted (kept on read and write; the validator warns); `video.action` is reserved for animated pages (решение 16) — accepted, the validator warns. Other fields are kept (forward compatibility). `text_rendering` / `text_layer` — the page text by overlay (§6.5, 18.12.2026).",
     "type": "object",
     "required": [
         "page_id",
@@ -114,6 +114,95 @@
                     "minimum": 0
                 }
             ]
+        },
+        "text_rendering": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "string",
+                    "enum": [
+                        "overlay",
+                        "model"
+                    ]
+                }
+            ],
+            "description": "null — as the image profile of the book's language says (pages.text_rendering); \"overlay\" — the model draws the background, the text is laid over it; \"model\" — the model writes the text (VBOOK_FORMAT_V5 §6.5)."
+        },
+        "text_layer": {
+            "anyOf": [
+                {
+                    "type": "null"
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "font": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "pt-serif | pt-sans | old-standard | cormorant-garamond | playfair | lora | alegreya | ruslan; another id — a warning, the default font is used."
+                        },
+                        "weight": {
+                            "enum": [
+                                "regular",
+                                "bold"
+                            ]
+                        },
+                        "italic": {
+                            "type": "boolean"
+                        },
+                        "size": {
+                            "anyOf": [
+                                {
+                                    "const": "auto"
+                                },
+                                {
+                                    "type": "number",
+                                    "minimum": 0.02,
+                                    "maximum": 0.2
+                                }
+                            ],
+                            "description": "\"auto\" or the font size of the main text as a share of the page height."
+                        },
+                        "zone": {
+                            "enum": [
+                                "top",
+                                "center",
+                                "bottom"
+                            ],
+                            "description": "where the text goes; the background prompt leaves this area empty (part of the background hash)."
+                        },
+                        "align": {
+                            "enum": [
+                                "left",
+                                "center",
+                                "right"
+                            ]
+                        },
+                        "color": {
+                            "anyOf": [
+                                {
+                                    "const": "auto"
+                                },
+                                {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-fA-F]{6}$"
+                                }
+                            ]
+                        },
+                        "effect": {
+                            "enum": [
+                                "auto",
+                                "none",
+                                "shadow",
+                                "plate"
+                            ]
+                        }
+                    }
+                }
+            ],
+            "description": "How the text of the page is laid over the background (overlay). Absent fields — the defaults of the page kind (pages.defaultTextLayer). Unknown fields are kept (validator warning)."
         }
     }
 }

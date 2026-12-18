@@ -92,7 +92,7 @@ module.exports = function(redis, config, deps) {
     }
 
     // ── Compute book diff ─────────────────────────────
-    function computeBookDiff(oldBook, newBook) {
+    function computeBookDiff(oldBook, newBook, opts = {}) {
         const oldScenes = collectScenes(oldBook);
         const newScenes = collectScenes(newBook);
 
@@ -202,9 +202,10 @@ module.exports = function(redis, config, deps) {
             }
         }
 
-        // ── Step 3: pages (VBook 5 §6.4): text / style / image.prompt → image,
-        //    audio.text / audio.voice → audio
-        const dirtyPages = pageDirty.diffPages(oldBook, newBook);
+        // ── Step 3: pages (VBook 5 §6.4, §6.5): audio.text / audio.voice → audio; image — by the
+        //    mode of the page (page-dirty): model — text / style / prompt; overlay — style / zone /
+        //    the background prompt, never the text or the text layer (laid over on read)
+        const dirtyPages = pageDirty.diffPages(oldBook, newBook, opts.pageModeOf ? { modeOf: opts.pageModeOf } : {});
         for (const d of dirtyPages) dirtyScenes.push(d);
         const pageChanges = dirtyPages.length ? { pages: dirtyPages.length } : {};
 

@@ -141,18 +141,45 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
     describe('PATCH /book/:id/pages/:pageId', () => {
         const pageOf = (b) => b.chapters[3].title_page; // «Глава вторая»
 
-        it('text → rebuilt image.prompt, image layer dirty; audio untouched', async () => {
+        it('text → stored text, the prompt kept, nothing dirty (overlay: the text is laid over, §6.5); audio untouched', async () => {
             const before = pageOf(await getBook());
             const r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text: 'Глава вторая\nПолдень' } });
             expect(r.status, JSON.stringify(r.body)).to.equal(200);
             expect(r.body.page.text).to.equal('Глава вторая\nПолдень');
-            expect(r.body.page.image.prompt).to.include('Полдень');
+            expect(r.body.page.image.prompt).to.equal(before.image.prompt);
             expect(r.body.page.audio).to.deep.equal(before.audio);
-            expect(bumps).to.have.length(1);
-            expect(bumps[0]).to.have.length(1);
-            expect(bumps[0][0]).to.include({ chapter_id: '_pages', scene_id: before.page_id });
-            expect(bumps[0][0].dirty_layers).to.deep.equal(['image']);
+            expect(bumps.flat(), 'no layer of the page is dirty').to.deep.equal([]);
             expect(pageOf(book.loadBook(bookId)).text).to.equal('Глава вторая\nПолдень');
+        });
+
+        it('text_layer: the font → nothing dirty; the zone → the background prompt of the zone, image dirty', async () => {
+            const pages = require('@animastor/vbook-runtime/pages');
+            const before = pageOf(await getBook());
+            let r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text_layer: { font: 'playfair', color: '#AA2200' } } });
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            expect(r.body.page.text_layer).to.include({ font: 'playfair', color: '#aa2200', zone: 'center' });
+            expect(r.body.page.image.prompt).to.equal(before.image.prompt);
+            expect(bumps.flat()).to.deep.equal([]);
+            r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text_layer: { zone: 'bottom' } } });
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            expect(r.body.page.text_layer).to.include({ font: 'playfair', zone: 'bottom' });
+            if (pages.isAutoPagePrompt(before)) {
+                expect(r.body.page.image.prompt).to.equal(pages.pageBackgroundPrompt(before.kind, before.style, 'bottom'));
+            }
+            expect(bumps.flat().map((d) => d.dirty_layers)).to.deep.equal([['image']]);
+        });
+
+        it('text_rendering model → image dirty; a bad text layer value → 400 with the field', async () => {
+            const before = pageOf(await getBook());
+            let r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text_rendering: 'model' } });
+            expect(r.status, JSON.stringify(r.body)).to.equal(200);
+            expect(r.body.page.text_rendering).to.equal('model');
+            expect(bumps.flat().map((d) => d.dirty_layers)).to.deep.equal([['image']]);
+            r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text_layer: { font: 'comic-sans' } } });
+            expect(r.status).to.equal(400);
+            expect(JSON.stringify(r.body)).to.match(/text_layer\.font/);
+            r = await req('PATCH', `/api/v1/book/${bookId}/pages/${before.page_id}`, { fields: { text_rendering: 'model_strict' } });
+            expect(r.status).to.equal(400);
         });
 
         it('audio.text as typed (no re-casing) → audio layer dirty', async () => {
@@ -295,10 +322,12 @@ describe('VBook 5 step 4 — GET /book view and page routes', () => {
             expect(page.text).to.include('Рассвет');
             expect(page.audio).to.deep.equal({ voice: 'hero-anna', text: 'Глава первая. Рассвет.' });
             expect(page.style).to.equal('book_style');
-            expect(page.image.prompt).to.include('Рассвет');
+            // §6.5: the rebuilt prompt is the background of the style (the text is laid over)
+            expect(page.image.prompt).to.equal(require('@animastor/vbook-runtime/pages').pageBackgroundPrompt('chapter_title', 'book_style', 'center'));
             expect(page.source_start).to.equal(old.source_start);
             expect(bumps[0][0]).to.include({ chapter_id: '_pages', scene_id: old.page_id });
-            expect(bumps[0][0].dirty_layers).to.have.members(['image', 'audio']);
+            // overlay: a new heading is a new text over the same background — only the voice is dirty
+            expect(bumps[0][0].dirty_layers).to.have.members(['audio']);
         });
 
         it('404 for an unknown chapter; a chapter without a title page gets a new one', async () => {

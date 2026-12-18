@@ -34,6 +34,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const pagesLib = require('@animastor/vbook-runtime/pages');
 
 const { inScope } = require('./audio-ports');
 // VBook 5 §6.1: a page has ONE image — unit_key 'page', file {book}__pages_{page_id}_page.png
@@ -64,6 +65,8 @@ function deps(overrides = {}) {
         imageRefs: overrides.imageRefs || null,
         imageProfile: overrides.imageProfile || (async () => PASSPORT),
         provider: overrides.provider || require('@animastor/generation').comfyuiProvider,
+        // VBOOK_FORMAT_V5 §6.5: how the text of a page is drawn (overlay | model)
+        pageTextMode: overrides.pageTextMode || require('../image/page-text-mode'),
     };
 }
 
@@ -111,9 +114,14 @@ function createImagePorts(opts = {}) {
         const sceneId = sceneData.scene_id;
         const seen = new Set();
         const parts = [];
-        // a page: one image unit, the page itself (prompt-builder: page branch)
-        const units = genTargets.isPageEntry(sceneData)
-            ? [{ ...sceneData.page, id: genTargets.PAGE_IMAGE_UNIT, type: 'page' }]
+        // a page: one image unit, the page itself (prompt-builder: page branch); text_mode — how its
+        // text is drawn (§6.5): the page's text_rendering, else the profile that draws it, by the book language
+        const isPage = genTargets.isPageEntry(sceneData);
+        const textMode = isPage
+            ? d.pageTextMode.modeOf(sceneData.page, d.pageTextMode.langOf(loadedBook), d.pageTextMode.profileNameFor(byRefs ? profile : PASSPORT))
+            : null;
+        const units = isPage
+            ? [{ ...sceneData.page, id: genTargets.PAGE_IMAGE_UNIT, type: 'page', text_mode: textMode }]
             : d.registry.collectSceneUnits(sceneData.payload);
         for (const unit of units) {
             const id = unit && unit.id != null ? String(unit.id) : '';
@@ -127,15 +135,18 @@ function createImagePorts(opts = {}) {
             // the worker must receive byte-for-byte the legacy payload
             const frame = byRefs ? referenceFrame(unit, sceneData, loadedBook, profile, textFor ? textFor(id) : null) : null;
             const workflowJson = JSON.stringify(frame ? frame.workflow : d.iuProcessor.buildIUWorkflow(unit, sceneData, loadedBook).workflow);
-            // a page: text / style / image.prompt make its picture stale (VBook 5 §6.4) — text and
-            // style also when an edit left the stored prompt as it was
-            const hashed = genTargets.isPageEntry(sceneData)
-                ? `${workflowJson}\n${JSON.stringify({ text: unit.text || '', style: unit.style || null })}`
-                : workflowJson;
+            // a page (VBook 5 §6.4, §6.5): model — text / style / image.prompt make its picture stale
+            // (text and style also when an edit left the stored prompt as it was); overlay — the
+            // BACKGROUND: style, the zone and the prompt; the text and the text layer never (they are
+            // laid over by page-composite on read)
+            const hashed = !isPage ? workflowJson
+                : textMode === 'overlay'
+                    ? `${workflowJson}\n${JSON.stringify({ style: unit.style || null, text_rendering: 'overlay', zone: pagesLib.pageTextLayer(unit).zone })}`
+                    : `${workflowJson}\n${JSON.stringify({ text: unit.text || '', style: unit.style || null })}`;
             const hash = frame && frame.needs.length
                 ? 'iu-v2:no-ref:' + sha(`${hashed}\n${JSON.stringify(frame.needs)}`).slice(0, 32)
                 : 'iu-v2:' + sha(hashed).slice(0, 32);
-            parts.push({ unit_key: id, part_hash: hash, workflow_json: workflowJson, frame });
+            parts.push({ unit_key: id, part_hash: hash, workflow_json: workflowJson, frame, text_mode: textMode });
         }
         if (!parts.length) return [];
         const sceneParts = parts.map((p) => ({ unit_key: p.unit_key, part_hash: p.part_hash }));
@@ -157,6 +168,8 @@ function createImagePorts(opts = {}) {
                 ...(p.frame && p.frame.inputs.length ? { inputs: p.frame.inputs } : {}),
             },
             ...(p.frame ? { frame: p.frame } : {}),
+            // a page: how its text is drawn (not stored; readiness lays the text over an overlay page)
+            ...(p.text_mode ? { text_mode: p.text_mode } : {}),
         }));
     }
 
@@ -197,7 +210,7 @@ function createImagePorts(opts = {}) {
 
     /** The unit as it is queued: the seed of §4.3 in the snapshot, what the frame was made with in asset_meta. */
     function queuedUnit(u, bookId, profile, prev, force) {
-        const { frame, ...unit } = u;
+        const { frame, text_mode: _textMode, ...unit } = u;
         const before = prev && Number.isInteger(prev.seed_n) ? prev.seed_n : 0;
         const n = prev && force ? before + 1 : before;          // +1 only by an explicit regeneration
         const seed = refFrame.frameSeed(bookId, u.unit_key, n);
@@ -382,7 +395,7 @@ function createImagePorts(opts = {}) {
             // IMAGE_REFERENCES §8.1: by text because no node can draw by references — the frame
             // says so (the state «без референса» of readiness / image-states)
             if (profile.reason) units = units.map((u) => ({ ...u, input: { ...u.input, asset_meta: { image_profile: 'passport', image_path: 'text', reason: profile.reason } } }));
-            out.push(...units);
+            out.push(...units.map(({ text_mode: _textMode, ...u }) => u)); // text_mode is not a job field
         }
         log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)${profile.reason ? ` by text (${profile.reason})` : ''}${keptCount ? `, ${keptCount} drawn by references kept` : ''}`);
         return out;

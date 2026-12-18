@@ -38,6 +38,24 @@ Animastor uses open-source software and AI models from third parties. This docum
 | ioredis | MIT | https://github.com/redis/ioredis |
 | cors | MIT | https://github.com/expressjs/cors |
 
+## Fonts (page text overlay)
+
+Unmodified TTF files of [google/fonts](https://github.com/google/fonts), shipped in `backend/assets/fonts/<id>/` with
+their `OFL.txt` (SIL Open Font License 1.1). They are used only to draw the text of book pages over the background
+(`backend/src/image/page-text-render.js`); the pictures made with them are not covered by the OFL. Reserved Font
+Names are kept — the files are not modified, subset or renamed.
+
+| Id | Font | Copyright / Reserved Font Name | License |
+|----|------|--------------------------------|---------|
+| pt-serif | PT Serif | ParaType Ltd.; RFN «PT Sans», «PT Serif», «ParaType» | OFL-1.1 |
+| pt-sans | PT Sans | ParaType Ltd.; RFN «PT Sans», «ParaType» | OFL-1.1 |
+| old-standard | Old Standard TT | The Old Standard Project Authors | OFL-1.1 |
+| cormorant-garamond | Cormorant Garamond | The Cormorant Project Authors | OFL-1.1 |
+| playfair | Playfair Display | The Playfair Display Project Authors; RFN «Playfair» | OFL-1.1 |
+| lora | Lora | The Lora Project Authors; RFN «Lora» | OFL-1.1 |
+| alegreya | Alegreya | The Alegreya Project Authors | OFL-1.1 |
+| ruslan | Ruslan Display | Oleg Snarsky, Denis Masharov, Vladimir Rabdu; RFN «Ruslan», «Ruslan Display» | OFL-1.1 |
+
 ## Infrastructure
 
 | Component | License | Link |

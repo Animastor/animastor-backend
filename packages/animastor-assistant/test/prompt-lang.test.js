@@ -15,7 +15,8 @@ const { expect } = require('chai');
 const { createChatEngine, createAssistantRoutes } = require('../src/index.cjs');
 const { interfaceLang, languageRetryPrompt, FIELD_LABELS } = require('../src/prompt-lang.cjs');
 const promptLangLint = require('../../animastor-vbook-runtime/src/prompt-lang-lint.cjs');
-const { pagePrompt } = require('../../animastor-vbook-runtime/src/pages.cjs');
+const pagesLib = require('../../animastor-vbook-runtime/src/pages.cjs');
+const { pagePrompt } = pagesLib;
 
 const RU_APPEARANCE = 'Светло-русые волосы, голубые глаза';
 const EN_APPEARANCE = 'Light brown hair, blue eyes, café-au-lait birthmark';
@@ -39,7 +40,7 @@ const appearance = (value) => ({ op: 'replace', path: '/heroes/yura/passport/app
 const call = (...patches) => ({ id: 'c1', type: 'function', function: { name: 'edit_book', arguments: JSON.stringify({ patches }) } });
 const answer = (content, ...calls) => ({ choices: [{ message: { content, ...(calls.length ? { tool_calls: calls } : {}) }, finish_reason: 'stop' }] });
 
-const engineDeps = { validateBundleObject: () => ({ valid: true, errors: [] }), aiProfile: null, promptLangLint, pagePrompt };
+const engineDeps = { validateBundleObject: () => ({ valid: true, errors: [] }), aiProfile: null, promptLangLint, pages: pagesLib };
 
 /** The contour over fakes: `script` — the answers of the model, in order. */
 function contour(script, { connector = false, deps = {} } = {}) {
@@ -234,7 +235,9 @@ describe('PL2: an edit with model fields (cloud model)', () => {
         let c = contour([answer('', call({ op: 'replace', path: '/pages/pg-00000001/text', value: 'Новая обложка' }))]);
         let r = await c.chat('измени', 'ru');
         expect(r.reply).to.equal('✅ Изменения внесены в книгу: 1.');
-        expect(c.book.book.cover.image.prompt).to.include('text on the page: "Новая обложка"');
+        // §6.5 (0.8.0): the text is laid over the picture — a new text does not touch the prompt
+        expect(c.book.book.cover.text).to.equal('Новая обложка');
+        expect(c.book.book.cover.image.prompt).to.equal(pagePrompt('cover', 'Книга', 'soviet_book_page'));
         const prompt = { op: 'replace', path: '/pages/pg-00000001/image/prompt', value: 'старая обложка. text on the page: "Книга"' };
         c = contour([answer('', call(prompt)), answer('', call(prompt))]);
         r = await c.chat('измени', 'ru');
