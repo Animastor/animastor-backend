@@ -14,6 +14,7 @@ const { mergeCharacterLists, isPlaceholderCharacter, hasTextAppearance } = requi
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const heroLooks = require('./hero-looks');
 const { sanitizeEnvironment } = require('../../utils/snake-guard');
+const { stripHedgedClauses, dropHedgedEnvironment } = require('../../utils/location-hedges');
 const layerConfig = require('../layer-config');
 const pipelineSteps = require('./pipeline-steps');
 const behaviourApply = require('./behaviour-apply');
@@ -673,11 +674,13 @@ if (characters.length > 0) {
             // c058d8c, surfaced by any non-empty location extraction with an
             // environment object — book import_1786344649131_1786344659769).
             let cleanLoc = loc;
+            // hedges («likely present day or near future», «unspecified season») are not the text
+            if (typeof loc.description === 'string') cleanLoc = { ...cleanLoc, description: stripHedgedClauses(loc.description) };
             if (loc.environment && typeof loc.environment === 'object') {
-                const env = sanitizeEnvironment(loc.environment);
+                const env = dropHedgedEnvironment(sanitizeEnvironment(loc.environment));
                 cleanLoc = Object.keys(env).length > 0
-                    ? { ...loc, environment: env }
-                    : Object.fromEntries(Object.entries(loc).filter(([k]) => k !== 'environment'));
+                    ? { ...cleanLoc, environment: env }
+                    : Object.fromEntries(Object.entries(cleanLoc).filter(([k]) => k !== 'environment'));
             }
             if (mergedMap.has(cleanLoc.id)) {
                 const existing = mergedMap.get(cleanLoc.id);
