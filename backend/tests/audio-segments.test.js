@@ -5,6 +5,7 @@ const {
     buildSegments,
     splitTextIntoChunks,
     splitDialogueIntoChunks,
+    splitDashDialogue,
 } = require('../src/audio/segments');
 
 // Silence helpers.log during tests — only show warnings
@@ -587,6 +588,84 @@ describe('Audio Segments', () => {
             expect(segments[1].segment_type).to.equal('narration');
             expect(segments[1].padded).to.equal(true);
             expect(segments[1].text).to.include('сказал');
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════
+    // Author's remark inside a dash line («За пределами алгоритмов», 18.12.2026):
+    // audio.text = the whole paragraph → the remark goes to the narrator
+    // ═══════════════════════════════════════════════════════
+    describe('dash dialogue: remark to the narrator, the line to the hero', () => {
+        // the four lines of ch-a556d0be, as the import stored them (audio.text = unit.text)
+        const lines = [
+            ['iu-5b9946e1', 'yura', '— Что это за провалы на ваших графиках? — спросил Юра. — Похоже на обрыв связи с сетью.',
+                ['Что это за провалы на ваших графиках?'], 'спросил Юра.', ['Похоже на обрыв связи с сетью.']],
+            ['iu-80ed7d98', 'svetlana', '— Это не обрыв, — ответила Светлана. — Это тишина. На несколько минут человек отпускает сеть, и его мысль снова принадлежит только ему.',
+                ['Это не обрыв'], 'ответила Светлана.', ['Это тишина. На несколько минут человек отпускает сеть, и его мысль снова принадлежит только ему.']],
+            ['iu-b294e955', 'yura', '— Значит, это навык, — задумчиво сказал Юра. — И его можно тренировать, как любой другой.',
+                ['Значит, это навык'], 'задумчиво сказал Юра.', ['И его можно тренировать, как любой другой.']],
+            ['iu-f32087f6', 'svetlana', '— Можно, — улыбнулась Светлана. — Только ему почти никто не учит. Алгоритмам невыгодно, чтобы человек умел молчать.',
+                ['Можно'], 'улыбнулась Светлана.', ['Только ему почти никто не учит. Алгоритмам невыгодно, чтобы человек умел молчать.']],
+        ];
+        const scene = (units) => ({ runtime_type: 'scene', scene_type: 'dialogue', payload: { units } });
+
+        for (const [id, speaker, text, before, remark, afterParts] of lines) {
+            it(`${id}: «${remark}» — narrator, the line — ${speaker}`, () => {
+                const segs = buildSegments(scene([{ id, type: 'dialogue', text, audio: { text, speaker } }]));
+                expect(segs.map((s) => s.segment_type)).to.deep.equal(['dialogue', 'narration', 'dialogue']);
+                expect(segs[0].text).to.equal(`${speaker}: ${before[0]}`);
+                expect(segs[1].text).to.equal(`${remark} ${remark}`); // < 40 chars → padded, trimmed after TTS
+                expect(segs[1].padded).to.equal(true);
+                expect(segs[1].original_text_length).to.equal(remark.length);
+                expect(segs[2].text).to.equal(`${speaker}: ${afterParts[0]}`);
+                expect(segs.every((s) => s.unit_id === id)).to.equal(true);
+                expect(segs.filter((s) => s.segment_type === 'dialogue').some((s) => s.text.includes(remark))).to.equal(false);
+            });
+        }
+
+        it('the whole scene: no hero segment carries a remark', () => {
+            const units = lines.map(([id, speaker, text]) => ({ id, type: 'dialogue', text, audio: { text, speaker } }));
+            const segs = buildSegments(scene(units));
+            expect(segs).to.have.length(12);
+            expect(segs.map((s) => s.segment_id)).to.deep.equal(segs.map((_, i) => String(i + 1).padStart(4, '0')));
+            for (const s of segs.filter((x) => x.segment_type === 'dialogue')) {
+                expect(s.text).to.not.match(/спросил|ответила|сказал|улыбнулась/);
+            }
+        });
+
+        it('same split when audio.text is the bare speech joined (not a substring → was all narrator)', () => {
+            const text = lines[0][2];
+            const segs = buildSegments(scene([{ id: 'u', type: 'dialogue', text, audio: { text: 'Что это за провалы на ваших графиках? Похоже на обрыв связи с сетью.', speaker: 'yura' } }]));
+            expect(segs.map((s) => s.segment_type)).to.deep.equal(['dialogue', 'narration', 'dialogue']);
+        });
+
+        it('same split when audio.text is only the first part (the second part was read by the narrator)', () => {
+            const text = lines[0][2];
+            const segs = buildSegments(scene([{ id: 'u', type: 'dialogue', text, audio: { text: 'Что это за провалы на ваших графиках?', speaker: 'yura' } }]));
+            expect(segs.map((s) => s.text)).to.deep.equal(['yura: Что это за провалы на ваших графиках?', 'спросил Юра. спросил Юра.', 'yura: Похоже на обрыв связи с сетью.']);
+        });
+
+        it('Pattern A with a clean audio.text keeps the previous segments', () => {
+            const segs = buildSegments(scene([{ id: 'u', type: 'dialogue', text: '— Нарзану нету, — ответила женщина.', audio: { text: 'Нарзану нету', speaker: 'zhenshchina' } }]));
+            expect(segs[0].text).to.equal('zhenshchina: Нарзану нету');
+            expect(segs[1].segment_type).to.equal('narration');
+        });
+
+        it('splitDashDialogue: a dash between plain words stays inside the speech', () => {
+            expect(splitDashDialogue('— История — сложная наука. Нельзя делать выводы сгоряча.')).to.equal(null);
+            expect(splitDashDialogue('— История — сложная наука, — сказал он.')).to.deep.equal([
+                { kind: 'speech', text: 'История — сложная наука' },
+                { kind: 'author', text: 'сказал он.' },
+            ]);
+        });
+
+        it('splitDashDialogue: a capitalised part after the speech is still speech', () => {
+            expect(splitDashDialogue('— Нет. — Да. — Может быть.')).to.equal(null);
+        });
+
+        it('splitDashDialogue: not a dash line → null', () => {
+            expect(splitDashDialogue('Женщина ответила: — Нарзану нету.')).to.equal(null);
+            expect(splitDashDialogue('')).to.equal(null);
         });
     });
 
