@@ -12,7 +12,7 @@ vbook-runtime 0.14.0.
 - A text edit no longer rebuilds `image.prompt`: the text is laid over the picture. A style edit or a new zone
   rebuilds the prompt only when it was auto (runtime `rebuiltPagePrompt`); a person's prompt stays.
 - `title-page/rebuild` writes the background prompt of the style and of the page's zone.
-- Before publishing: the dependency is `file:../animastor-vbook-runtime` now — set `^0.14.0`.
+- Depends on `@animastor/vbook-runtime` `^0.14.0`.
 
 ## 0.15.1 (2026-12-17)
 

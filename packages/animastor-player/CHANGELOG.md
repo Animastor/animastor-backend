@@ -7,7 +7,7 @@ Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5).
 - `GET /scene/:book/_pages/:page/image` serves the composite `{…}_page.t<hash12>.png` (background + text) when the
   host readiness answer has `overlay` (`overlay.render()` draws it the first time). If drawing fails, it serves the
   background and logs it. A model page is served as before. A new text gives a new file, so a new ETag.
-- Before publishing: the dependency is `file:../animastor-vbook-runtime` now — set `^0.14.0`.
+- Depends on `@animastor/vbook-runtime` `^0.14.0`.
 
 ## 0.4.0 (2026-12-10, черновой просмотр — не опубликован)
 
