@@ -47,7 +47,8 @@ text describes (even briefly: "a stout man in a grey suit").
       "appearance": "physical appearance only (no clothing), 1-3 sentences, in ENGLISH",
       "clothes": "clothing and accessories, in ENGLISH, or null",
       "video_tokens": ["1-4 short visible features in ENGLISH, e.g. round glasses"],
-      "quote": "a VERBATIM fragment of the text (≤ 200 characters) where the appearance is described"
+      "quote": "a VERBATIM fragment of the text (≤ 200 characters) where the appearance is described",
+      "clothes_quote": "a VERBATIM fragment (≤ 200 characters) where the CLOTHES are described, or null"
     }
   ]
 }
@@ -68,7 +69,8 @@ same excerpt.
       "appearance": "physical appearance only (no clothing), in ENGLISH, or null",
       "clothes": "clothing and accessories, in ENGLISH, or null",
       "video_tokens": ["1-4 short visible features in ENGLISH"],
-      "quote": "a VERBATIM fragment of ONE excerpt (≤ 200 characters) that describes the hero"
+      "quote": "a VERBATIM fragment of ONE excerpt (≤ 200 characters) that describes the hero",
+      "clothes_quote": "a VERBATIM fragment of ONE excerpt (≤ 200 characters) that describes the CLOTHES, or null"
     },
     "other_hero_id": { "found": false }
   }
@@ -81,4 +83,13 @@ same excerpt.
 - `appearance`, `clothes`, `video_tokens` are in ENGLISH (they feed English-only image/video models)
   and only restate what the text says — no additions, no "probably".
 - Keep appearance and clothes separate: appearance = body/face only, clothes = attire only.
+- What is part of the BODY is appearance, not clothes — also when it is a device: an implant, an
+  interface strip behind the ear, a prosthesis, a tattoo, a scar, and its state ("glows blue",
+  "almost always switched off"). Put it in `appearance` and, when it is visible, in `video_tokens`
+  ("blue interface strip behind left ear", "dark interface strip behind ear"). `clothes` never holds
+  it.
+- `quote` cites the appearance; `clothes_quote` cites the sentence about the clothes
+  ("Он носил простую тёмно-серую куртку…", "Одевалась просто и практично: свободный свитер…") —
+  a different fragment when the text describes the clothes in another sentence. null when the text
+  says nothing about the clothes. Both are checked against the text.
 - Use the hero ids exactly as given. Return ONLY valid JSON.

@@ -217,4 +217,21 @@ describe('runPipeline — placeholder character guard (no fake "unknown")', () =
         expect(byId.get('griboedov').environment).to.equal(undefined);
         expect(byId.get('griboedov').id).to.equal('griboedov');
     });
+
+    it('drops hedged description clauses and hedged environment values («За пределами алгоритмов», 18.12.2026)', async () => {
+        const mocks = makeMocks({
+            pipelineSteps: {
+                stepExtractLocations: async () => [{
+                    id: 'ai_research_center',
+                    name: 'исследовательский центр искусственного интеллекта',
+                    description: 'A bright minimalist complex with transparent interactive screens, robotic laboratories, and spacious work halls. Futuristic setting, likely present day or near future, atmosphere of advanced technology and focused research.',
+                    environment: { time: 'daytime', season: 'unspecified season', lighting: 'bright natural light' },
+                }],
+            },
+        });
+        const result = await run('sess', 'Some narrative text.', [], [], mocks);
+        const loc = result.locations.find(l => l.id === 'ai_research_center');
+        expect(loc.description).to.equal('A bright minimalist complex with transparent interactive screens, robotic laboratories, and spacious work halls. Futuristic setting, atmosphere of advanced technology and focused research.');
+        expect(loc.environment).to.deep.equal({ time: 'daytime', lighting: 'bright natural light' });
+    });
 });

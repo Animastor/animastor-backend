@@ -181,6 +181,50 @@ function extractNarrationFromDialogueUnit(unit) {
 }
 
 /**
+ * Split a dash-dialogue paragraph into speech and author's remark (attribution)
+ * by the punctuation of the text itself — the Russian (and Spanish / Bulgarian …)
+ * dash convention:
+ *
+ *   «— Что это? — спросил Юра. — Похоже на обрыв.»
+ *     → speech «Что это?» · author «спросил Юра.» · speech «Похоже на обрыв.»
+ *
+ * Pattern A / B of extractNarrationFromDialogueUnit need unit.audio.text to be
+ * the bare speech. When the model wrote the WHOLE paragraph into audio.text
+ * (seen 18.12.2026, «За пределами алгоритмов»), or when the remark sits INSIDE
+ * the line (speech — remark — speech, the usual Russian form), they give the
+ * character the remark or the narrator the second half of the line. This split
+ * reads the boundaries from unit.text (verbatim source), not from the model.
+ *
+ * Boundaries are « — » after , . ! ? … (a dash between plain words — «История —
+ * сложная наука» — stays inside the speech). After a speech part, the next part
+ * is the remark only when it starts with a lowercase letter («спросил Юра»);
+ * after a remark the next part is speech again.
+ *
+ * @returns {null|Array<{kind:'speech'|'author', text:string}>} null — the
+ *   paragraph is not a dash line or has no remark (callers keep the old path)
+ */
+function splitDashDialogue(text) {
+    const t = String(text || '').trim();
+    if (!/^[—–]\s*/.test(t)) return null;
+    const body = t.replace(/^[—–]\s*/, '');
+    const raw = body.split(/(?<=[,.!?…])\s+[—–]\s+/);
+    if (raw.length < 2) return null;
+    const parts = [];
+    for (const piece of raw) {
+        const prev = parts[parts.length - 1];
+        if (!prev) { parts.push({ kind: 'speech', text: piece }); continue; }
+        if (prev.kind === 'author') { parts.push({ kind: 'speech', text: piece }); continue; }
+        if (/^\p{Ll}/u.test(piece)) parts.push({ kind: 'author', text: piece });
+        else prev.text += ` — ${piece}`; // a dash inside the speech («Нет. — Да.»)
+    }
+    if (!parts.some((p) => p.kind === 'author')) return null;
+    const out = parts
+        .map((p) => ({ kind: p.kind, text: (p.kind === 'speech' ? p.text.replace(/,\s*$/, '') : p.text).trim() }))
+        .filter((p) => p.text.length > 0);
+    return out.some((p) => p.kind === 'speech') ? out : null;
+}
+
+/**
  * VBook 5 §6.2: the narration of a page (cover, part title, epigraph, chapter
  * title) — page.audio.text in the voice page.audio.voice; a page without
  * audio (audio: null) has no segments (it is held hold_seconds in the merge).
@@ -245,6 +289,47 @@ function buildSegments(runtimeEntry) {
                 // null → fallback (crooked), '' → pure dialogue,
                 // {pre, post} → hybrid with ordering info
                 const extractResult = extractNarrationFromDialogueUnit(unit);
+
+                // Dash line with the author's remark read from unit.text: used
+                // when Pattern A/B cannot separate it — audio.text is the whole
+                // paragraph ('' above), is not a substring (null), or the remark
+                // sits between two parts of the line (2+ speech parts).
+                // A crooked audio.text (null) is trusted only when every one of its
+                // words is a word of the speech parts — otherwise the old
+                // fallback below (whole unit to the narrator) stays.
+                const dash = splitDashDialogue(unit.text);
+                const words = (s) => (String(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+                const speechWords = dash ? new Set(dash.filter((p) => p.kind === 'speech').flatMap((p) => words(p.text))) : null;
+                const audioFits = !!dash && words(text).length > 0 && words(text).every((w) => speechWords.has(w));
+                const useDash = !!dash && (extractResult === null ? audioFits
+                    : extractResult === '' || dash.filter((p) => p.kind === 'speech').length > 1);
+                if (useDash) {
+                    for (const part of dash) {
+                        segmentIdx++;
+                        if (part.kind === 'speech') {
+                            segments.push({
+                                segment_id: String(segmentIdx).padStart(4, "0"),
+                                segment_type: "dialogue",
+                                text: `${speaker}: ${part.text}`,
+                                unit_id: unit.id,
+                            });
+                            continue;
+                        }
+                        const isPadded = part.text.length < 40;
+                        if (isPadded) {
+                            helpers.log(`📐 buildSegments (dash dialogue): short author's remark (${part.text.length} chars) → padded mode ON for "${part.text}"`);
+                        }
+                        segments.push({
+                            segment_id: String(segmentIdx).padStart(4, "0"),
+                            segment_type: "narration",
+                            text: isPadded ? padShortText(part.text) : part.text,
+                            padded: isPadded,
+                            original_text_length: isPadded ? part.text.length : undefined,
+                            unit_id: unit.id,
+                        });
+                    }
+                    continue;
+                }
 
                 if (extractResult === null) {
                     // FALLBACK: crooked extraction (substring collision, AI
@@ -364,5 +449,6 @@ module.exports = {
     buildSegments,
     buildPageSegments,
     extractNarrationFromDialogueUnit,
+    splitDashDialogue,
     assignNarrationUnitIds,
 };
