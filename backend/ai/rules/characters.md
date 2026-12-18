@@ -110,6 +110,23 @@ lies down or hugs someone?" If not, the phrase belongs to the frame, not to the 
 - Work and plot accessories (badge, lanyard, headset, uniform, tool) — only when the text says the
   hero always wears them.
 
+## Text words, exact — hair colour, body devices, one outfit
+Russian hair colours have fixed English names; translate them exactly, never brighter:
+- русые → "light brown" (or "ash brown"); светло-русые → "dark blond"; тёмно-русые → "medium brown"
+- белокурые, светлые → "blond"; очень светлые, льняные → "light blond"; соломенные → "straw blond";
+  пепельные → "ash blond"; платиновые → "platinum blond"
+- каштановые → "chestnut brown"; тёмно-каштановые → "dark chestnut brown"; рыжие → "red" / "ginger";
+  медные → "copper red"
+- чёрные, смоляные → "black"; седые → "grey"; с проседью → "greying"
+"Light blond" is never a translation of русые or светло-русые.
+A device on the body (an interface strip behind the ear, an implant) and its state as the text gives it
+("glows blue", "almost always switched off") is a visible feature of EVERY hero who has it: write it
+in `appearance` AND as one of the `video_tokens` ("glowing blue interface strip behind ear",
+"switched-off interface strip behind ear") — before build or skin when the four tokens are not enough.
+`clothes` is the outfit the hero wears where the text first describes them. A change of clothes later
+in the book ("later a light-grey station jumpsuit") is not written into the passport: no "later",
+"then", "afterwards" in `clothes`.
+
 ## Distinctive marks — softly, and only when they matter
 Image models enlarge whatever a mark is called: "a faint vertical crease between the brows" becomes a red
 scar on the forehead. Name a mark (crease, wrinkle, scar, mole, birthmark) only when it is a real,

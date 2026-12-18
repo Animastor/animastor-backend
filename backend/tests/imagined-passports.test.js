@@ -45,7 +45,10 @@ const sha256 = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex'
 // Updated 2026-12-11 with the clothes / marks rules of IMAGE_REFERENCES §11
 // (the prompt itself changed; the imagined-passports section still starts after
 // the base text, which the second case checks).
-const CHARACTERS_MD_BEFORE = 'ea2ac62a4eb2718ab0b78851b674ee7b2d06116f6c027ff0d0011867602de590';
+// Updated 2026-12-18 with the shared block "Text words, exact — hair colour,
+// body devices, one outfit" (tests/passport-text-words.test.js), which both
+// modes carry.
+const CHARACTERS_MD_BEFORE = '6de56e4423e41a473f2a536e953a13a8aa7dfab4f889ef189a945cbc77c0effc';
 
 /** Mock LLM: answers by the prompt it is given, records every call. */
 function mockAI(answers) {
