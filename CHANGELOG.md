@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-19 — тест: ручное закрепление голоса поверх auto (ветка `test/voice-pin-applied`)
+
+Разбор `reports/2026-12-19/voice-pin-not-applied.md`; `animastor-docs` `architecture/AUTO_VOICE_REFERENCE.md` §0.2a. Код не менялся:
+по `gen_jobs` прода обе генерации после закрепления ушли с закреплённым референсом (причина — web-плеер, `@animastor/web-player` 0.3.1).
+
+- `orch-v2-integration.test.js` «ручное закрепление поверх auto (narrator | anna)»: auto → «Открепить» → кандидат → закрепление
+  человеком → `…/affected` = 1; «Перегенерировать» и новая сцена — `input_files` и `LoadAudio` с `sha256` закреплённого, без
+  auto; `scene_hash` новый; поздний `pinAuto` → `pinned_by_person`.
+
 ## 2026-12-18 — реф A: подошвы у края — `review` (ветка `fix/image-refs-feet`)
 
 Решение владельца по `reports/2026-12-18/image-refs-auto-live.md` §2; отчёт — `reports/2026-12-18/image-refs-feet.md`;
