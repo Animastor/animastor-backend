@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-12-18 — референсы картинок автоматически во всех книгах (ветка `feat/image-refs-auto`, не влито, не выкачено)
+## 2026-12-18 — референсы картинок автоматически во всех книгах (`feat/image-refs-auto`)
 
 Решение владельца 18.12.2026: Р1 и Р4 `animastor-docs` `architecture/IMAGE_REFERENCES.md` изменены (§2, §5, §8.1, §9.10); отчёт —
 `reports/2026-12-18/image-refs-auto.md`.
@@ -11,7 +11,7 @@
   `GET` отдаёт `image_profile` = фактический путь и `image_path_reason`. `image_reference_mode` (`quality`/`draft`) — как было.
 - Воркеры сообщают профили установки (claim и beacon, поле `profiles`): `workers.capabilities.profiles` (последний список) и
   `profiles_seen` (все когда-либо). Кадр по референсам несёт `input.requires_profile` и выдаётся только воркеру с этим профилем
-  (`@animastor/orchestration` 2.4.0, пока `file:` — до публикации).
+  (`@animastor/orchestration` 2.4.0, опубликован 18.12.2026; backend берёт `^2.4.0` из реестра).
 - 409 `image_reference_required` / `image_reference_auto_exhausted` в команде больше нет: герой без рефа (серия провалилась,
   лимит серий, реф сломан, `clothes_empty`) рисуется по тексту паспорта, кадр не пропускается. Причина — в `gen_parts[unit].text_heroes`
   и в прогрессе команды (`image_refs_text`: `hero_id`, `look`, `name`, `reason`).
