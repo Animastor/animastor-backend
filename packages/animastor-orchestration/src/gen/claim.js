@@ -53,6 +53,9 @@ function createClaim({ pool, ports, uploadSecret, accept, sharedLimit = null, to
      * @param {string[]} [p.policyIds]       users-share policies the worker serves (borrowed lane)
      * @param {boolean} [p.sharePublic]      private worker with a public share policy borrows the system lane
      * @param {number|null} [p.sharedLimit]  overrides the module setting for this call
+     * @param {string[]} [p.profiles]       2.4.0: install profiles the worker reported; a job with
+     *                                      input.requires_profile goes only to a worker that lists it
+     *                                      (absent / [] → only jobs without requires_profile)
      * @returns {Promise<{task:null}|{task:object}>}
      */
     async function claim(p = {}) {
@@ -65,6 +68,7 @@ function createClaim({ pool, ports, uploadSecret, accept, sharedLimit = null, to
         const limit = p.sharedLimit !== undefined ? p.sharedLimit : sharedLimit;
         if (limit !== null && !(Number.isInteger(limit) && limit >= 0)) throw new GenError('bad_request', 400, 'sharedLimit must be NULL or an integer >= 0');
         const executor = `gpu:${p.workerType}`;
+        const profiles = Array.isArray(p.profiles) ? [...new Set(p.profiles.filter((x) => typeof x === 'string' && x))] : [];
 
         // lane predicate + rank (0 = own lane, 1 = borrowed spare capacity)
         let laneSql;
@@ -95,6 +99,7 @@ function createClaim({ pool, ports, uploadSecret, accept, sharedLimit = null, to
                       AND ${laneSql}
                       AND ($4::text IS NULL OR $4::text IS NOT NULL)      -- bind every parameter's type
                       AND ($5::text[] IS NULL OR $5::text[] IS NOT NULL)
+                      AND (j.input->>'requires_profile' IS NULL OR j.input->>'requires_profile' = ANY($7::text[]))
                       AND ($3::int IS NULL OR j.lane->>'kind' = 'private' OR
                            (SELECT count(*) FROM gen_jobs r
                              WHERE r.workspace_id = j.workspace_id AND r.status = 'running'
@@ -112,7 +117,7 @@ function createClaim({ pool, ports, uploadSecret, accept, sharedLimit = null, to
                    FROM cand
                   WHERE j.job_id = cand.job_id
                  RETURNING j.*`,
-                [executor, workerId, limit, workspaceId, policyIds, timeoutsJson]);
+                [executor, workerId, limit, workspaceId, policyIds, timeoutsJson, profiles]);
             const row = r.rows[0];
             if (!row) return null;
             await client.query(

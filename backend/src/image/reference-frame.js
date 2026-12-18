@@ -184,11 +184,15 @@ function loadEditWorkflow(name) {
  * @param {'quality'|'draft'} o.mode
  * @param {(heroId:string, lookId:string, variant:'full'|'waist') => object} o.refOf
  * @param {(heroId:string) => number} [o.framesOf]  frames of a hero in the book (for 3+ heroes)
+ * @param {(heroId:string, lookId:string, reason:string) => string|null} [o.asText]  (Р4 изменено 18.12.2026)
+ *   a hero whose reference cannot be had (series failed, limit spent, broken, clothes_empty): the
+ *   reason → the hero is drawn by its text like an episodic one (text_heroes), the frame is NOT held
  * @returns {{workflow:object, workflow_name:string, prompt:string, negative:string, inputs:object[],
  *            refs:object[], refs_truncated:string[], needs:object[], only_heroes:boolean, look_patch:string[]}}
  *   needs — (hero, look) pairs of the frame without a usable reference: the frame cannot be drawn
+ *   text_heroes — [{hero, look, reason}] drawn by their text (asText)
  */
-function buildReferenceFrame(unit, sceneData, loadedBook, { mode, refOf, framesOf = () => 0 }) {
+function buildReferenceFrame(unit, sceneData, loadedBook, { mode, refOf, framesOf = () => 0, asText = null }) {
     const workflowName = WORKFLOW_OF_MODE[mode];
     if (!workflowName) throw new Error(`image_reference_mode ${JSON.stringify(mode)}`);
     const workflow = loadEditWorkflow(workflowName);
@@ -196,7 +200,7 @@ function buildReferenceFrame(unit, sceneData, loadedBook, { mode, refOf, framesO
     const scene = sceneData.payload;
     const customNegative = String(promptBuilder.resolveNegativePrompt(unit, scene) || '').trim();
 
-    const out = { workflow, workflow_name: workflowName, profile, inputs: [], refs: [], refs_truncated: [], needs: [], only_heroes: false, look_patch: [] };
+    const out = { workflow, workflow_name: workflowName, profile, inputs: [], refs: [], refs_truncated: [], needs: [], text_heroes: [], only_heroes: false, look_patch: [] };
     if (genTargets.isPageEntry(sceneData)) {
         out.prompt = promptBuilder.buildPagePrompt(unit);
         out.negative = customNegative;
@@ -220,10 +224,18 @@ function buildReferenceFrame(unit, sceneData, loadedBook, { mode, refOf, framesO
             const look = looks.get(id);
             if ((look.patched || []).length) out.look_patch.push(id);
             const r = refOf(id, look.look_id, variant);
-            if (!r || r.reason) { out.needs.push({ hero: id, look: look.look_id, reason: (r && r.reason) || 'missing' }); continue; }
+            if (!r || r.reason) {
+                const why = (r && r.reason) || 'missing';
+                const text = asText ? asText(id, look.look_id, why) : null;
+                if (text) out.text_heroes.push({ hero: id, look: look.look_id, reason: text });
+                else out.needs.push({ hero: id, look: look.look_id, reason: why });
+                continue;
+            }
             out.refs.push({ hero: id, look: look.look_id, variant, sha256: r.sha256 });
             out.inputs.push({ name: inputName(r.sha256), path: r.path, sha256: r.sha256, bytes: r.bytes });
         }
+        const byText = new Set(out.text_heroes.map((x) => x.hero));
+        chosen = chosen.filter((id) => !byText.has(id));
         const withRef = new Set(chosen);
         // a hero with a reference: clothes (the shoes only in a full-length frame) and the emotion, no
         // appearance — the face comes from the picture; a hero without one: the whole passport line

@@ -43,6 +43,12 @@ const refFrame = require('../image/reference-frame');
 const PASSPORT = Object.freeze({ image_profile: 'passport', image_reference_mode: 'quality' });
 const SKIP_REFERENCE_FAILED = 'skipped_image_reference_failed';
 const SKIP_REFERENCE_BROKEN = 'skipped_image_reference_broken';
+// IMAGE_REFERENCES §8.1: a job that needs Edit-2511 goes only to a worker that reported this profile
+const REFERENCE_PROFILE = 'image/qwen-image-edit';
+// Р4 изменено 18.12.2026: why a hero of a frame is drawn by its text (no 409, the frame is not held)
+const TEXT_REASONS = Object.freeze({
+    broken: 'reference_broken', exhausted: 'auto_exhausted', failed: 'auto_failed', clothes: 'clothes_empty',
+});
 
 /** A unit id that is safe as a file-name component (no separators, no traversal). */
 const SAFE_UNIT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -63,18 +69,31 @@ function deps(overrides = {}) {
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
+/**
+ * IMAGE_REFERENCES §8.1 (owner 18.12.2026): the state «без референса» of an accepted frame — drawn
+ * by the text because the book had no node for references. null = not such a frame.
+ * Only frames marked image_path 'text' at planning; with a node a `missing` command redraws them
+ * (their hash is of the by-text plan), without one it leaves them (the same hash).
+ */
+function noReferenceOf(part) {
+    // only a frame the planner drew by text for want of a node (asset_meta image_path 'text', §8.1);
+    // a passport frame of before 18.12.2026 is an ordinary frame: ready / stale by its hash
+    return part && part.image_path === 'text' ? (part.reason || 'no_reference_worker') : null;
+}
+
 function createImagePorts(opts = {}) {
     const d = deps(opts.deps);
     const log = opts.log || ((m) => console.log(m));
 
     /** One frame of the reference profile: {workflow_json, workflow_name, frame}; `seed` null → seed 0 (hash form). */
-    function referenceFrame(unit, sceneData, loadedBook, profile) {
+    function referenceFrame(unit, sceneData, loadedBook, profile, asText = null) {
         if (!d.imageRefs) throw new Error('image-ports: deps.imageRefs is required for image_profile=reference');
         const counts = () => refFrame.frameCounts(loadedBook, d.book.collectScenes, d.registry.collectSceneUnits);
         return refFrame.buildReferenceFrame(unit, sceneData, loadedBook, {
             mode: profile.image_reference_mode || 'quality',
             refOf: (hero, look, variant) => d.imageRefs.frameReference(loadedBook, hero, look, variant),
             framesOf: (hero) => counts().get(hero) || 0,
+            asText,
         });
     }
 
@@ -83,8 +102,10 @@ function createImagePorts(opts = {}) {
      * `profile` {image_profile, image_reference_mode} of the book; absent → passport.
      * reference: a unit carries `frame` (not stored) with needs / refs; a frame without a usable
      * reference gets a part_hash no picture can have — it is never «ready».
+     * textFor(unitKey) → (hero, look) => reason | null: heroes of that frame drawn by their text
+     * (Р4 изменено 18.12.2026) — the planner's decision, or (readiness) what the accepted part says.
      */
-    function sceneUnits(loadedBook, sceneData, buildId, profile = PASSPORT) {
+    function sceneUnits(loadedBook, sceneData, buildId, profile = PASSPORT, textFor = null) {
         const byRefs = !!profile && profile.image_profile === 'reference';
         const chapterId = sceneData.chapter_id;
         const sceneId = sceneData.scene_id;
@@ -104,7 +125,7 @@ function createImagePorts(opts = {}) {
             seen.add(id);
             // the snapshot is kept as a JSON STRING: JSONB would reorder the keys —
             // the worker must receive byte-for-byte the legacy payload
-            const frame = byRefs ? referenceFrame(unit, sceneData, loadedBook, profile) : null;
+            const frame = byRefs ? referenceFrame(unit, sceneData, loadedBook, profile, textFor ? textFor(id) : null) : null;
             const workflowJson = JSON.stringify(frame ? frame.workflow : d.iuProcessor.buildIUWorkflow(unit, sceneData, loadedBook).workflow);
             // a page: text / style / image.prompt make its picture stale (VBook 5 §6.4) — text and
             // style also when an edit left the stored prompt as it was
@@ -152,12 +173,26 @@ function createImagePorts(opts = {}) {
     /** The keys `<hero>.<look>` of the references a frame depends on: A of the look and the portrait it is made from. */
     function refKeys(loadedBook, frame) {
         const keys = new Set();
-        for (const p of [...frame.refs, ...frame.needs]) {
+        for (const p of [...frame.refs, ...frame.needs, ...(frame.text_heroes || [])]) {
             keys.add(`${p.hero}.${p.look}`);
             const info = d.imageRefs.lookInfo(loadedBook, p.hero, p.look);
             if (info.ref_look) keys.add(`${p.hero}.${info.ref_look}`);
         }
         return keys;
+    }
+
+    /**
+     * Readiness / affected of accepted frames (Р4 изменено 18.12.2026): heroes the part was drawn
+     * with by text are by text in the comparison too — while they still have no usable reference.
+     * @param {object} have gen_parts of the scene
+     */
+    function textForParts(have) {
+        return (unitKey) => {
+            const list = have && have[unitKey] && Array.isArray(have[unitKey].text_heroes) ? have[unitKey].text_heroes : null;
+            if (!list || !list.length) return null;
+            const by = new Map(list.map((x) => [`${x.hero}.${x.look}`, x.reason]));
+            return (hero, look) => by.get(`${hero}.${look}`) || null;
+        };
     }
 
     /** The unit as it is queued: the seed of §4.3 in the snapshot, what the frame was made with in asset_meta. */
@@ -171,10 +206,12 @@ function createImagePorts(opts = {}) {
             input: {
                 ...unit.input,
                 workflow_json: JSON.stringify(refFrame.withSeed(frame.workflow, frame.workflow_name, seed)),
+                requires_profile: REFERENCE_PROFILE,
                 asset_meta: {
                     image_profile: 'reference', mode: profile.image_reference_mode, model: refFrame.FRAME_MODEL,
                     seed, seed_n: n, refs: frame.refs, refs_truncated: frame.refs_truncated, only_heroes: frame.only_heroes,
                     ...(frame.look_patch.length ? { look_patch: frame.look_patch } : {}),
+                    ...(frame.text_heroes.length ? { text_heroes: frame.text_heroes } : {}),
                 },
             },
         };
@@ -190,11 +227,13 @@ function createImagePorts(opts = {}) {
         if (!db) throw Object.assign(new Error('image planner needs ctx.db for image_profile=reference'), { error_class: 'deterministic' });
         const after = (ctx && ctx.afterRef) || null;
         const bookId = bookRef.bookId;
+        let textOf = null;              // '<hero>.<look>' → reason: drawn by text (Р4 изменено 18.12.2026)
         const pick = () => {
             const out = [];
+            const textFor = textOf ? () => (hero, look) => textOf.get(`${hero}.${look}`) || null : null;
             for (const s of genTargets.genEntries(d.book, loadedBook)) {
                 if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
-                for (const u of sceneUnits(loadedBook, s, buildId, profile)) {
+                for (const u of sceneUnits(loadedBook, s, buildId, profile, textFor)) {
                     if (scope.level === 'unit' && u.unit_key !== scope.unit_id) continue;
                     if (after && !refKeys(loadedBook, u.frame).has(after)) continue;
                     out.push(u);
@@ -212,8 +251,15 @@ function createImagePorts(opts = {}) {
         const steps = new Map();          // '<hero>.<look>' → autoStep
         const auto = new Map();           // unit of an auto candidate by its key (looks may share a portrait)
         const waits = new Map();
+        const clothesEmpty = (hero, look) => {
+            if (typeof d.imageRefs.outfitInfo !== 'function') return false;
+            const o = d.imageRefs.outfitInfo(loadedBook, hero, look);
+            return !o.episodic && !o.clothes;
+        };
         for (const [k, p] of pairs()) {
             let st = null;
+            // clothes_empty: A cannot be made — the hero is drawn by text, no portrait / A series either
+            if (p.reason !== 'broken' && clothesEmpty(p.hero, p.look)) { steps.set(k, { state: 'text', reason: TEXT_REASONS.clothes }); continue; }
             // two looks with one portrait: the portrait is planned once
             const c = d.imageRefs.classify(loadedBook, p.hero, p.look);
             const stepKey = `${p.hero}.${c.look_id || p.look}`;
@@ -223,46 +269,30 @@ function createImagePorts(opts = {}) {
             if (st.state === 'wait') waits.set(st.key, { chapter_id: d.imageRefs.IMAGE_REFS_CHAPTER, scene_id: st.key });
             steps.set(k, st);
         }
-        if (!after) refuse(steps);
+        // Р4 изменено 18.12.2026: no 409 — a hero whose reference cannot be had is drawn by its text
+        textOf = new Map();
+        for (const [k, st] of steps) {
+            const reason = st.state === 'text' ? st.reason
+                : st.state === 'broken' ? TEXT_REASONS.broken
+                    : st.state === 'failed' ? (st.exhausted ? TEXT_REASONS.exhausted : TEXT_REASONS.failed) : null;
+            if (reason) textOf.set(k, reason);
+        }
+        if (textOf.size) units = pick();
         const parts = await acceptedParts(db, bookId, buildId);
         const out = { units: [], waits: [...waits.values()], skipped: [] };
-        const skipped = new Map();
         let waiting = 0;
         for (const u of units) {
-            const states = u.frame.needs.map((x) => steps.get(`${x.hero}.${x.look}`).state);
             const at = `${u.chapter_id}\u0000${u.scene_id}`;
-            if (!states.length) { out.units.push(queuedUnit(u, bookId, profile, (parts.get(at) || {})[u.unit_key], !!(ctx && ctx.force))); continue; }
-            const reason = states.includes('broken') ? SKIP_REFERENCE_BROKEN : states.includes('failed') ? SKIP_REFERENCE_FAILED : null;
-            if (reason) skipped.set(at, { chapter_id: u.chapter_id, scene_id: u.scene_id, reason }); else waiting += 1;
+            if (!u.frame.needs.length) { out.units.push(queuedUnit(u, bookId, profile, (parts.get(at) || {})[u.unit_key], !!(ctx && ctx.force))); continue; }
+            waiting += 1;                 // its reference is being made (plan / wait): the frame follows it
         }
-        out.skipped = [...skipped.values()];
         const frames = out.units.length;
         out.units.push(...auto.values());
         log(`[ORCH-V2] planUnits ${bookId} ${scopeText(scope)} reference/${profile.image_reference_mode}${after ? ` after ${after}` : ''}: ${frames} image unit(s)`
             + `${auto.size ? `, auto references ${[...auto.values()].map((u) => `${u.scene_id}/${u.unit_key}`).join(' ')}` : ''}`
-            + `${out.waits.length ? `, joins ${out.waits.map((w) => w.scene_id).join(' ')}` : ''}${waiting ? `, ${waiting} wait for a reference` : ''}${out.skipped.length ? `, ${out.skipped.length} scene(s) skipped` : ''}`);
+            + `${out.waits.length ? `, joins ${out.waits.map((w) => w.scene_id).join(' ')}` : ''}${waiting ? `, ${waiting} wait for a reference` : ''}`
+            + `${textOf.size ? `, by text: ${[...textOf].map(([k, r]) => `${k}=${r}`).join(' ')}` : ''}`);
         return out;
-    }
-
-    /** A new command is refused when a reference cannot be had (§5.2, Р4: no fallback to the passport). */
-    function refuse(steps) {
-        const of = (state) => [...steps].filter(([, st]) => st.state === state)
-            .map(([k, st]) => { const [hero, look] = k.split('.'); return { hero, look, held_by: st.look_id, kind: st.step, status: st.status || null }; });
-        const detail = (list) => ({
-            character_ids: [...new Set(list.map((x) => x.hero))], looks: list.map((x) => `${x.hero}.${x.held_by}`),
-            references: list.map((x) => ({ character_id: x.hero, look: x.held_by, kind: x.kind, ...(x.status ? { status: x.status } : {}) })),
-        });
-        const broken = of('broken');
-        if (broken.length) {
-            const reasons = Object.fromEntries(broken.map((x) => [`${x.hero}.${x.held_by}`, { missing: 'file_missing', mismatch: 'sha_mismatch' }[x.status] || x.status]));
-            throw Object.assign(new Error(`image reference unusable for: ${Object.keys(reasons).join(', ')} — «Создать заново» in the hero card`),
-                { status: 409, code: 'image_reference_required', details: { ...detail(broken), reasons } });
-        }
-        const spent = of('failed');
-        if (spent.length) {
-            throw Object.assign(new Error(`automatic image reference failed ${d.imageRefs.SERIES_PER_DAY} times today for: ${detail(spent).looks.join(', ')} — pin one in the hero card or press «Создать заново»`),
-                { status: 409, code: 'image_reference_auto_exhausted', details: { ...detail(spent), series_per_day: d.imageRefs.SERIES_PER_DAY } });
-        }
     }
 
     /**
@@ -284,8 +314,9 @@ function createImagePorts(opts = {}) {
             const at = `${s.chapter_id}\u0000${s.scene_id}`;
             const have = parts.get(at);
             if (!have || !Object.keys(have).length) continue;
-            const stale = sceneUnits(loadedBook, s, buildId, profile).filter((u) => {
+            const stale = sceneUnits(loadedBook, s, buildId, profile, textForParts(have)).filter((u) => {
                 if (!have[u.unit_key] || have[u.unit_key].part_hash === u.input.part_hash) return false;
+                if (noReferenceOf(have[u.unit_key])) return false;     // «без референса», not stale (§8.1)
                 if (!o.hero) return true;
                 return !!u.frame && [...u.frame.refs, ...u.frame.needs].some((x) => x.hero === o.hero && (!o.look || x.look === o.look));
             }).map((u) => u.unit_key);
@@ -338,9 +369,12 @@ function createImagePorts(opts = {}) {
             if (!s.chapter_id || !s.scene_id || !inScope(scope, s)) continue;
             let units = sceneUnits(loadedBook, s, buildId);
             if (scope.level === 'unit') units = units.filter((u) => u.unit_key === scope.unit_id);
+            // IMAGE_REFERENCES §8.1: by text because no node can draw by references — the frame
+            // says so (the state «без референса» of readiness / image-states)
+            if (profile.reason) units = units.map((u) => ({ ...u, input: { ...u.input, asset_meta: { image_profile: 'passport', image_path: 'text', reason: profile.reason } } }));
             out.push(...units);
         }
-        log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)`);
+        log(`[ORCH-V2] planUnits ${bookRef.bookId} ${scopeText(scope)}: ${out.length} image unit(s)${profile.reason ? ` by text (${profile.reason})` : ''}`);
         return out;
     }
 
@@ -375,8 +409,8 @@ function createImagePorts(opts = {}) {
 
     return {
         planUnits, buildPayload, artifactPath, inputFiles, onArtifactPlaced, affected, scopeScenes, referencesInWork,
-        imageProfile: (bookId) => d.imageProfile(bookId), _sceneUnits: sceneUnits, SAFE_UNIT_ID,
+        imageProfile: (bookId) => d.imageProfile(bookId), _sceneUnits: sceneUnits, _textForParts: textForParts, SAFE_UNIT_ID,
     };
 }
 
-module.exports = { createImagePorts, SAFE_UNIT_ID, SKIP_REFERENCE_FAILED, SKIP_REFERENCE_BROKEN, PASSPORT };
+module.exports = { createImagePorts, noReferenceOf, SAFE_UNIT_ID, SKIP_REFERENCE_FAILED, SKIP_REFERENCE_BROKEN, PASSPORT, REFERENCE_PROFILE, TEXT_REASONS };

@@ -40,7 +40,21 @@ function bearer(req) {
     return h.startsWith('Bearer ') ? h.slice(7).trim() : null;
 }
 
+/** The profile list a worker sent through the hub: «<own type>/<name>», at most 16; not an array → null (not sent). */
+const PROFILE_RE = /^[a-z]+\/[a-z0-9][a-z0-9.-]{0,63}$/;
+function workerProfiles(raw, workerType) {
+    if (!Array.isArray(raw)) return null;
+    const out = [...new Set(raw.filter((p) => typeof p === 'string' && PROFILE_RE.test(p) && p.startsWith(`${workerType}/`)))].sort();
+    return out.slice(0, 16);
+}
+
 function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis, book, sessionControl, log = console.log }) {
+    const recordProfiles = async (workerId, profiles) => {
+        if (typeof workerRepo.recordProfiles !== 'function') return;
+        try { if (await workerRepo.recordProfiles(workerId, profiles)) log(`[ORCH-V2] worker ${workerId}: profiles ${profiles.join(', ') || '(none)'}`); } catch (err) {
+            log(`[ORCH-V2] worker ${workerId}: profiles not recorded (${err.message})`);
+        }
+    };
     const disabled = (res) => res.status(503).json({ code: 'orch_v2_disabled', error: host.disabledReason() || 'orchestration v2 is disabled' });
 
     // ── internal auth ────────────────────────────────────────────────────
@@ -62,6 +76,11 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
                 if (!w) return res.status(403).json({ code: 'unknown_worker', error: 'worker unknown or revoked' });
                 if (b.worker_type && b.worker_type !== w.worker_type) return res.status(403).json({ code: 'type_mismatch', error: 'worker_type differs from the credential' });
                 const policy = (typeof config.shareFeaturesEnabled === 'function' && config.shareFeaturesEnabled() === true) ? w.share_policy : null;
+                // IMAGE_REFERENCES §8.1: the ready install profiles of worker 3.1.0 (gpu-hub v0.4.12). Kept in
+                // workers.capabilities (the planner asks «was there ever a node with Edit-2511»); a job with
+                // input.requires_profile goes only to a worker that lists it. No list → none (older worker).
+                const profiles = workerProfiles(b.profiles, w.worker_type);
+                if (profiles) await recordProfiles(w.worker_id, profiles);
                 const out = await host.orch().claim({
                     workerId: w.worker_id,
                     workerType: w.worker_type,
@@ -69,6 +88,7 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
                     workspaceId: w.mode === 'private' ? w.workspace_id : null,
                     policyIds: policy && policy.scope_kind === 'users' ? [policy.policy_id] : [],
                     sharePublic: !!(policy && policy.scope_kind === 'public' && w.mode === 'private'),
+                    profiles: profiles || [],
                 });
                 if (!out.task) return res.json({ task: null });
                 const t = out.task;
@@ -94,6 +114,12 @@ function createV2Routes({ host, config, workerRepo, bookRepo, layerConfig, redis
                 const b = req.body || {};
                 if (!UUID_RE.test(String(b.worker_id || ''))) return res.status(400).json({ code: 'bad_request', error: 'worker_id required' });
                 const r = await host.orch().beacon(b.worker_id, { current_job_id: b.current_job_id || null });
+                // §8.1: the beacon carries the same list; the type comes from the credential (PG), not the body
+                if (b.profiles !== undefined) {
+                    const w = await workerRepo.findActiveByIdWithTokenHash(b.worker_id).catch(() => null);
+                    const profiles = w ? workerProfiles(b.profiles, w.worker_type) : null;
+                    if (profiles) await recordProfiles(w.worker_id, profiles);
+                }
                 // §8.5: a pending one-shot tail request rides exactly ONE
                 // beacon answer. Consumed only after the beacon succeeded, so
                 // a failed/disabled beacon never swallows the request.

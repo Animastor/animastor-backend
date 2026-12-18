@@ -18,6 +18,16 @@
 const { createAgentSessionControl } = require('../../services/agent-session-control');
 
 module.exports = function(app, redis, deps) {
+    // IMAGE_REFERENCES §2 (Р1 изменено 18.12.2026): image_profile is not a setting any more — the
+    // GET / PUT answers carry the ACTUAL path of the book and its reason (no_reference_worker)
+    const imagePathOf = async (bookId) => {
+        const of = deps && deps.imagePath;
+        if (typeof of !== 'function') return null;
+        try { return await of(bookId); } catch (err) {
+            console.error(`[LAYER-CONFIG] book=${bookId}: image path unknown (${err.message})`);
+            return null;
+        }
+    };
     const { layerConfig, utils, agentSessionControl } = deps;
     const { log } = utils;
 
@@ -37,6 +47,7 @@ module.exports = function(app, redis, deps) {
         try {
             const { bookId } = req.params;
             const cfg = await layerConfig.get(bookId);
+            const path = await imagePathOf(bookId);
             res.json({
                 book_id: bookId,
                 audio_enabled: cfg.audio_enabled,
@@ -57,8 +68,9 @@ module.exports = function(app, redis, deps) {
                 analysis_parallelism: cfg.analysis_parallelism,
                 // VBOOK_FORMAT_V4 §4b — read by the analysis, default true
                 imagined_passports: cfg.imagined_passports,
-                // IMAGE_REFERENCES.md §2 — how frames are drawn: passport | reference (quality | draft)
-                image_profile: cfg.image_profile,
+                // IMAGE_REFERENCES.md §2 — how frames are drawn NOW: reference | passport (by text, reason)
+                image_profile: path ? path.image_profile : null,
+                image_path_reason: path ? path.reason : null,
                 image_reference_mode: cfg.image_reference_mode,
             });
         } catch (err) {
@@ -88,8 +100,9 @@ module.exports = function(app, redis, deps) {
 
             // §2.3: a switch starts nothing; the answer says how many ready frames and videos are out of
             // date now — the client offers «Перегенерировать N». Unknown (v2 off) → null, the write stands.
-            let affected = null;
-            if (image_profile !== undefined || image_reference_mode !== undefined) {
+            // image_profile is accepted and ignored (0.8.9 fronts still send it): only the mode counts
+            let affected = image_reference_mode === undefined ? 0 : null;     // a profile alone changes nothing
+            if (image_reference_mode !== undefined) {
                 try { affected = (await requireOrchV2().affectedImages(bookId)).affected_count; } catch (err) {
                     log(`[LAYER-CONFIG] book=${bookId}: affected frames not counted (${err.message})`);
                 }
@@ -107,7 +120,7 @@ module.exports = function(app, redis, deps) {
                 analysis_mode: cfg.analysis_mode,
                 analysis_parallelism: cfg.analysis_parallelism,
                 imagined_passports: cfg.imagined_passports,
-                image_profile: cfg.image_profile,
+                ...(await (async () => { const path = await imagePathOf(bookId); return { image_profile: path ? path.image_profile : null, image_path_reason: path ? path.reason : null }; })()),
                 image_reference_mode: cfg.image_reference_mode,
                 ...(image_profile !== undefined || image_reference_mode !== undefined ? { affected_count: affected } : {}),
                 cancelled_stages: cancelledStages,

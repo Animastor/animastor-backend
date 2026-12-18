@@ -608,7 +608,8 @@ describe('image references — routes and the manual series over HTTP (orchestra
         for (const [k, v] of Object.entries(fields)) f.append(k, v);
         return f;
     };
-    const claim = () => api('POST', '/internal/gen/claim', { worker_id: workerId, worker_type: 'image' }, { 'x-api-key': HUB_KEY });
+    // IMAGE_REFERENCES §8.1: a series needs a node with Edit-2511 — the fake worker reports the profile (worker 3.1.0)
+    const claim = () => api('POST', '/internal/gen/claim', { worker_id: workerId, worker_type: 'image', profiles: ['image/qwen-image', 'image/qwen-image-edit'] }, { 'x-api-key': HUB_KEY });
     const put = async (task, buf) => {
         const r = await origFetch(task.upload_url, { method: 'PUT', headers: { authorization: `Bearer ${task.upload_token}`, 'content-type': 'image/png' }, body: buf });
         return { status: r.status, body: await r.json() };
@@ -623,8 +624,9 @@ describe('image references — routes and the manual series over HTTP (orchestra
         userId = (await query(`INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING user_id`, [`u-${stamp}`])).rows[0].user_id;
         otherUserId = (await query(`INSERT INTO users (username, password_hash) VALUES ($1, 'x') RETURNING user_id`, [`o-${stamp}`])).rows[0].user_id;
         workspaceId = (await query(`INSERT INTO workspaces (name, type, owner_user_id) VALUES ($1, 'personal', $2) RETURNING id`, [`w-${stamp}`, userId])).rows[0].id;
-        workerId = (await query(`INSERT INTO workers (workspace_id, name, worker_type, mode, token_hash, created_by, last_seen)
-                                 VALUES ($1, 'fake-image', 'image', 'private', $2, $3, floor(extract(epoch from now()))::bigint) RETURNING worker_id`,
+        workerId = (await query(`INSERT INTO workers (workspace_id, name, worker_type, mode, token_hash, created_by, last_seen, capabilities)
+                                 VALUES ($1, 'fake-image', 'image', 'private', $2, $3, floor(extract(epoch from now()))::bigint,
+                                         '{"profiles_seen":["image/qwen-image","image/qwen-image-edit"]}'::jsonb) RETURNING worker_id`,
         [workspaceId, `th-${stamp}`, userId])).rows[0].worker_id;
         redis = createMockRedis();
         server = http.createServer();
