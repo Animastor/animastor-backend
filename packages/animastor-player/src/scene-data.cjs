@@ -83,6 +83,31 @@ module.exports = function(app, ctx, deps) {
         });
     }
 
+    /**
+     * THE unit timings of a scene — one rule for the editor (GET /timings) and the
+     * player (GET /storyboard), 19.12.2026: ready audio and a PG row with end > start
+     * for EVERY unit → those rows (end clamped to the audio); otherwise the text
+     * proportions of the scene duration (mode 'proportional'). Before, /storyboard took
+     * PG rows even when some units had none and returned start_ms = null for them —
+     * the player then jumped to the last such unit (sc-42f603b3, units 2 and 3).
+     * @returns {{dur, est, mode:'measured'|'proportional', rows:Array<{start_ms:number,end_ms:number}>}}
+     */
+    async function sceneTimings(view, buildId, bookId, chapterId, sceneId, units) {
+        const dur = await durationOf(view, chapterId, sceneId);
+        const sceneMs = Math.round(dur.sec * 1000);
+        const timed = dur.source === 'audio' && units.length
+            ? await pgTimings(buildId, bookId, chapterId, sceneId, new Set(units.map((u) => u.unit_id)))
+            : new Map();
+        const est = proportional(units, dur.sec);
+        const measured = units.length > 0 && units.every((u) => timed.has(u.unit_id));
+        const rows = units.map((u, i) => {
+            const t = measured ? timed.get(u.unit_id) : est[i];
+            const end = sceneMs > 0 ? Math.min(t.end_ms, sceneMs) : t.end_ms;
+            return { start_ms: Math.min(t.start_ms, end), end_ms: end };
+        });
+        return { dur, est, mode: measured ? 'measured' : 'proportional', rows };
+    }
+
     // ── Scene status (editor; the player builds its queue from /playback-queue) ──
     app.get('/api/v1/scene/:bookId/:chapterId/:sceneId/status', async (req, res) => {
         try {
@@ -119,18 +144,13 @@ module.exports = function(app, ctx, deps) {
             const view = await ctx.readinessOf(bookId);
             const book = view ? view.loaded : ctx.playerModel.loadBook(bookId);
             const units = jsonUnits(book, chapterId, sceneId);
-            const dur = await durationOf(view, chapterId, sceneId);
+            const { dur, est, mode, rows } = await sceneTimings(view, buildId, bookId, chapterId, sceneId, units);
             const image = view ? await view.get(chapterId, sceneId, 'image') : { state: 'none', units: {} };
-            const timed = dur.source === 'audio'
-                ? await pgTimings(buildId, bookId, chapterId, sceneId, new Set(units.map((u) => u.unit_id)))
-                : new Map();
-            const est = proportional(units, dur.sec);
             const enc = encodeURIComponent;
             const ius = units.map((u, i) => {
-                const t = timed.size ? timed.get(u.unit_id) : null;
-                const start = timed.size ? (t ? t.start_ms : null) : est[i].start_ms;
-                const end = timed.size ? (t ? t.end_ms : null) : est[i].end_ms;
-                const real = start != null && end != null ? end - start : 0;
+                const start = rows[i].start_ms;
+                const end = rows[i].end_ms;
+                const real = end - start;
                 const img = (image.units && image.units[u.unit_id]) || { state: 'pending', version: null };
                 return {
                     unit_id: u.unit_id, scene_id: sceneId, text: u.text,
@@ -153,6 +173,7 @@ module.exports = function(app, ctx, deps) {
                 book_id: bookId, chapter_id: chapterId, scene_id: sceneId, build_id: buildId,
                 duration_sec: dur.sec > 0 ? Math.round(dur.sec * 1000) / 1000 : null,
                 duration_source: dur.source,
+                timing_mode: mode,
                 ius,
             });
         } catch (err) {
@@ -185,23 +206,13 @@ module.exports = function(app, ctx, deps) {
             const book = view ? view.loaded : ctx.playerModel.loadBook(bookId);
             const units = jsonUnits(book, chapterId, sceneId);
             if (units.length === 0) return res.json({ units: [], total_duration_ms: 0 });
-            const dur = await durationOf(view, chapterId, sceneId);
-            const sceneMs = Math.round(dur.sec * 1000);
-            const timed = dur.source === 'audio'
-                ? await pgTimings(buildId, bookId, chapterId, sceneId, new Set(units.map((u) => u.unit_id)))
-                : new Map();
-            const est = proportional(units, dur.sec);
-            const allTimed = units.every((u) => timed.has(u.unit_id));
-            const out = units.map((u, i) => {
-                const t = allTimed ? timed.get(u.unit_id) : est[i];
-                const end = sceneMs > 0 ? Math.min(t.end_ms, sceneMs) : t.end_ms;
-                return {
-                    unit_id: u.unit_id, scene_order: i, start_ms: t.start_ms, end_ms: end,
-                    estimated_duration_sec: est[i].estimated_duration_sec, text_proportion: est[i].text_proportion,
-                };
-            });
+            const { dur, est, mode, rows } = await sceneTimings(view, buildId, bookId, chapterId, sceneId, units);
+            const out = units.map((u, i) => ({
+                unit_id: u.unit_id, scene_order: i, start_ms: rows[i].start_ms, end_ms: rows[i].end_ms,
+                estimated_duration_sec: est[i].estimated_duration_sec, text_proportion: est[i].text_proportion,
+            }));
             const totalMs = out.reduce((s, u) => s + (u.end_ms - u.start_ms), 0);
-            res.json({ units: out, total_duration_ms: totalMs, duration_source: dur.source });
+            res.json({ units: out, total_duration_ms: totalMs, duration_source: dur.source, timing_mode: mode });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }

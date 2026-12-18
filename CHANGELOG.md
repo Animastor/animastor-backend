@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-19 — `@animastor/player` 0.5.1: одни тайминги юнитов у редактора и плеера (ветка `fix/player-timings-one-source`)
+
+Разбор `reports/2026-12-19/player-subtitles-out-of-sync.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов»,
+`architecture/VBOOK_V5_API.md`.
+
+- `GET /scene/…/storyboard` (плеер) и `GET /scene/…/timings` (редактор) считают границы одной функцией `sceneTimings`: строки
+  `image_units` — только если они есть с `end_ms > start_ms` у **всех** юнитов, иначе доли текста от длительности сцены (как
+  `/timings` и раньше). Раньше `/storyboard` брал строки частично и отдавал `start_ms: null`. Новое поле `timing_mode`
+  (`measured` | `proportional`). Строки на проде не переписываются: sc-42f603b3 читается по долям текста, как в редакторе.
+- Тесты: `packages/animastor-player/test/storyboard-timings-parity.test.js` (строки прода sc-42f603b3 и строки новой приёмки),
+  `orch-v2-video.test.js` «чанк на два IU» проверяет `timing_mode`.
+- Backend на `@animastor/player` `^0.5.1` из реестра (lock: `integrity sha512-EtMW7LUC…`; тарбол `src/`, `package.json`,
+  `CHANGELOG.md`, `README.md`, `LICENSE` побайтно равны `packages/animastor-player` на `fd4a8a96`).
+
 ## 2026-12-19 — тайминги юнитов: чанк повествования на несколько юнитов (ветка `fix/unit-timings-segments`)
 
 Разбор `reports/2026-12-19/player-subtitles-out-of-sync.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов»,
