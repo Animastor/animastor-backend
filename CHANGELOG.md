@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-12-19 — тайминги юнитов: чанк повествования на несколько юнитов (ветка `fix/unit-timings-segments`)
+
+Разбор `reports/2026-12-19/player-subtitles-out-of-sync.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов»,
+`architecture/VBOOK_V5_API.md`. Пролог «За пределами алгоритмов», sc-42f603b3: чанк 0001 читает юниты 1–3, а приёмка отдала все
+17,904 с юниту 1, юнитам 2 и 3 — нулевую ширину; плеер показывал юнит 3 с начала сцены.
+
+- `audio/segments.js` `assignNarrationUnitIds`: у сегмента повествования `unit_spans` = `[{unit_id, chars}]`, все юниты, которые
+  он читает, и сколько символов каждого (`unit_id` — как было, юнит в начале сегмента).
+- `orchestration-v2/audio-ports.js`: `unit_spans` идут в `part_meta` чанка и в `chunk_records` merge. `scene_hash` (только
+  `workflow_json`) не меняется: готовое аудио не устаревает.
+- `orchestration-v2/iu-timings.js` `computeUnitTimings`: запись с `unit_spans` делит длительность чанка между юнитами по символам;
+  границы округляются от накопленной суммы (без дрейфа). Запись без `unit_spans` (чанки, принятые раньше) — как было.
+- Видео: второй и следующие юниты такого чанка больше не нулевой ширины и входят в группу видео (раньше — «нули на BA»,
+  `architecture/ORCHESTRATION_V2.md` §13 п.11 п.5). Юнит без своего аудио (нет в `full_text`) — по-прежнему 0 и без видео.
+- Записанные до выкатки `image_units` не пересчитываются; их читает `@animastor/player` 0.5.1 (отдельная ветка
+  `fix/player-timings-one-source`, после публикации пакета).
+- Тесты: `tests/iu-timings-unit-spans.test.js` (4 юнита sc-42f603b3); `orch-v2-video.test.js` — новый «чанк на два IU» (доли по
+  символам, `/storyboard` = `/timings` = `image_units`, группа видео из обоих IU), в прежнем тесте второй IU теперь без аудио.
+
 ## 2026-12-19 — тест: ручное закрепление голоса поверх auto (ветка `test/voice-pin-applied`)
 
 Разбор `reports/2026-12-19/voice-pin-not-applied.md`; `animastor-docs` `architecture/AUTO_VOICE_REFERENCE.md` §0.2a. Код не менялся:

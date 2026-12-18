@@ -104,6 +104,8 @@ function createAudioPorts(opts = {}) {
                         padded: segment.padded === true,
                         original_text_length: segment.original_text_length ?? null,
                         unit_id: segment.unit_id || null,
+                        // narration: the units this chunk reads and their characters (segments.assignNarrationUnitIds)
+                        ...(Array.isArray(segment.unit_spans) && segment.unit_spans.length ? { unit_spans: segment.unit_spans } : {}),
                     },
                 });
             });
@@ -310,7 +312,9 @@ function createAudioPorts(opts = {}) {
                     finally { try { fs.unlinkSync(tmp); } catch (_) { /* absent */ } }
                 }
                 const meta = parts[i].meta || {};
-                records.push({ chunk_index: i + 1, unit_id: meta.unit_id || null, raw_duration_sec: Number(raw) || 0, tail_duration_sec: Number(tail) || 0 });
+                records.push({ chunk_index: i + 1, unit_id: meta.unit_id || null,
+                    ...(Array.isArray(meta.unit_spans) && meta.unit_spans.length ? { unit_spans: meta.unit_spans } : {}),
+                    raw_duration_sec: Number(raw) || 0, tail_duration_sec: Number(tail) || 0 });
             }
             const out = path.join(incoming, `${job.job_id}.${job.attempt}.merge.mp3`);
             const built = await d.pipeline.buildSceneAudio(copies, out, job.build_id, true);

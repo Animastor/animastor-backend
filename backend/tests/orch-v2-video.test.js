@@ -99,8 +99,9 @@ function bookJson(bookId, buildId, prompts = {}) {
         heroes: [{ schema: 'animastor.character/1', id: 'narrator', role: 'narrator', voice: { timbre: 'calm male narrator', manner: '' } }],
         chapters: [
             { chapter_id: 'ch-1', chapter_title: 'Первая', scenes: [
-                // one short narration → ONE TTS chunk bound to the first unit (the BA case):
-                // the second unit gets zero width and is not in the video
+                // one short narration → ONE TTS chunk that reads both units: since 19.12.2026 its
+                // duration is split between them by characters (segments unit_spans); before, the
+                // second unit got zero width and was not in the video (the BA case)
                 { scene_id: 'sc-1', type: 'narration', audio: { full_text: `${a} ${b}` },
                     units: [unit(IU.a, a, 'a red fox running through snow'), unit(IU.b, b, 'a red fox at a frozen river')] },
                 { scene_id: 'sc-2', type: 'narration', audio: { full_text: 'Сцена два: достаточно длинный текст повествования, чтобы обойтись без добивки.' },
@@ -317,7 +318,41 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         if (userId) await query(`DELETE FROM users WHERE user_id = $1`, [userId]);
     });
 
+    it('{audio} чанк повествования на два IU → audio_merge делит его длительность по символам (unit_spans), видео планирует оба IU', async () => {
+        const r = await scene('ch-1', 'sc-1', ['audio']);
+        expect(r.status).to.equal(200);
+        const [chunk] = await jobs('audio_chunk');
+        expect((await jobs('audio_chunk')).length).to.equal(1, 'both units fit one TTS chunk');
+        const sc = books.get(bookId).chapters[0].scenes[0];
+        const [la, lb] = sc.units.map((u) => u.text.length);
+        expect(chunk.input.part_meta.unit_spans).to.deep.equal([{ unit_id: IU.a, chars: la }, { unit_id: IU.b, chars: lb }]);
+        await drainAudio();
+        const t = await ius('sc-1');
+        expect(t.map((x) => x.unit_id)).to.deep.equal([IU.a, IU.b]);
+        const w = t.map((x) => Number(x.end_ms) - Number(x.start_ms));
+        expect(w.every((x) => x > 0), JSON.stringify(t)).to.equal(true);
+        expect(Number(t[1].start_ms)).to.equal(Number(t[0].end_ms), 'gapless');
+        const total = w[0] + w[1];
+        expect(Math.abs(w[0] - Math.round(total * la / (la + lb)))).to.be.at.most(1, 'split by characters');
+        // the player and the editor read these rows (every unit timed): the same boundaries
+        const sb = (await api('GET', `/api/v1/scene/${bookId}/ch-1/sc-1/storyboard?build_id=${buildId}`)).body;
+        const tm = (await api('GET', `/api/v1/scene/${bookId}/ch-1/sc-1/timings?build_id=${buildId}`)).body;
+        expect(sb.ius.map((u) => [u.start_ms, u.end_ms])).to.deep.equal(tm.units.map((u) => [u.start_ms, u.end_ms]));
+        expect(sb.ius.map((u) => [u.start_ms, u.end_ms])).to.deep.equal(t.map((x) => [Number(x.start_ms), Number(x.end_ms)]));
+        // video: both units are in the group with their real durations
+        await scene('ch-1', 'sc-1', ['image']);
+        await drainImages();
+        await scene('ch-1', 'sc-1', ['video']);
+        const [g] = await jobs('video_group');
+        expect(g.unit_key).to.equal(`g-${IU.a}+${IU.b}`);
+        expect(g.input.part_meta.durations_ms).to.deep.equal(w);
+        await api('POST', `/api/v1/book/${bookId}/generate/stop`, {});
+    });
+
     it('{audio,image,video} пустой сцены: IU + аудио → audio_merge пересчитал тайминги (IU без своего чанка — 0) → группа по реальной длительности → кадры по ссылке → video_merge → плеер', async () => {
+        // the second unit is not read aloud (not in full_text) → no chunk of its own → zero width
+        const sc1 = books.get(bookId).chapters[0].scenes[0];
+        sc1.audio.full_text = sc1.units[0].text;
         const r = await scene('ch-1', 'sc-1', ['audio', 'image', 'video']);
         expect(r.status).to.equal(200);
         expect(r.body.summary).to.include({ joined: 0, skipped_ready: 0 });
@@ -328,7 +363,7 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         await drainAudio();
 
         // п.7: the v2 audio_merge wrote the timings (legacy IU-RECALC formulas): the one TTS chunk
-        // is bound to the first unit, the second one has zero width and estimated 0
+        // reads the first unit only, the second one has zero width and estimated 0
         const t = await ius('sc-1');
         expect(t.map((x) => x.unit_id)).to.deep.equal([IU.a, IU.b]);
         expect(Number(t[0].end_ms) - Number(t[0].start_ms)).to.be.greaterThan(1000);

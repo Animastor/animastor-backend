@@ -88,6 +88,18 @@ function assignNarrationUnitIds(segments, units, fullText) {
         if (ri < ranges.length && idx >= ranges[ri].start && idx < ranges[ri].end) {
             seg.unit_id = ranges[ri].id;
         }
+        // Every unit the segment covers, with the characters it covers: one TTS
+        // segment of a narration scene usually reads several units (sentences
+        // are packed up to 250 chars) — the chunk duration is split by these
+        // (orchestration-v2/iu-timings.computeUnitTimings). Without them every
+        // unit but the first got zero width (19.12.2026, sc-42f603b3).
+        const segEnd = idx + sText.length;
+        const spans = [];
+        for (let k = ri; k < ranges.length && ranges[k].start < segEnd; k++) {
+            const chars = Math.min(segEnd, ranges[k].end) - Math.max(idx, ranges[k].start);
+            if (chars > 0) spans.push({ unit_id: ranges[k].id, chars });
+        }
+        if (spans.length) seg.unit_spans = spans;
     }
 }
 
