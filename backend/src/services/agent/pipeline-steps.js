@@ -91,12 +91,35 @@ const ABSTRACT_NEGATIVE_TERMS = new Set([
     'silence', 'quiet', 'noise', 'sound', 'sounds', 'music', 'voice', 'voices',
     'wonder', 'awe', 'calm', 'peace', 'peaceful', 'tension', 'fear', 'joy', 'sadness', 'happiness',
     'emotion', 'emotions', 'feeling', 'feelings', 'mood', 'thought', 'thoughts', 'idea', 'ideas',
-    'meaning', 'freedom', 'creativity', 'time',
+    'meaning', 'freedom', 'creativity', 'time', 'surprise',
 ]);
-function sanitizeNegative(negative) {
+
+// A negative term must not forbid the light the scene is described with
+// (2026-12-18: «bright daylight» in negative for a lab with «bright natural
+// light»). Light words fall into classes; a negative term whose light class
+// occurs in the location's lighting or in the unit's own prompt is dropped.
+// Time of day is not used: «daytime» does not say the light is bright.
+const LIGHT_CLASSES = {
+    bright: ['bright', 'brightly', 'daylight', 'sunlight', 'sunlit', 'sunny', 'sunshine'],
+    dark: ['dark', 'darkness', 'dim', 'dimly', 'gloomy', 'gloom', 'shadowy', 'nighttime', 'night'],
+};
+function lightClasses(text) {
+    const words = new Set(String(text || '').toLowerCase().split(/[^a-z]+/).filter(Boolean));
+    return Object.keys(LIGHT_CLASSES).filter((c) => LIGHT_CLASSES[c].some((w) => words.has(w)));
+}
+
+/**
+ * @param {string} negative  comma-separated negative prompt
+ * @param {object} [context]
+ * @param {string} [context.lighting]  lighting of the location / scene environment
+ * @param {string} [context.prompt]    the unit's image.prompt
+ */
+function sanitizeNegative(negative, context = {}) {
     if (typeof negative !== 'string') return negative;
+    const described = new Set([...lightClasses(context.lighting), ...lightClasses(context.prompt)]);
     const terms = negative.split(',').map((t) => t.trim()).filter(Boolean)
-        .filter((t) => !ABSTRACT_NEGATIVE_TERMS.has(t.toLowerCase()));
+        .filter((t) => !ABSTRACT_NEGATIVE_TERMS.has(t.toLowerCase()))
+        .filter((t) => !lightClasses(t).some((c) => described.has(c)));
     return terms.length ? terms.join(', ') : undefined;
 }
 
@@ -122,6 +145,48 @@ function isStaticActionCopy(imagePrompt, action) {
     if (p === a) return true;
     if (p.length < 15 || a.length < 15) return false;
     return p.includes(a) || a.includes(p);
+}
+
+// ── Repeated frames: neighbouring units must not get the same picture ──
+// 2026-12-18, sc-a1da2b94: 7 of 9 units got «yura and svetlana standing
+// together before screens showing volunteer graphs». Neighbours must differ by
+// shot or by the main subject (ai/rules/visuals.md). The check is
+// deterministic: word sets of the two prompts (stop words dropped); a pair is a
+// repeat when the sets nearly coincide and the shot is the same, or when the
+// prompts are practically identical whatever the shot.
+const PROMPT_STOP_WORDS = new Set(['a', 'an', 'the', 'and', 'of', 'in', 'on', 'at', 'with', 'by', 'to', 'before', 'together', 'both', 'is', 'are']);
+const REPEAT_SAME_SHOT = 0.8;
+const REPEAT_ANY_SHOT = 0.95;
+
+function promptWords(prompt) {
+    return new Set(normalizeForCompare(prompt).split(' ').filter((w) => w && !PROMPT_STOP_WORDS.has(w)));
+}
+
+function promptSimilarity(a, b) {
+    const A = promptWords(a);
+    const B = promptWords(b);
+    if (A.size === 0 || B.size === 0) return 0;
+    let common = 0;
+    for (const w of A) if (B.has(w)) common++;
+    return common / (A.size + B.size - common);
+}
+
+function isRepeatedFrame(prev, cur) {
+    const pi = prev && prev.image;
+    const ci = cur && cur.image;
+    if (!pi || !ci || !pi.prompt || !ci.prompt) return false;
+    const sim = promptSimilarity(pi.prompt, ci.prompt);
+    if (sim >= REPEAT_ANY_SHOT) return true;
+    return sim >= REPEAT_SAME_SHOT && (pi.shot || '') === (ci.shot || '');
+}
+
+/** Indices of units whose frame repeats the unit right before them. */
+function findRepeatedFrames(units) {
+    const out = [];
+    for (let i = 1; i < (units || []).length; i++) {
+        if (isRepeatedFrame(units[i - 1], units[i])) out.push(i);
+    }
+    return out;
 }
 
 // Units that Video Reconciliation MUST process: actions that are empty (rule:
@@ -539,7 +604,7 @@ async function stepReconcilePassports(sessionId, allVisualUnits, characters, ste
                         shot: rec.image.shot || original.image?.shot || 'wide',
                         prompt: mergedPrompt,
                         style: original.image?.style,
-                        negative: sanitizeNegative(rec.image?.negative) || original.image?.negative,
+                        negative: sanitizeNegative(rec.image?.negative, { prompt: mergedPrompt }) || original.image?.negative,
                     },
                     video: {
                         action: normalizeVisualText(original.video?.action || mergedPrompt, characters),
@@ -749,7 +814,7 @@ async function stepPolishStoryboard(sessionId, allVisualUnits, characters, locat
                         shot: polished.image.shot || original.image?.shot || 'wide',
                         prompt: mergedPrompt,
                         style: original.image?.style,
-                        negative: sanitizeNegative(polished.image?.negative) || original.image?.negative,
+                        negative: sanitizeNegative(polished.image?.negative, { prompt: mergedPrompt }) || original.image?.negative,
                     },
                     video: {
                         action: normalizeVisualText(original.video?.action || mergedPrompt, characters),
@@ -893,6 +958,56 @@ async function stepPolishVideoActions(sessionId, allVisualUnits, characters, loc
     }
 }
 
+/**
+ * One repeat request for the units whose frame repeats their neighbour. The
+ * model sees its own answer and gets back only those units; the new image and
+ * video fields replace the old ones in `merged` (in place). Failure keeps the
+ * first answer.
+ */
+async function redrawRepeatedFrames(sessionId, stepId, messages, firstResult, merged, repeated, characters, mentions, sceneLighting) {
+    const lines = repeated.map((i) => {
+        const prev = merged[i - 1].image;
+        return `- Unit ${i + 1} (type ${merged[i].type || 'narration'}, text: "${(merged[i].text || '').substring(0, 200)}") repeats Unit ${i}: `
+            + `shot "${prev.shot || ''}", prompt "${(prev.prompt || '').substring(0, 160)}"`;
+    });
+    const retryMessages = [
+        ...messages,
+        { role: 'assistant', content: JSON.stringify(firstResult) },
+        {
+            role: 'user',
+            content: [
+                'These units repeat the frame of the unit before them:',
+                ...lines,
+                '',
+                'Rewrite ONLY these units. Each must differ from its neighbours by the shot or by the main subject.',
+                'When the text retells a speech, a thought or an idea, show what it is about (an image, an object, a place),',
+                'not the same speakers in front of the same screen again.',
+                'Return JSON: {"units": [{"unit": <number as listed>, "image": {"shot": "...", "prompt": "...", "negative": "..."}, "video": {"action": "..."}}]}',
+            ].join('\n'),
+        },
+    ];
+    try {
+        const retry = await aiCaller.callAI(retryMessages, { maxTokens: unitOutputBudget(repeated.length, VISUALS_TOKENS_PER_UNIT) });
+        await aiCaller.logConversation(sessionId, stepId, retryMessages, JSON.stringify(retry));
+        const wanted = new Set(repeated.map((i) => i + 1));
+        for (const ru of (retry && retry.units) || []) {
+            const n = Number(ru && ru.unit);
+            if (!wanted.has(n) || !ru.image || !ru.image.prompt) continue;
+            const u = merged[n - 1];
+            const prompt = normalizeVisualText(ru.image.prompt, characters, mentions);
+            u.image = {
+                ...u.image,
+                shot: ru.image.shot || u.image.shot,
+                prompt,
+                negative: sanitizeNegative(ru.image.negative !== undefined ? ru.image.negative : u.image.negative, { lighting: sceneLighting, prompt }),
+            };
+            u.video = { ...(u.video || {}), action: normalizeVisualText((ru.video && ru.video.action) || prompt, characters, mentions) };
+        }
+    } catch (err) {
+        console.warn(`[AGENT] repeated-frames retry failed: ${err.message}`);
+    }
+}
+
 async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters, locations, stepIndex, progress, nextScene, mentions, promptProfiles) {
     const _progress = progress || (() => {});
     const msg = PROGRESS_STAGES.creating_visuals(sceneIndex);
@@ -903,6 +1018,8 @@ async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters
 
     const locName = scene.location?.id || 'the scene';
     const locObj = (locations || []).find(l => l.id === locName);
+    // the light the scene is described with — a negative term must not forbid it
+    const sceneLighting = [scene.location?.environment?.lighting, locObj?.environment?.lighting].filter(Boolean).join(', ');
     const locDisplay = locObj?.name || locName.replace(/_/g, ' ');
     const contextParts = [`Title: ${scene.title || 'Untitled'}`, `Type: ${scene.type || 'narration'}`, `Location: ${locName}`, ''];
 
@@ -1054,7 +1171,7 @@ async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters
                     prompt,
                     // no AI style: the book's style is bible.render_rules.style
                     // (resolveVisualStyle) — one style for every unit of the book
-                    negative: sanitizeNegative(imageSection?.negative),
+                    negative: sanitizeNegative(imageSection?.negative, { lighting: sceneLighting, prompt }),
                 };
                 result.video = {
                     action,
@@ -1079,6 +1196,24 @@ async function stepCreateVisuals(sessionId, scene, units, sceneIndex, characters
         });
 
         await aiCaller.logConversation(sessionId, step.step_id, messages, JSON.stringify(result));
+
+        // ── Repeated frames → one repeat request for those units only ──
+        // (only units the model drew: a fallback frame is not the model's to redraw)
+        const repeated = findRepeatedFrames(merged).filter((i) => !!(visualUnits[i] && visualUnits[i].image));
+        if (repeated.length > 0) {
+            await redrawRepeatedFrames(sessionId, step.step_id, messages, result, merged, repeated, characters, mentions, sceneLighting);
+            const still = findRepeatedFrames(merged).filter((i) => repeated.includes(i));
+            if (still.length > 0) {
+                console.warn(JSON.stringify({
+                    event: 'visual_frames_repeated',
+                    session_id: sessionId,
+                    scene_index: sceneIndex,
+                    units: still.map((i) => i + 1),
+                    prompt: (merged[still[0]].image && merged[still[0]].image.prompt || '').slice(0, 120),
+                }));
+            }
+        }
+
         await completeStep(step.step_id, merged);
         console.log(`[AGENT] Step 5 (visuals scene ${sceneIndex}): ${merged.length} units with visuals`);
         return merged;
@@ -1405,6 +1540,9 @@ module.exports = {
     // Deterministic static-copy guards (used by pipeline-runner's final sweep)
     isStaticActionCopy,
     sanitizeNegative,
+    findRepeatedFrames,
+    isRepeatedFrame,
+    promptSimilarity,
     needsVideoActionReconciliation,
     // Fantasy snake repair helpers (pure — exported for tests)
     repairRow,

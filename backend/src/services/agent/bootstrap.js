@@ -18,6 +18,7 @@ const pipelineRunner = require('./pipeline-runner');
 const heroAnalysis = require('@animastor/vbook-runtime/hero-analysis.cjs');
 const textUtils = require('./text-utils');
 const profileOverride = require('../profile-override');
+const sceneSaveGuard = require('./scene-save-guard');
 
 // Structured fields of an error progress event (owner, step 6): the code and
 // who can change the provider (reasoning_budget_exhausted → system/personal).
@@ -217,6 +218,19 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             throw new Error('AI returned no scenes — cannot create book');
         }
 
+        // The first window creates the book: only the scenes' own offsets and
+        // overlaps inside the window are checked (no chapters to compare with).
+        const firstGuard = sceneSaveGuard.filterScenes(result.scenes, []);
+        for (const d of firstGuard.dropped) {
+            console.warn(JSON.stringify({ event: 'scene_dropped_on_save', book_id: bookId, window: 0, scene_index: d.index, reason: d.reason, preview: d.preview }));
+        }
+        if (firstGuard.scenes.length === 0) {
+            throw new Error('No scene of the first window is anchored in the source text — cannot create book');
+        }
+        if (firstGuard.dropped.length > 0) {
+            _progress({ stage: 'warning', message: `⚠ Не сохранено сцен без привязки к тексту: ${firstGuard.dropped.length}` });
+        }
+
         const extraScenes = result.extraScenes || [];
         if (extraScenes.length > 0) {
             console.log(`[AGENT] Caching ${extraScenes.length} extra scenes for next window`);
@@ -233,7 +247,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             chapter_title: windowInfo.chapterTitle,
             segment_index: windowInfo.segmentIndex,
             total_scenes: result.allScenes.length,
-            created_scenes: result.scenes.length,
+            created_scenes: firstGuard.scenes.length,
             cached_scenes: extraScenes,
             remaining_text: actualRemaining,
             currentOffset: sceneConsumedOffset,
@@ -264,7 +278,7 @@ async function bootstrapWithAgentInner(bookId, draft, progress, publishProgress,
             characters: result.characters,
             locations: result.locations,
             mentions: result.mentions,
-            scenes: result.scenes,
+            scenes: firstGuard.scenes,
             possibleDuplicates: result.possibleDuplicates,
             imaginedPassportsCache: result.imaginedPassportsCache,
             imaginedPassports: result.imaginedPassports === true,
@@ -508,12 +522,35 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
     const existingMentions = heroAnalysis.mentionsFromBook(draft, windowData?.all_mentions);
 
     // ── Check for cached scenes first ──
-    const cachedScenes = windowData?.cached_scenes || [];
+    // A cached scene is anchored in the source text from currentOffset before it
+    // is processed: it gets its offsets, and the next window starts after it.
+    // A cache that does not follow the text from there is dropped — the next AI
+    // window analyses that text instead (no scene is read twice).
+    let cachedScenes = windowData?.cached_scenes || [];
+    let cachedAnchor = null;
+    if (cachedScenes.length > 0) {
+        cachedAnchor = pipelineRunner.anchorCachedScenes(draft.sourceText, currentOffset, cachedScenes);
+        if (!cachedAnchor.ok) {
+            console.warn(JSON.stringify({
+                event: 'cached_scenes_not_anchored',
+                book_id: bookId,
+                current_offset: currentOffset,
+                reason: cachedAnchor.reason,
+                scene_index: cachedAnchor.scene_index ?? null,
+                cached: cachedScenes.length,
+            }));
+            cachedScenes = [];
+        } else {
+            cachedScenes = cachedAnchor.scenes;
+        }
+    }
     if (cachedScenes.length > 0) {
         console.log(`[AGENT] bootstrapNextWindow: found ${cachedScenes.length} cached scenes, processing without AI`);
         const chunkSize = await _readChunkSize(redis, bookId);
         const batch = cachedScenes.slice(0, chunkSize);
         const remaining = cachedScenes.slice(chunkSize);
+        const batchEnd = batch[batch.length - 1].source_end;
+        const batchNextOffset = remaining.length > 0 ? remaining[0].source_start : cachedAnchor.nextOffset;
 
         const session = await createSession(bookId, 'txt_import');
         const sessionId = session.session_id;
@@ -541,11 +578,14 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 
         const structure = structureOfWindow(bookId, windowData);
 
-        const bookResult = lazyBook.appendToBook(bookId, {
+        const cachedGuard = sceneSaveGuard.guardScenesForSave(bookId, result.scenes, { window: nextWindowIndex, chapterDir: lazyBook.getChapterDir(lazyBook.getBookDir(bookId)) });
+        for (const w of cachedGuard.warnings) _progress({ stage: 'warning', message: `⚠ ${w}` });
+
+        const bookResult = cachedGuard.scenes.length === 0 ? {} : lazyBook.appendToBook(bookId, {
             characters: result.characters,
             locations: result.locations,
             mentions: result.mentions,
-            scenes: result.scenes,
+            scenes: cachedGuard.scenes,
             imaginedPassports: cachedAnalysisConfig.imagined_passports === true && !!(draft && draft.sourceText),
             maxScenes: chunkSize,
             chapterTitle: windowData?.chapter_title || null,
@@ -561,12 +601,18 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             // window — otherwise /agent-status reports a stale total and the
             // frontend counter shows e.g. "2/3" after the batch finishes.
             total_scenes: result.scenes.length,
-            created_scenes: sceneOffset + result.scenes.length,
+            created_scenes: sceneOffset + cachedGuard.scenes.length,
             cached_scenes: remaining,
+            // the cached scenes consumed the source text up to their end
+            currentOffset: batchNextOffset,
+            coveredEndOffset: batchEnd,
+            lastSceneEndOffset: batchEnd,
+            remaining_text: draft.sourceText.substring(batchNextOffset).trim(),
+            scene_save_warnings: cachedGuard.warnings,
         };
 
         const noMoreCached = remaining.length === 0;
-        const hasRemainingText = !!(windowData?.remaining_text && windowData.remaining_text.length > 0);
+        const hasRemainingText = updatedWindowData.remaining_text.length > 0;
         const allDone = noMoreCached && !hasRemainingText;
 
         await updateSession(sessionId, {
@@ -732,11 +778,14 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
 
         const actualRemaining = draft.sourceText.substring(sceneConsumedOffset).trim();
 
-        const bookResult = lazyBook.appendToBook(bookId, {
+        const windowGuard = sceneSaveGuard.guardScenesForSave(bookId, result.scenes, { window: nextWindowIndex, chapterDir: lazyBook.getChapterDir(lazyBook.getBookDir(bookId)) });
+        for (const w of windowGuard.warnings) _progress({ stage: 'warning', message: `⚠ ${w}` });
+
+        const bookResult = windowGuard.scenes.length === 0 ? {} : lazyBook.appendToBook(bookId, {
             characters: result.characters,
             locations: result.locations,
             mentions: result.mentions,
-            scenes: result.scenes,
+            scenes: windowGuard.scenes,
             possibleDuplicates: result.possibleDuplicates,
             imaginedPassportsCache: result.imaginedPassportsCache,
             imaginedPassports: result.imaginedPassports === true,
@@ -751,8 +800,9 @@ async function _bootstrapNextWindowInner(bookId, progress, publishProgress, redi
             chapter_title: windowInfo.chapterTitle,
             segment_index: nextSegmentIndex,
             total_scenes: result.allScenes.length,
-            created_scenes: (windowData?.created_scenes || 0) + result.scenes.length,
+            created_scenes: (windowData?.created_scenes || 0) + windowGuard.scenes.length,
             cached_scenes: extraScenes,
+            scene_save_warnings: windowGuard.warnings,
             remaining_text: actualRemaining,
             currentOffset: sceneConsumedOffset,
             windowStartOffset: windowInfo.windowStartOffset,
