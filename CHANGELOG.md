@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-19 — версия таймингов сцены для `?v=` сторибоарда; ручные тайминги и новая озвучка (ветка `fix/manual-timings-host`)
+
+Разбор `reports/2026-12-19/apk-0.8.15-and-manual-timings.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов».
+
+- `iu-repo.getSceneTimingTokens(buildId, bookId)`: одним запросом на книгу — `"<chapter>/<scene>"` → 12 hex md5 по строкам
+  `(unit_id, start_ms, end_ms)`. Читает `@animastor/player` ≥ 0.5.2 для `?v=` сторибоарда в `/playback-queue`: ручная правка
+  `PUT /timings` теперь даёт новый URL, и плееры перечитывают сторибоард.
+- Тест `orch-v2-video.test.js` «ручные тайминги → новая озвучка»: приёмка нового аудио перезаписывает ручные тайминги своими,
+  токен меняется на каждую запись. Код приёмки не менялся: `writeUnitTimings` и раньше писал все юниты сцены.
+
 ## 2026-12-19 — `@animastor/player` 0.5.1: одни тайминги юнитов у редактора и плеера (ветка `fix/player-timings-one-source`)
 
 Разбор `reports/2026-12-19/player-subtitles-out-of-sync.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов»,

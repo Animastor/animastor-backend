@@ -72,6 +72,28 @@ async function getImageUnitsForScene(buildId, bookId, chapterId, sceneId) {
     return result.rows;
 }
 
+/**
+ * Version token of the unit timings of every scene of a book (one query):
+ * Map "<chapter_id>/<scene_id>" → 12 hex chars of md5 over the (unit_id, start_ms,
+ * end_ms) rows. Goes into the storyboard ?v= of GET /playback-queue
+ * (@animastor/player ≥ 0.5.2): a manual PUT /timings or a new audio acceptance
+ * changes the rows → a new storyboard URL → the players re-read it (19.12.2026).
+ */
+async function getSceneTimingTokens(buildId, bookId) {
+    assertBuildId(buildId, 'iu.getSceneTimingTokens');
+    const result = await query(`
+        SELECT chapter_id, scene_id,
+               substr(md5(string_agg(unit_id || ':' || COALESCE(start_ms::text, '-') || ':' || COALESCE(end_ms::text, '-'),
+                                     ',' ORDER BY unit_id)), 1, 12) AS token
+        FROM image_units
+        WHERE build_id = $1 AND book_id = $2
+        GROUP BY chapter_id, scene_id
+    `, [buildId, bookId]);
+    const out = new Map();
+    for (const r of result.rows) out.set(`${r.chapter_id}/${r.scene_id}`, r.token);
+    return out;
+}
+
 async function getImageUnit(buildId, bookId, chapterId, sceneId, unitId) {
     const result = await query(`
         SELECT * FROM image_units
@@ -108,6 +130,7 @@ module.exports = {
     upsertImageUnit,
     upsertIuTiming,
     getImageUnitsForScene,
+    getSceneTimingTokens,
     getImageUnit,
     deleteImageUnitsForBuild,
     deleteImageUnitsForScene,
