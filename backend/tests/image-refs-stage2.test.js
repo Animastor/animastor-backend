@@ -104,10 +104,34 @@ describe('look reference A — the service (content folder, no PG)', () => {
     it('verdict of A: one face, feet inside, the likeness only orders; no likeness → review', () => {
         const v = (over) => ir.outfitCandidateVerdict(check({ faces: [{ share: 0.02 }], face_count: 1, face_share: 0.02, bottom: { clear: true }, identity: { similarity: 0.4 }, ...over }));
         expect(v({})).to.include({ verdict: 'approved', score: 40 });
-        expect(v({ bottom: { clear: false } }).problems).to.deep.equal(['feet_cut']);
         expect(v({ faces: [{ share: 0.02 }, { share: 0.02 }], face_count: 2 }).problems).to.deep.equal(['multiple_faces']);
         expect(v({ identity: { similarity: null } })).to.include({ verdict: 'review' });
         expect(v({ error: 'x' }).problems).to.deep.equal(['no_check']);
+    });
+
+    // owner 18.12.2026 (reports/2026-12-18/image-refs-feet.md): the soles at the bottom edge are no reason to throw A away
+    it('verdict of A: feet_cut alone with a likeness → review + feet_near_edge, scored by the likeness; otherwise retry_needed', () => {
+        const v = (over) => ir.outfitCandidateVerdict(check({ faces: [{ share: 0.02 }], face_count: 1, face_share: 0.02, bottom: { clear: false }, identity: { similarity: 0.4 }, ...over }));
+        expect(v({})).to.deep.include({ verdict: 'review', problems: [], warnings: ['feet_near_edge'], score: 40 });
+        expect(v({ identity: { similarity: null } }), 'no likeness').to.deep.include({ verdict: 'retry_needed', problems: ['feet_cut'], score: 0 });
+        expect(v({ identity: null }), 'no SFace at all').to.deep.include({ verdict: 'retry_needed', problems: ['feet_cut'] });
+        expect(v({ faces: [], face_count: 0, face_share: 0 }), 'no face').to.deep.include({ verdict: 'retry_needed', problems: ['no_face'] });
+        expect(v({ faces: [{ share: 0.02 }, { share: 0.02 }], face_count: 2 }), 'two faces').to.deep.include({ verdict: 'retry_needed', problems: ['multiple_faces'] });
+        expect(v({ luma: { mean: 1, std: 1 } }), 'blank').to.include({ verdict: 'retry_needed' });
+        expect(v({ error: 'x' }).problems).to.deep.equal(['no_check']);
+        expect(v({ bottom: null }), 'no strip measured (node 0.2.0) with a likeness: the same rule').to.include({ verdict: 'review' });
+    });
+
+    it('the two A of the prod book (node 0.3.1, soles 0 / 5 px above the edge) → review, the better likeness wins', () => {
+        const fx = require('./fixtures/image-refs/a-feet-near-edge.json').candidates;
+        const vs = fx.map((c) => ({ id: c.candidate_id, node: c.node_verdict, ...ir.outfitCandidateVerdict(c.check) }));
+        for (const x of vs) {
+            expect(x.node, 'the node (twin, a known tail) still says').to.equal('retry_needed');
+            expect(x).to.deep.include({ verdict: 'review', problems: [], warnings: ['feet_near_edge'] });
+        }
+        expect(vs.map((x) => x.score)).to.deep.equal([83.47, 84.61]);
+        expect(ir.verdictIsBetter(vs[1], vs[0])).to.equal(true);
+        expect(ir.verdictIsBetter(vs[0], vs[1])).to.equal(false);
     });
 
     it('portraits: the verdict, then the larger face; teeth take no part in the choice', () => {
@@ -394,6 +418,46 @@ describe('frames by references — an image command over HTTP (orchestration v2,
     });
 
     // Р4 изменено 18.12.2026: no 409, no skip — a hero without a reference is drawn by text
+    // owner 18.12.2026: A with the soles at the bottom edge (feet_cut, a likeness) is a review — pinned, the card asks
+    it('A with the soles at the edge: both review (feet_near_edge), the better likeness is pinned by code, the frame goes by the reference; the card: check_feet', async () => {
+        const scope = { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' };
+        const c = await command({ scope });
+        const seen = await work((t) => {
+            if (t.unit_key === 'auto-a1-1') return outfitPic(0.8347, false);
+            if (t.unit_key === 'auto-a1-2') return outfitPic(0.8461, false);
+            return t.kind === 'image_reference' ? portraitPic() : picture(96, 128);
+        });
+        expect(seen).to.include.members(['yura.coat/auto-a1-1', 'yura.coat/auto-a1-2', 'sc-2/iu-d']);
+        expect(yura().outfit_refs.coat).to.include({ origin: 'auto', auto_verdict: 'review' });
+        expect(yura().outfit_refs.coat.file).to.match(/coat\.auto-a1-2\.png$/);
+        const p = (await parts('sc-2'))['iu-d'];
+        expect(p).to.not.have.property('text_heroes');
+        expect(p.refs.map((r) => [r.hero, r.look])).to.deep.equal([['yura', 'coat']]);
+        const l = (await api('GET', `${H()}/looks/coat/image-refs`)).body;
+        expect(l.outfit.check_feet).to.equal(true);
+        expect(l.outfit.reference_auto_verdict).to.equal('review');
+        expect(l.outfit.candidates.map((x) => [x.candidate_id, x.verdict, x.warnings, x.check_feet, x.pinned, x.check.feet_in_frame])).to.deep.equal([
+            ['auto-a1-1', 'review', ['feet_near_edge'], true, false, false],
+            ['auto-a1-2', 'review', ['feet_near_edge'], true, true, false]]);
+        expect(l.portrait).to.not.have.property('check_feet');
+        const prog = (await host.progress().aggregate(bookId)).commands.find((x) => x.command_id === c.command_id);
+        expect(prog.image_refs_text).to.deep.equal([]);
+    });
+
+    it('A: feet_cut without a likeness stays retry_needed — nothing pinned, the hero by text (auto_failed); the card: no check_feet', async () => {
+        const scope = { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' };
+        await command({ scope });
+        await work((t) => {
+            if (/^auto-a1-/.test(t.unit_key)) return outfitPic(null, false);
+            return t.kind === 'image_reference' ? portraitPic() : picture(96, 128);
+        });
+        expect(yura().outfit_refs || {}).to.not.have.property('coat');
+        expect((await parts('sc-2'))['iu-d'].text_heroes).to.deep.equal([{ hero: 'yura', look: 'coat', reason: 'auto_failed' }]);
+        const l = (await api('GET', `${H()}/looks/coat/image-refs`)).body;
+        expect(l.outfit.check_feet).to.equal(false);
+        expect(l.outfit.candidates.map((x) => [x.verdict, x.problems, x.check_feet])).to.deep.equal([['retry_needed', ['feet_cut'], false], ['retry_needed', ['feet_cut'], false]]);
+    });
+
     it('a failed series: the frame is drawn with those heroes by text (Edit-2511, no skip, no 409); 2 series a day, then by text at once; «Создать заново» opens it again', async () => {
         const bad = (t) => (t.kind === 'image_reference' ? portraitPic(null) : picture(96, 128));
         const scope = { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-1' };

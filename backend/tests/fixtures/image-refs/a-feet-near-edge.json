@@ -1,0 +1,105 @@
+{
+  "_comment": "check of the two A candidates of a hero of a prod book, 18.12.2026 (node 0.3.1): both feet_cut — soles 0 / 5 px above the bottom edge, the shoes whole (reports/2026-12-18/image-refs-feet.md). Only the measurement, no paths or ids.",
+  "candidates": [
+    {
+      "candidate_id": "auto-a1-1",
+      "node_version": "0.3.1",
+      "node_verdict": "retry_needed",
+      "node_problems": [
+        "feet_cut"
+      ],
+      "check": {
+        "policy_version": 1,
+        "detector": {
+          "name": "yunet",
+          "model": "face_detection_yunet_2023mar.onnx",
+          "model_sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+          "opencv": "4.11.0",
+          "detect_side": 320
+        },
+        "faces": [
+          {
+            "box": [
+              457.9,
+              153.9,
+              108.2,
+              142.5
+            ],
+            "score": 0.9161,
+            "share": 0.0111
+          }
+        ],
+        "face_count": 1,
+        "face_share": 0.0111,
+        "luma": {
+          "mean": 115.93,
+          "std": 35.13
+        },
+        "teeth": 0.2625,
+        "bottom": {
+          "step": 9.36,
+          "std": 28.87,
+          "clear": false
+        },
+        "identity": {
+          "name": "sface",
+          "model": "face_recognition_sface_2021dec.onnx",
+          "model_sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+          "similarity": 0.8347,
+          "error": null
+        },
+        "error": null
+      }
+    },
+    {
+      "candidate_id": "auto-a1-2",
+      "node_version": "0.3.1",
+      "node_verdict": "retry_needed",
+      "node_problems": [
+        "feet_cut"
+      ],
+      "check": {
+        "policy_version": 1,
+        "detector": {
+          "name": "yunet",
+          "model": "face_detection_yunet_2023mar.onnx",
+          "model_sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+          "opencv": "4.11.0",
+          "detect_side": 320
+        },
+        "faces": [
+          {
+            "box": [
+              454.5,
+              68.5,
+              115.3,
+              158.2
+            ],
+            "score": 0.9227,
+            "share": 0.0131
+          }
+        ],
+        "face_count": 1,
+        "face_share": 0.0131,
+        "luma": {
+          "mean": 118.63,
+          "std": 39.08
+        },
+        "teeth": 0.1806,
+        "bottom": {
+          "step": 5.27,
+          "std": 25.15,
+          "clear": false
+        },
+        "identity": {
+          "name": "sface",
+          "model": "face_recognition_sface_2021dec.onnx",
+          "model_sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+          "similarity": 0.8461,
+          "error": null
+        },
+        "error": null
+      }
+    }
+  ]
+}
