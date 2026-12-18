@@ -864,29 +864,7 @@ if (characters.length > 0) {
         const nextScene = windowScenes[si + 1] || null;
         const visualUnits = await pipelineSteps.stepCreateVisuals(sessionId, scene, splitUnits, globalSceneIndex, characters, locations, stepIndex, _progress, nextScene, mentions, options.promptProfiles);
         const sceneSpan = coverage.scene_spans[si] || null;
-        let annotatedUnits = visualUnits;
-
-        if (sceneSpan) {
-            const unitCoverage = sourceCoverage.computeSceneCoverage(
-                scene.text || '',
-                visualUnits.map(u => u.text || ''),
-                { sourceOffsetBase: sceneSpan.source_start }
-            );
-            if (unitCoverage.ok) {
-                annotatedUnits = visualUnits.map((u, ui) => ({
-                    ...u,
-                    source_start: unitCoverage.scene_spans[ui]?.source_start ?? sceneSpan.source_start,
-                    source_end: unitCoverage.scene_spans[ui]?.source_end ?? sceneSpan.source_end,
-                }));
-            } else {
-                console.warn(`[AGENT] unit coverage failed scene ${globalSceneIndex}: ${unitCoverage.reason}`);
-                annotatedUnits = visualUnits.map(u => ({
-                    ...u,
-                    source_start: sceneSpan.source_start,
-                    source_end: sceneSpan.source_end,
-                }));
-            }
-        }
+        const annotatedUnits = annotateUnitSpans(scene, visualUnits, sceneSpan, globalSceneIndex);
 
         enrichedScenes.push({
             ...scene,
@@ -1165,6 +1143,64 @@ if (characters.length > 0) {
 // units, visuals, and reconciliation passes.
 // Called from bootstrap when cached_scenes exist in window_data.
 
+/**
+ * Source offsets of a scene's units, found inside the scene's own span. When
+ * the units cannot be matched one by one, each unit gets the scene span.
+ * Without a scene span the units are returned as they are.
+ */
+function annotateUnitSpans(scene, units, sceneSpan, sceneIndex) {
+    if (!sceneSpan || !Number.isFinite(sceneSpan.source_start)) return units;
+    const unitCoverage = sourceCoverage.computeSceneCoverage(
+        scene.text || '',
+        units.map(u => u.text || ''),
+        { sourceOffsetBase: sceneSpan.source_start }
+    );
+    if (unitCoverage.ok) {
+        return units.map((u, ui) => ({
+            ...u,
+            source_start: unitCoverage.scene_spans[ui]?.source_start ?? sceneSpan.source_start,
+            source_end: unitCoverage.scene_spans[ui]?.source_end ?? sceneSpan.source_end,
+        }));
+    }
+    console.warn(`[AGENT] unit coverage failed scene ${sceneIndex}: ${unitCoverage.reason}`);
+    return units.map(u => ({ ...u, source_start: sceneSpan.source_start, source_end: sceneSpan.source_end }));
+}
+
+/**
+ * Anchor scenes cached by an earlier window (aiScenes beyond the window size)
+ * in the source text. A cached scene was never matched against the source, so
+ * it has no offsets — saved that way, the next window started from the old
+ * offset and analysed the same text again (2026-12-18: the narrator read a
+ * prologue paragraph twice). The scenes must follow each other from `fromOffset`
+ * with no visible text between them.
+ *
+ * @returns {{ok:true, scenes:object[], nextOffset:number, coveredEndOffset:number} | {ok:false, reason:string}}
+ */
+function anchorCachedScenes(sourceText, fromOffset, scenes) {
+    if (typeof sourceText !== 'string' || !Number.isFinite(fromOffset) || !Array.isArray(scenes) || scenes.length === 0) {
+        return { ok: false, reason: 'no_input' };
+    }
+    // the coverage index maps offsets from the first visible character — start there
+    const rest = sourceText.substring(fromOffset);
+    const base = fromOffset + (rest.length - rest.trimStart().length);
+    const cov = sourceCoverage.computeSceneCoverage(
+        sourceText.substring(base),
+        scenes.map(s => (s && s.text) || ''),
+        { sourceOffsetBase: base }
+    );
+    if (!cov.ok) return { ok: false, reason: cov.reason, scene_index: cov.scene_index };
+    return {
+        ok: true,
+        scenes: scenes.map((s, i) => ({
+            ...s,
+            source_start: cov.scene_spans[i].source_start,
+            source_end: cov.scene_spans[i].source_end,
+        })),
+        nextOffset: cov.next_offset,
+        coveredEndOffset: cov.covered_end_offset,
+    };
+}
+
 async function processCachedScenes(sessionId, scenes, characters, locations, mentions, stepIndex, progress, baseSceneCount, options = {}) {
     const _progress = progress || (() => {});
     const { publishProgress, bookId, redis: redisClient } = options;
@@ -1275,11 +1311,14 @@ async function processCachedScenes(sessionId, scenes, characters, locations, men
         const nextScene = windowScenes[si + 1] || null;
         const visualUnits = await pipelineSteps.stepCreateVisuals(sessionId, scene, splitUnits, globalSceneIndex, characters, locations, stepIndex, _progress, nextScene, mentions, options.promptProfiles);
 
+        const cachedSpan = Number.isFinite(scene.source_start) && Number.isFinite(scene.source_end)
+            ? { source_start: scene.source_start, source_end: scene.source_end }
+            : null;
         enrichedScenes.push({
             ...scene,
             source_start: scene.source_start ?? null,
             source_end: scene.source_end ?? null,
-            units: visualUnits,
+            units: annotateUnitSpans(scene, visualUnits, cachedSpan, globalSceneIndex),
         });
     }
 
@@ -1522,6 +1561,8 @@ module.exports = {
     resolveSceneProgress,
     runPipeline,
     processCachedScenes,
+    anchorCachedScenes,
+    annotateUnitSpans,
     // Exported for tests
     applySceneVideoTokens,
     applyWindowBehaviours,
