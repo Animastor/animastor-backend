@@ -25,13 +25,15 @@ const {
 // The narrator is a hero and its file is created with the book
 // (VBOOK_FORMAT_V4 §4). Default voice (VOICE_REFERENCES.md): timbre + constant
 // narrator manner — the reference is designed from both, the clone copies the
-// manner.
+// manner. NEUTRAL by default (18.12.2026): no emotion and no genre tone
+// («melancholic», «philosophical») that the book may not have — a person
+// changes the voice in the editor; the analysis does not write it.
 function defaultNarrator(language) {
     const voice = language === 'ru'
-        ? { timbre: 'A mature Russian male voice. Deep, calm, reflective, slightly melancholic. Native Russian pronunciation.',
-            manner: 'Slow literary narration, soft authority, philosophical tone.', timbre_source: 'analysis' }
-        : { timbre: 'A mature male voice. Deep, calm, reflective. Native English pronunciation.',
-            manner: 'Slow literary narration, soft authority.', timbre_source: 'analysis' };
+        ? { timbre: 'A mature male voice, medium-low pitch, clear and even texture. Native Russian pronunciation.',
+            manner: 'Calm, neutral narration at an even, moderate pace, with clear articulation.', timbre_source: 'analysis' }
+        : { timbre: 'A mature male voice, medium-low pitch, clear and even texture. Native English pronunciation.',
+            manner: 'Calm, neutral narration at an even, moderate pace, with clear articulation.', timbre_source: 'analysis' };
     return { schema: CHARACTER_SCHEMA, id: NARRATOR_ID, role: NARRATOR_ID, voice };
 }
 

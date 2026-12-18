@@ -440,6 +440,7 @@ function scoutEntry(sourceText, range, result) {
             ...(Array.isArray(result.video_tokens) && result.video_tokens.length > 0 ? { video_tokens: result.video_tokens.slice(0, 4) } : {}),
             quote: text(result.quote) || null,
             source_offset: Number.isInteger(result.source_offset) ? result.source_offset : null,
+            ...(text(result.clothes_quote) ? { clothes_quote: text(result.clothes_quote) } : {}),
         } : {}),
     };
 }
