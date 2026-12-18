@@ -180,7 +180,7 @@ describe('look reference A — the service (content folder, no PG)', () => {
     });
 });
 
-describe('image_profile=reference — an image command over HTTP (orchestration v2, fake image worker)', function () {
+describe('frames by references — an image command over HTTP (orchestration v2, fake image worker)', function () {
     this.timeout(90000);
     const { query, getPool } = require('../src/storage/postgres/database');
     const { runMigrations } = require('../src/storage/postgres/schema');
@@ -227,7 +227,14 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         let json = null; try { json = JSON.parse(buf.toString('utf8')); } catch (_) { /* binary */ }
         return { status: r.status, body: json, buf };
     };
-    const claim = async () => (await api('POST', '/internal/gen/claim', { worker_id: workerId, worker_type: 'image' }, { 'x-api-key': KEY })).body.task;
+    // IMAGE_REFERENCES §8.1: the fake node has Edit-2511 — it reports the profile as worker 3.1.0 does
+    const EDIT = ['image/qwen-image', 'image/qwen-image-edit'];
+    const claim = async (profiles = EDIT) => (await api('POST', '/internal/gen/claim', { worker_id: workerId, worker_type: 'image', ...(profiles ? { profiles } : {}) }, { 'x-api-key': KEY })).body.task;
+    const imagePath = () => require('../src/image/image-path').hostImagePath();
+    const reportEdit = async () => {
+        await query(`UPDATE workers SET capabilities = '{"profiles":["image/qwen-image","image/qwen-image-edit"],"profiles_seen":["image/qwen-image","image/qwen-image-edit"]}'::jsonb WHERE worker_id = $1`, [workerId]);
+        imagePath().clear();
+    };
     const put = async (task, buf) => {
         const r = await fetch0(task.upload_url, { method: 'PUT', headers: { authorization: `Bearer ${task.upload_token}`, 'content-type': 'image/png' }, body: buf });
         const b = await r.json();
@@ -237,10 +244,10 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
     /** the picture a good node would return for a task */
     const good = (t) => (t.kind !== 'image_reference' ? picture(96, 128) : t.unit_key.includes('-a') ? outfitPic() : portraitPic());
     /** run the fake worker dry; returns [`scene/unit`, …] in the order of the claims */
-    async function work(draw = good, max = 60) {
+    async function work(draw = good, max = 60, profiles = EDIT) {
         const seen = [];
         for (let i = 0; i < max; i += 1) {
-            const t = await claim();
+            const t = await claim(profiles);
             if (!t) return seen;
             seen.push(`${t.scene_id}/${t.unit_key}`);
             for (const f of t.input_files || []) {
@@ -298,10 +305,12 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         require('../src/orchestration-v2/image-ref-routes').mountImageRefRoutes(app, {
             host, editorModel: { read: (id) => books.get(id) || null, heroes: heroStore }, bookRepo: require('../src/storage/postgres/repositories/book-repo'), getPool, log: () => {},
         });
-        require('../src/routes/book/generation-routes.cjs')(app, redis, { layerConfig, utils: { log: () => {} }, agentSessionControl: { cancelSessions: async () => {} }, orchV2: routes });
+        require('../src/routes/book/generation-routes.cjs')(app, redis, { layerConfig, utils: { log: () => {} }, agentSessionControl: { cancelSessions: async () => {} }, orchV2: routes, imagePath: (id) => imagePath().imagePath(id) });
+        // GET /book/:id/image-states over the same readiness as the host (§8.1: state no_reference)
+        require('../src/routes/book/image-states-routes.cjs')(app, { readiness: createHostReadiness({ book: vbook, voiceRefs: host.voiceRefs(), imageRefs: host.imageRefs(), getPool, outputDir: config.OUTPUT_DIR }) });
         server.removeAllListeners('request');
         server.on('request', app);
-        await layerConfig.set(bookId, { image_profile: 'reference' });
+        await reportEdit();
     });
     afterEach(async () => {
         await host.stop();
@@ -384,21 +393,55 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         expect(await work(), 'only the frame, no new reference').to.deep.equal(['sc-2/iu-d']);
     });
 
-    it('a failed series: frames skipped with a reason, no passport frame; 2 series a day, then 409; «Создать заново» opens it again', async () => {
+    // Р4 изменено 18.12.2026: no 409, no skip — a hero without a reference is drawn by text
+    it('a failed series: the frame is drawn with those heroes by text (Edit-2511, no skip, no 409); 2 series a day, then by text at once; «Создать заново» opens it again', async () => {
         const bad = (t) => (t.kind === 'image_reference' ? portraitPic(null) : picture(96, 128));
         const scope = { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-1' };
         const c = await command({ scope });
         const seen = await work(bad);
-        expect(seen.filter((x) => /iu-/.test(x)), 'iu-c has no unit.state: the heroes of the scene').to.deep.equal([]);
-        expect(await skips(c.command_id)).to.deep.equal(['sc-1:skipped_image_reference_failed']);
+        expect(seen.filter((x) => /iu-/.test(x)).sort(), 'iu-c has no unit.state: the heroes of the scene').to.deep.equal(['sc-1/iu-a', 'sc-1/iu-b', 'sc-1/iu-c']);
+        expect(await skips(c.command_id)).to.deep.equal([]);
+        const p = await parts('sc-1');
+        expect(p['iu-b']).to.include({ image_profile: 'reference', model: 'qwen-image-edit-2511-Q4_K_M' });
+        expect(p['iu-b'].refs).to.deep.equal([]);
+        expect(p['iu-b'].text_heroes.map((x) => `${x.hero}.${x.look}:${x.reason}`).sort()).to.deep.equal(['svetlana.base:auto_failed', 'yura.base:auto_failed']);
+        // the reason is in the progress of the command, by hero
+        const prog = (await host.progress().aggregate(bookId)).commands.find((x) => x.command_id === c.command_id);
+        expect(prog.image_refs_text.map((x) => `${x.hero_id}:${x.reason}`).sort()).to.deep.equal(['svetlana:auto_failed', 'yura:auto_failed']);
+        expect(prog.image_path).to.equal(null);
+        await host.orch().sweepOnce();
+        expect((await host.commandRow(c.command_id)).status).to.equal('done');
+        const view = await createHostReadiness({ book: vbook, voiceRefs: host.voiceRefs(), imageRefs: host.imageRefs(), getPool, outputDir: config.OUTPUT_DIR }).forBook(bookId);
+        expect((await view.get('ch-1', 'sc-1', 'image')).state, 'drawn with what could be had').to.equal('ready');
+        // the second series of the day fails too: the frames by text stay, they are not drawn again
         await command({ scope });
-        expect((await work(bad)).filter((x) => /yura/.test(x))).to.deep.equal(['yura.base/auto-2-1', 'yura.base/auto-2-2']);
-        const err = await refused({ scope });
-        expect(err).to.include({ status: 409, code: 'image_reference_auto_exhausted' });
-        expect(err.details).to.deep.include({ character_ids: ['yura', 'svetlana'], series_per_day: 2 });
-        expect(await refused({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-3' } }), 'a scene without heroes is not refused').to.equal(null);
+        const s2 = await work(bad);
+        expect(s2.filter((x) => /yura/.test(x))).to.deep.equal(['yura.base/auto-2-1', 'yura.base/auto-2-2']);
+        expect(s2.filter((x) => /iu-/.test(x))).to.deep.equal([]);
+        // the limit is spent: no 409, no GPU work
+        const c3 = await command({ scope });
+        expect(c3.summary.jobs_created).to.equal(0);
+        expect(await work()).to.deep.equal([]);
+        expect(await refused({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-3' } }), 'a scene without heroes').to.equal(null);
+        // «Создать заново» opens it again: the frames get the references
         for (const id of ['yura', 'svetlana']) expect((await api('POST', `${H(id)}/image-refs/auto-reset`, { look: 'base' })).status).to.equal(200);
-        expect(await refused({ scope })).to.equal(null);
+        await command({ scope });
+        expect((await work()).filter((x) => /sc-1\/iu-/.test(x)).sort()).to.deep.equal(['sc-1/iu-a', 'sc-1/iu-b', 'sc-1/iu-c']);
+        expect((await parts('sc-1'))['iu-b']).to.not.have.property('text_heroes');
+    });
+
+    it('clothes_empty: no portrait / A series for that hero, it is drawn by text at once; the other hero gets its reference', async () => {
+        const b = books.get(bookId);
+        books.set(bookId, { ...b, heroes: [b.heroes[0], { ...b.heroes[1], passport: { ...b.heroes[1].passport, clothes: '' } }] });
+        const c = await command({ scope: { level: 'unit', chapter_id: 'ch-1', scene_id: 'sc-1', unit_id: 'iu-b' } });
+        const seen = await work();
+        expect(seen.some((x) => /svetlana/.test(x)), 'no series for svetlana').to.equal(false);
+        expect(seen).to.include.members(['yura.base/auto-a1-2', 'sc-1/iu-b']);
+        const p = (await parts('sc-1'))['iu-b'];
+        expect(p.refs.map((r) => r.hero)).to.deep.equal(['yura']);
+        expect(p.text_heroes).to.deep.equal([{ hero: 'svetlana', look: 'base', reason: 'clothes_empty' }]);
+        const prog = (await host.progress().aggregate(bookId)).commands.find((x) => x.command_id === c.command_id);
+        expect(prog.image_refs_text).to.deep.equal([{ hero_id: 'svetlana', look: 'base', name: 'svetlana', reason: 'clothes_empty' }]);
     });
 
     it('the second candidate fails for good → the first one is pinned, the chain goes on', async () => {
@@ -411,14 +454,14 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         expect(await work()).to.deep.equal(['yura.coat/auto-a1-1', 'yura.coat/auto-a1-2', 'sc-2/iu-d']);
     });
 
-    it('a broken pinned reference → 409 image_reference_required, no fallback; auto-reset unpins it', async () => {
+    it('a broken pinned reference → no 409: the frame is drawn with the hero by text (reference_broken); auto-reset unpins it', async () => {
         const scope = { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' };
         await command({ scope });
         await work();
         fs.appendFileSync(path.join(config.OUTPUT_DIR, buildId, yura().outfit_refs.coat.file), 'x');
-        const err = await refused({ scope });
-        expect(err).to.include({ status: 409, code: 'image_reference_required' });
-        expect(err.details.reasons).to.deep.equal({ 'yura.coat': 'sha_mismatch' });
+        expect(await refused({ scope })).to.equal(null);
+        expect(await work()).to.deep.equal(['sc-2/iu-d']);
+        expect((await parts('sc-2'))['iu-d'].text_heroes).to.deep.equal([{ hero: 'yura', look: 'coat', reason: 'reference_broken' }]);
         expect((await api('POST', `${H()}/image-refs/auto-reset`, { look: 'coat', kind: 'full_body' })).body).to.include({ unpinned: true });
         expect(await refused({ scope })).to.equal(null);
         expect(await work()).to.deep.equal(['yura.coat/auto-a2-1', 'yura.coat/auto-a2-2', 'sc-2/iu-d']);
@@ -452,22 +495,29 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         expect((await api('GET', `${H()}/image-refs/candidates?look=coat&kind=x`)).status).to.equal(400);
     });
 
-    it('the profile over HTTP: 400 unknown, 409 busy under an image command, affected_count, the switch starts nothing', async () => {
+    // Р1 изменено 18.12.2026: image_profile is accepted and ignored, GET gives the actual path
+    it('layer-config over HTTP: image_profile accepted and ignored, the actual path and its reason; the mode: 400 / 409 busy / affected_count', async () => {
         const url = `/api/v1/book/${bookId}/layer-config`;
         const aff = (q) => api('GET', `/api/v1/book/${bookId}/image-profile/affected${q}`);
-        expect((await api('GET', url)).body).to.include({ image_profile: 'reference', image_reference_mode: 'quality' });
-        expect(await api('PUT', url, { image_profile: 'magic' })).to.deep.include({ status: 400 });
+        expect((await api('GET', url)).body).to.include({ image_profile: 'reference', image_path_reason: null, image_reference_mode: 'quality' });
+        for (const v of ['passport', 'magic']) {
+            const r = await api('PUT', url, { image_profile: v });
+            expect(r.status, v).to.equal(200);
+            expect(r.body, v).to.include({ image_profile: 'reference', image_path_reason: null, affected_count: 0 });
+        }
+        expect((await api('GET', url)).body).to.include({ image_profile: 'reference' });
         expect((await api('PUT', url, { image_reference_mode: 'fast' })).body).to.include({ error: 'invalid_image_profile', field: 'image_reference_mode' });
         await command();
         const busy = await api('PUT', url, { image_reference_mode: 'draft' });
         expect(busy.status).to.equal(409);
         expect(busy.body.error).to.equal('image_profile_busy');
         expect((await api('PUT', url, { chunk_size: 2 })).status, 'another field is not blocked').to.equal(200);
-        expect((await api('PUT', url, { image_profile: 'reference' })).status, 'the same value is not a switch').to.equal(200);
+        expect((await api('PUT', url, { image_profile: 'passport' })).status, 'not a switch: not blocked').to.equal(200);
         await work();
         await host.orch().sweepOnce();
         expect((await aff('')).body).to.include({ affected_count: 0 });
-        expect((await aff('?image_profile=passport')).body).to.include({ affected_count: 5, frames: 5, image_profile: 'passport' });
+        expect((await aff('?image_profile=passport&image_reference_mode=quality')).body, 'a «switch» of the profile changes nothing').to.include({ affected_count: 0, frames: 0, image_profile: 'reference' });
+        expect((await aff('?image_reference_mode=draft')).body).to.include({ affected_count: 5, frames: 5 });
         const w = await api('PUT', url, { image_reference_mode: 'draft' });
         expect(w.status).to.equal(200);
         expect(w.body).to.include({ image_profile: 'reference', image_reference_mode: 'draft', affected_count: 5 });
@@ -478,23 +528,77 @@ describe('image_profile=reference — an image command over HTTP (orchestration 
         expect(t.params['120'].inputs.seed).to.be.above(0);
     });
 
-    it('passport (the default): the same plan as before — the 2512 workflow, no references, no waits', async () => {
-        await layerConfig.set(bookId, { image_profile: 'passport' });
-        await command();
-        const t = await claim();
+    // §8.1 (owner 18.12.2026): by text only when NO registered worker of the book's lane ever reported Edit-2511
+    it('no worker for references: the frames by text (2512, no references), state no_reference + reason, missing spends no GPU; a worker reports the profile → the frames get references', async () => {
+        await query(`UPDATE workers SET capabilities = NULL WHERE worker_id = $1`, [workerId]);
+        imagePath().clear();
+        const url = `/api/v1/book/${bookId}/layer-config`;
+        expect((await api('GET', url)).body).to.include({ image_profile: 'passport', image_path_reason: 'no_reference_worker' });
+        expect((await api('POST', `${H()}/image-refs/candidates`, { look: 'base', client_action: { action_id: crypto.randomUUID() } })).body)
+            .to.include({ error: 'no_reference_worker' });
+        const c = await command();
+        const t = await claim(null);                     // an old worker: no profiles
         expect(t.kind).to.equal('iu_image');
         expect(t.params['10'].inputs.unet_name).to.equal('qwen-image-2512-Q4_K_M.gguf');
         expect(t).to.not.have.property('input_files');
         await put(t, picture(96, 128));
-        expect(await work()).to.have.length(4);
-        expect((await parts('sc-1'))['iu-a']).to.not.have.property('image_profile');
+        expect(await work(good, 60, null)).to.have.length(4);
+        expect((await parts('sc-1'))['iu-a']).to.include({ image_profile: 'passport', image_path: 'text', reason: 'no_reference_worker' });
+        const prog = (await host.progress().aggregate(bookId)).commands.find((x) => x.command_id === c.command_id);
+        expect(prog.image_path).to.deep.equal({ image_profile: 'passport', reason: 'no_reference_worker' });
+        expect(await query(`SELECT capabilities FROM workers WHERE worker_id = $1`, [workerId]).then((r) => r.rows[0].capabilities), 'no list → nothing recorded').to.equal(null);
+        const states = async () => Object.fromEntries((await api('GET', `/api/v1/book/${bookId}/image-states`)).body.items.flatMap((i) => Object.entries(i.units).map(([k, v]) => [k, v])));
+        expect(await states()).to.deep.include({ 'iu-a': { state: 'no_reference', version: (await states())['iu-a'].version, reason: 'no_reference_worker' } });
+        await host.orch().sweepOnce();
+        expect((await command()).summary.jobs_created, 'missing without a node for references: no GPU').to.equal(0);
+        // the worker reports Edit-2511 once (claim with profiles) — it is waited for even offline
+        expect(await claim(EDIT)).to.equal(null);
+        expect((await query(`SELECT capabilities FROM workers WHERE worker_id = $1`, [workerId])).rows[0].capabilities.profiles_seen).to.deep.equal(EDIT);
+        await query(`UPDATE workers SET last_seen = 0, status = 'offline' WHERE worker_id = $1`, [workerId]);
+        imagePath().clear();
+        expect((await api('GET', url)).body).to.include({ image_profile: 'reference', image_path_reason: null });
+        expect((await states())['iu-a']).to.include({ state: 'no_reference', reason: 'no_reference_worker' });
+        await command();
+        expect(await claim(null), 'a job by references is not for a node without the profile').to.equal(null);
+        const seen = await work();
+        expect(seen.filter((x) => /iu-/.test(x)).sort(), 'missing redraws the frames without a reference').to.deep.equal(['sc-1/iu-a', 'sc-1/iu-b', 'sc-1/iu-c', 'sc-2/iu-d', 'sc-3/iu-e']);
+        expect((await parts('sc-1'))['iu-a']).to.include({ image_profile: 'reference' }).and.not.have.property('image_path');
+        expect((await states())['iu-a'].state).to.equal('ready');
+    });
+
+    // §8.1 (owner 18.12.2026, before the release): a frame drawn by references is not redrawn by text when the node is gone
+    it('the node for references is revoked: frames drawn by references stay ready, missing redraws nothing by text (not even after an edit); a new frame goes by text', async () => {
+        await command();
+        await work();
+        await host.orch().sweepOnce();
+        const before = await parts('sc-1');
+        await query('UPDATE workers SET revoked_at = 1 WHERE worker_id = $1', [workerId]);
+        imagePath().clear();
+        try {
+            expect((await api('GET', `/api/v1/book/${bookId}/layer-config`)).body).to.include({ image_profile: 'passport', image_path_reason: 'no_reference_worker' });
+            const states = async () => Object.fromEntries((await api('GET', `/api/v1/book/${bookId}/image-states`)).body.items.flatMap((i) => Object.entries(i.units).map(([k, v]) => [k, v.state])));
+            expect(await states()).to.deep.equal({ 'iu-a': 'ready', 'iu-b': 'ready', 'iu-c': 'ready', 'iu-d': 'ready', 'iu-e': 'ready' });
+            const view = await createHostReadiness({ book: vbook, voiceRefs: host.voiceRefs(), imageRefs: host.imageRefs(), getPool, outputDir: config.OUTPUT_DIR }).forBook(bookId);
+            for (const sc of ['sc-1', 'sc-2', 'sc-3']) expect((await view.get('ch-1', sc, 'image')).state, sc).to.equal('ready');
+            expect((await command()).summary.jobs_created, 'missing: nothing by text').to.equal(0);
+            // an edit of the frame: stale, and still not redrawn by text
+            const b = JSON.parse(JSON.stringify(books.get(bookId)));
+            b.chapters[0].scenes[2].units[0].image.prompt = 'a quiet room at night';
+            books.set(bookId, b);
+            expect((await states())['iu-e']).to.equal('stale');
+            expect((await command({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-3' } })).summary.jobs_created).to.equal(0);
+            expect(await parts('sc-1')).to.deep.equal(before);
+        } finally {
+            await query('UPDATE workers SET revoked_at = NULL WHERE worker_id = $1', [workerId]);
+            imagePath().clear();
+        }
     });
 
     it('image + video in one command: the video of a scene waits for the references, a video-only command is told what is missing', async () => {
         const v = await command({ layers: ['video'], scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' } });
         expect((await skips(v.command_id))[0]).to.match(/skipped_needs_/);
         // the planner itself: with the image layer in the command the scene waits
-        const planner = require('../src/orchestration-v2/video-ports').createVideoPorts({ log: () => {}, deps: { book: vbook, imagePorts: require('../src/orchestration-v2/image-ports').createImagePorts({ log: () => {}, deps: { book: vbook, imageRefs: host.imageRefs(), imageProfile: layerConfig.getImageProfile } }) } });
+        const planner = require('../src/orchestration-v2/video-ports').createVideoPorts({ log: () => {}, deps: { book: vbook, imagePorts: require('../src/orchestration-v2/image-ports').createImagePorts({ log: () => {}, deps: { book: vbook, imageRefs: host.imageRefs(), imageProfile: (id) => imagePath().imagePath(id) } }) } });
         await command({ scope: { level: 'scene', chapter_id: 'ch-1', scene_id: 'sc-2' } });
         await query(`INSERT INTO gen_jobs (book_id, chapter_id, scene_id, unit_key, kind, layer, executor, status, build_id, input, workspace_id, user_id, command_id, lane)
                      SELECT book_id, 'ch-1', 'sc-2', '1', 'audio_chunk', 'audio', 'gpu:audio', 'queued', build_id, '{}'::jsonb, workspace_id, user_id, command_id, lane FROM gen_jobs WHERE book_id = $1 LIMIT 1`, [bookId]);

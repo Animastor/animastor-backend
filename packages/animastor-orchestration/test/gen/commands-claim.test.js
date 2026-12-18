@@ -284,6 +284,26 @@ describe('gen v2 — claim (ADR §8.1, §10)', function () {
         assert.equal(priv.filter((x) => x.task).length, 4);
     });
 
+    // 2.4.0 (IMAGE_REFERENCES §8.1): a frame by references runs only on a node with Edit-2511
+    it('requires_profile: only a worker that reported the profile gets the job; others get the jobs without one', async () => {
+        await setup();
+        const book = await makeBook(ctx);
+        await o.createCommand({ ...book, scope: { level: 'book' }, layers: ['audio'] });
+        await ctx.q(`UPDATE gen_jobs SET input = input || '{"requires_profile":"audio/edit"}'::jsonb WHERE unit_key IN ('0001', '0002')`);
+        const w = await makeWorker(ctx, { workspaceId: book.workspaceId });
+        const plain = [];
+        for (const profiles of [undefined, [], ['audio/qwen-tts']]) {
+            const t = await o.claim({ workerId: w, workerType: 'audio', mode: 'private', workspaceId: book.workspaceId, profiles });
+            plain.push(t.task && t.task.unit_key);
+        }
+        assert.equal(plain.filter(Boolean).length, 2, 'only the two jobs without a profile');
+        assert.ok(plain.every((k) => k !== '0001' && k !== '0002'), JSON.stringify(plain));
+        assert.deepEqual(await o.claim({ workerId: w, workerType: 'audio', mode: 'private', workspaceId: book.workspaceId, profiles: ['audio/qwen-tts'] }), { task: null });
+        const keys = [];
+        for (let i = 0; i < 2; i += 1) keys.push((await o.claim({ workerId: w, workerType: 'audio', mode: 'private', workspaceId: book.workspaceId, profiles: ['audio/qwen-tts', 'audio/edit'] })).task.unit_key);
+        assert.deepEqual(keys.sort(), ['0001', '0002']);
+    });
+
     it('not_before is honoured; buildPayload failure fails the attempt (no silent loss)', async () => {
         await setup({ ports: { buildPayload: async () => { throw new Error('no voice'); } } });
         const book = await makeBook(ctx);

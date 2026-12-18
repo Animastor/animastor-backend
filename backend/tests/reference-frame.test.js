@@ -102,6 +102,36 @@ describe('reference frame — prompt and references (§4.1, §4.2)', () => {
     });
 });
 
+// Р4 изменено 18.12.2026: a hero whose reference cannot be had is drawn by its text, the frame is not held
+describe('reference frame — a hero by text (asText)', () => {
+    const svetlanaByText = (h, l, v) => (h === 'svetlana' ? { reason: 'missing' } : refOf(h, l, v));
+    it('the hero gets its passport line, no Picture role, no input; the other keeps its reference; not needs', () => {
+        const asked = [];
+        const f = rf.buildReferenceFrame(unit('medium', { yura: 'calm', svetlana: 'sad' }, 'a talk'), scene(), book(), {
+            mode: 'quality', refOf: svetlanaByText, asText: (h, l, why) => { asked.push([h, l, why]); return 'auto_failed'; },
+        });
+        expect(asked).to.deep.equal([['svetlana', 'base', 'missing']]);
+        expect(f.needs).to.deep.equal([]);
+        expect(f.text_heroes).to.deep.equal([{ hero: 'svetlana', look: 'base', reason: 'auto_failed' }]);
+        expect(f.refs.map((r) => r.hero)).to.deep.equal(['yura']);
+        expect(f.inputs).to.have.length(1);
+        expect(f.prompt).to.include('Picture 1');
+        expect(f.prompt).to.not.include('Picture 2');
+        expect(f.prompt).to.include('svetlana: Slender woman, a mole on her left cheek');
+        expect(f.only_heroes, 'like an episodic one: no crowd line').to.equal(false);
+    });
+    it('asText → null: the old rule (needs)', () => {
+        const f = rf.buildReferenceFrame(unit('medium', { yura: 'calm' }), scene(), book(), { mode: 'quality', refOf: () => ({ reason: 'broken' }), asText: () => null });
+        expect(f.needs).to.deep.equal([{ hero: 'yura', look: 'base', reason: 'broken' }]);
+        expect(f.text_heroes).to.deep.equal([]);
+    });
+    it('a hero WITH a reference is never by text, whatever asText says', () => {
+        const f = rf.buildReferenceFrame(unit('medium', { yura: 'calm' }), scene(), book(), { mode: 'quality', refOf, asText: () => 'auto_failed' });
+        expect(f.text_heroes).to.deep.equal([]);
+        expect(f.refs.map((r) => r.hero)).to.deep.equal(['yura']);
+    });
+});
+
 describe('reference frame — negative prompt (Р24)', () => {
     it('only heroes → the line, after the negative of the unit', () => {
         expect(build(unit('medium', { yura: 'x' }, 'yura reads', { negative: 'rain' })).negative).to.equal('rain, other people, crowd');

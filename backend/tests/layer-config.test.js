@@ -59,7 +59,6 @@ describe('Layer Config Service', () => {
         analysis_mode: 'sequential',
         analysis_parallelism: 3,
         imagined_passports: true,
-        image_profile: 'passport',
         image_reference_mode: 'quality',
         audio_timeout_minutes: 30,
         image_timeout_minutes: 30,
@@ -314,6 +313,27 @@ describe('Layer Config Service', () => {
             expect((await layerConfig.set(bookId, { imagined_passports: null })).imagined_passports).to.equal(false);
             expect(layerConfig.normalize({ imagined_passports: 'off' }).imagined_passports).to.equal(true);
             expect(layerConfig.normalize({ imagined_passports: false }).imagined_passports).to.equal(false);
+        });
+    });
+
+    // IMAGE_REFERENCES §2 (Р1 изменено 18.12.2026): the profile is not a setting any more
+    describe('image_profile — accepted and ignored (web / Android 0.8.9 still send it)', () => {
+        it('PUT-like set with image_profile stores nothing of it, any value, no 400; the mode is still validated', async () => {
+            const bookId = await register('img-profile');
+            for (const v of ['passport', 'reference', 'magic']) {
+                const cfg = await layerConfig.set(bookId, { image_profile: v });
+                expect(cfg).to.not.have.property('image_profile');
+            }
+            const cfg = await layerConfig.set(bookId, { image_profile: 'passport', image_reference_mode: 'draft' });
+            expect(cfg.image_reference_mode).to.equal('draft');
+            let err = null;
+            try { await layerConfig.set(bookId, { image_reference_mode: 'fast' }); } catch (e) { err = e; }
+            expect(err && err.code).to.equal('invalid_image_profile');
+            expect(await layerConfig.getImageProfile(bookId)).to.deep.equal({ image_reference_mode: 'draft' });
+        });
+
+        it('a stored image_profile of an old row is dropped on read', () => {
+            expect(layerConfig.normalize({ image_profile: 'reference', image_reference_mode: 'draft' })).to.not.have.property('image_profile');
         });
     });
 });

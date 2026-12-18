@@ -25,7 +25,8 @@ function createHostReadiness(o) {
     const { createVideoPorts } = require('../orchestration-v2/video-ports');
     const sceneAssetsRepo = require('../storage/postgres/repositories/scene-assets-repo');
     const quiet = () => {};
-    const imageProfile = o.imageProfile || ((bookId) => require('./layer-config').getImageProfile(bookId));
+    // IMAGE_REFERENCES §2 (Р1 изменено 18.12.2026): the actual path, the same answer as the planner's
+    const imageProfile = o.imageProfile || ((bookId) => require('../image/image-path').hostImagePath().imagePath(bookId));
     const imagePorts = createImagePorts({ log: quiet, deps: { book: o.book, imageRefs: o.imageRefs || null, imageProfile } });
     return createReadiness({
         book: o.book,

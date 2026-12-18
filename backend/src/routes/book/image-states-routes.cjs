@@ -5,7 +5,7 @@
 // picture of every image unit and page, for the editor carousel.
 //
 //   { book_id, build_id, items: [{ gen_chapter_id, gen_scene_id,
-//     units: { <unit_id>: { state: ready|stale|pending|missing, version } } }] }
+//     units: { <unit_id>: { state: ready|stale|pending|missing|no_reference, version, reason? } } }] }
 //
 // A page is the pair `_pages` / page_id with the one unit `page`. The only source
 // is THE readiness (services/readiness), image layer only: audio and video are
@@ -21,10 +21,15 @@
 const SLICE_MS = 20;
 const breathe = () => new Promise((resolve) => setImmediate(resolve));
 
-/** An old picture whose file is gone is nothing to show: it waits for generation. */
+/**
+ * An old picture whose file is gone is nothing to show: it waits for generation.
+ * IMAGE_REFERENCES §8.1 (18.12.2026): a picture drawn by text for want of a node for references
+ * → state no_reference + reason (no_reference_worker); not stale.
+ */
 const unitState = (u) => ({
-    state: u.state === 'stale' && !u.file ? 'pending' : u.state,
+    state: u.no_reference ? 'no_reference' : (u.state === 'stale' && !u.file ? 'pending' : u.state),
     version: u.file_version || null,
+    ...(u.no_reference ? { reason: u.no_reference } : {}),
 });
 
 async function imageStates(view) {

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-18 — референсы картинок автоматически во всех книгах (`feat/image-refs-auto`)
+
+Решение владельца 18.12.2026: Р1 и Р4 `animastor-docs` `architecture/IMAGE_REFERENCES.md` изменены (§2, §5, §8.1, §9.10); отчёт —
+`reports/2026-12-18/image-refs-auto.md`.
+
+- Переключателя профиля нет: путь книги — фактический (`src/image/image-path.js`). `reference`, если в линиях книги есть
+  зарегистрированный воркер, хоть раз сообщивший профиль `image/qwen-image-edit` (в т. ч. офлайн — задачи его ждут); иначе
+  `passport` с причиной `no_reference_worker`. `PUT …/layer-config` с `image_profile` принимается и игнорируется (web и Android 0.8.9);
+  `GET` отдаёт `image_profile` = фактический путь и `image_path_reason`. `image_reference_mode` (`quality`/`draft`) — как было.
+- Воркеры сообщают профили установки (claim и beacon, поле `profiles`): `workers.capabilities.profiles` (последний список) и
+  `profiles_seen` (все когда-либо). Кадр по референсам несёт `input.requires_profile` и выдаётся только воркеру с этим профилем
+  (`@animastor/orchestration` 2.4.0, опубликован 18.12.2026; backend берёт `^2.4.0` из реестра).
+- 409 `image_reference_required` / `image_reference_auto_exhausted` в команде больше нет: герой без рефа (серия провалилась,
+  лимит серий, реф сломан, `clothes_empty`) рисуется по тексту паспорта, кадр не пропускается. Причина — в `gen_parts[unit].text_heroes`
+  и в прогрессе команды (`image_refs_text`: `hero_id`, `look`, `name`, `reason`).
+- Кадр, нарисованный по тексту за неимением узла: `gen_parts` `{image_profile: 'passport', image_path: 'text', reason}`; в
+  `GET …/image-states` — состояние `no_reference` + `reason` (не `stale`); `missing` перерисовывает такие кадры только при наличии узла.
+  Прогресс команды: `image_path` `{image_profile: 'passport', reason}`. Ручная серия кандидатов без узла — 409 `no_reference_worker`.
+- Узел пропал или отозван: кадры, нарисованные по рефам, остаются `ready` (сверка с хэшем плана по рефам), план по тексту их
+  пропускает, в том числе после правки текста. Ядро не менялось.
+
 ## 2026-12-17 — референсы изображений, этап 2: профиль книги `reference` (в main, не выкачен)
 
 Контракт — `animastor-docs` `architecture/IMAGE_REFERENCES.md` (Р14, Р20–Р25, §9.9), `05-frontend/HERO_CARD.md` §6; отчёт —

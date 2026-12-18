@@ -64,6 +64,39 @@ function imageRefsPreparing(c, bookData) {
 }
 
 /**
+ * IMAGE_REFERENCES §5.2, §8.1 (Р4 изменено 18.12.2026): what the frames of image commands were
+ * planned with, from their jobs (input.asset_meta — the same data the accepted part keeps):
+ *   text_heroes — [{hero_id, look, name, reason}] drawn by their text (reference_broken |
+ *                 auto_exhausted | auto_failed | clothes_empty), the frame was NOT held;
+ *   image_path  — {image_profile: 'passport', reason: 'no_reference_worker'} when the command drew
+ *                 by text for want of a node for references; null otherwise.
+ * @returns {Promise<Map<string, {text:Array, path:object|null}>>} by command_id
+ */
+async function imagePlanNotes(db, commandIds, bookData) {
+    const out = new Map();
+    if (!db || !commandIds.length) return out;
+    const rows = (await db.query(
+        `SELECT cj.command_id, j.input->'asset_meta'->'text_heroes' AS text, j.input->'asset_meta'->>'reason' AS reason
+         FROM gen_command_jobs cj JOIN gen_jobs j ON j.job_id = cj.job_id
+         WHERE cj.command_id = ANY($1::uuid[]) AND j.kind = 'iu_image'
+           AND (j.input->'asset_meta' ? 'text_heroes' OR j.input->'asset_meta'->>'image_path' = 'text')`, [commandIds])).rows;
+    const nameOf = (id) => {
+        const h = bookData && Array.isArray(bookData.heroes) ? bookData.heroes.find((x) => x && x.id === id) : null;
+        return (h && typeof h.name === 'string' && h.name.trim()) || id;
+    };
+    for (const r of rows) {
+        const o = out.get(r.command_id) || { text: [], path: null };
+        if (r.reason && !Array.isArray(r.text)) o.path = { image_profile: 'passport', reason: r.reason };
+        for (const t of Array.isArray(r.text) ? r.text : []) {
+            if (!t || o.text.some((x) => x.hero_id === t.hero && x.look === t.look)) continue;
+            o.text.push({ hero_id: t.hero, look: t.look, name: nameOf(t.hero), reason: t.reason });
+        }
+        out.set(r.command_id, o);
+    }
+    return out;
+}
+
+/**
  * Labels of a loaded book (VBOOK_FORMAT_V5 §5): the one server helper
  * `labels` in the book language — the chapter label («Глава первая — Утро»)
  * and the label of every playback element by its generation pair
@@ -150,7 +183,7 @@ function sceneOf(scope) {
     return { chapter_id: scope.chapter_id || null, scene_id: scope.scene_id || null };
 }
 
-function createProgressAdapter({ orch, book = null, readiness = null, log = () => {} }) {
+function createProgressAdapter({ orch, book = null, readiness = null, db = null, log = () => {} }) {
     const announced = new Map();      // command_id → ts (terminal event sent)
 
     /**
@@ -176,6 +209,10 @@ function createProgressAdapter({ orch, book = null, readiness = null, log = () =
         if (p.commands.length && bookData && svc && typeof svc.forBook === 'function') {
             try { view = await svc.forBook(bookId, { loaded: bookData }); } catch (_) { view = null; }
         }
+        let notes = new Map();
+        const pool = typeof db === 'function' ? db() : db;
+        const imageCommands = p.commands.filter((c) => c.kind !== 'image_reference' && (c.layers || []).includes('image')).map((c) => c.command_id);
+        try { notes = await imagePlanNotes(pool, imageCommands, bookData); } catch (err) { log(`[ORCH-V2] progress ${bookId}: image notes unavailable (${err.message})`); }
         const commands = await Promise.all(p.commands.map(async (c) => {
             const scope = c.scope || { level: 'book' };
             const at = sceneOf(scope);
@@ -208,6 +245,9 @@ function createProgressAdapter({ orch, book = null, readiness = null, log = () =
                 voices_preparing: voicesPreparing(c, bookData),
                 // auto image references its frames wait for (IMAGE_REFERENCES.md §5)
                 image_refs_preparing: imageRefsPreparing(c, bookData),
+                // Р4 изменено 18.12.2026: heroes drawn by text and why; §8.1: the command drew by text
+                image_refs_text: (notes.get(c.command_id) || { text: [] }).text,
+                image_path: (notes.get(c.command_id) || { path: null }).path,
             };
         }));
         return {

@@ -829,6 +829,72 @@ async function syncLivenessFromHeartbeats(live) {
     return { online, offline: off.rowCount || 0 };
 }
 
+/**
+ * IMAGE_REFERENCES §8.1 (worker 3.1.0 via gpu-hub v0.4.12): the install profiles a worker
+ * reported (claim / beacon). workers.capabilities keeps
+ *   profiles       — the last list,
+ *   profiles_seen  — every profile it ever reported (the planner asks this one: a registered
+ *                    worker that once had image/qwen-image-edit is waited for, even offline),
+ *   profiles_at    — ms of the last change.
+ * Written only when something changed (no write per claim).
+ * @returns {Promise<boolean>} written
+ */
+async function recordProfiles(workerId, profiles, now = Date.now()) {
+    if (!workerId || !Array.isArray(profiles)) return false;
+    const list = [...new Set(profiles.filter((x) => typeof x === 'string' && x))].sort();
+    const { rowCount } = await query(`
+        UPDATE workers SET capabilities = COALESCE(capabilities, '{}'::jsonb) || jsonb_build_object(
+                'profiles', $2::jsonb,
+                'profiles_seen', (SELECT COALESCE(jsonb_agg(DISTINCT t.x ORDER BY t.x), '[]'::jsonb)
+                                  FROM jsonb_array_elements_text(COALESCE(capabilities->'profiles_seen', '[]'::jsonb) || $2::jsonb) AS t(x)),
+                'profiles_at', $3::bigint)
+        WHERE worker_id = $1 AND revoked_at IS NULL
+          AND (capabilities->'profiles' IS DISTINCT FROM $2::jsonb
+               OR NOT (COALESCE(capabilities->'profiles_seen', '[]'::jsonb) @> $2::jsonb))
+    `, [workerId, JSON.stringify(list), now]);
+    return rowCount > 0;
+}
+
+/**
+ * IMAGE_REFERENCES §8.1: is there a registered (not revoked) worker of this type, able to take
+ * the jobs of `lane`, that ever reported `profile`? Online or not. The lane is what laneFor gave
+ * the book's workspace: private → its private workers; policy → the workers of that share policy;
+ * system → system / share workers, and private workers with an active public share policy.
+ * @param {{kind:'private'|'policy'|'system', workspace_id?:string, policy_id?:string}} lane
+ * @param {{shareEnabled?: boolean, now?: number}} [o]  shareEnabled — the share kill-switch
+ * @returns {Promise<boolean>}
+ */
+async function hasProfileWorkerForLane(lane, workerType, profile, { shareEnabled = false, now = Date.now() } = {}) {
+    if (!lane || !WORKER_TYPES().includes(workerType) || typeof profile !== 'string' || !profile) return false;
+    const activePolicy = `p.worker_id = w.worker_id AND p.revoked_at IS NULL AND p.starts_at <= $3
+                          AND (p.expires_at IS NULL OR p.expires_at > $3)`;
+    let laneSql;
+    const params = [workerType, profile, now];
+    if (lane.kind === 'private') {
+        if (!lane.workspace_id) return false;
+        params.push(lane.workspace_id);
+        laneSql = `w.mode = 'private' AND w.workspace_id = $4 AND $3::bigint IS NOT NULL`;
+    } else if (lane.kind === 'policy') {
+        if (!lane.policy_id || !shareEnabled) return false;
+        params.push(lane.policy_id);
+        laneSql = `EXISTS (SELECT 1 FROM share_policies p WHERE ${activePolicy} AND p.policy_id = $4)`;
+    } else if (lane.kind === 'system') {
+        laneSql = shareEnabled
+            ? `(w.mode IN ('system', 'share') OR (w.mode = 'private' AND EXISTS (SELECT 1 FROM share_policies p WHERE ${activePolicy} AND p.scope_kind = 'public')))`
+            : `w.mode IN ('system', 'share') AND $3::bigint IS NOT NULL`;
+    } else {
+        return false;
+    }
+    const { rows } = await query(`
+        SELECT 1 FROM workers w
+        WHERE w.worker_type = $1 AND w.revoked_at IS NULL
+          AND COALESCE(w.capabilities->'profiles_seen', '[]'::jsonb) ? $2
+          AND ${laneSql}
+        LIMIT 1
+    `, params);
+    return rows.length > 0;
+}
+
 module.exports = {
     TOKEN_PREFIX,
     WORKER_TYPES,
@@ -866,4 +932,6 @@ module.exports = {
     findGrantPolicyForRouting,
     findActiveByIdWithTokenHash,
     sharePolicyPublic,
+    recordProfiles,
+    hasProfileWorkerForLane,
 };

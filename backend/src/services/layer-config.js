@@ -76,10 +76,10 @@ const DEFAULTS = Object.freeze({
     // hero, the narrator voices their lines). Read once per analysis window.
     imagined_passports: true,
 
-    // IMAGE_REFERENCES.md §2 (Р1, Р2): how the frames of the book are drawn. passport — from the
-    // text passports (Qwen-Image 2512); reference — by the look references of the heroes
-    // (Qwen-Image-Edit 2511), image_reference_mode quality (20 steps) | draft (Lightning, 4 steps).
-    image_profile: 'passport',
+    // IMAGE_REFERENCES.md §2 (Р1, Р2; Р1 изменено 18.12.2026): every book is drawn by the look
+    // references of the heroes (Qwen-Image-Edit 2511) — there is no profile switch any more; the
+    // actual path of a book is image/image-path (by text only without a reference worker).
+    // image_reference_mode quality (20 steps) | draft (Lightning, 4 steps) stays per book.
     image_reference_mode: 'quality',
 
     // Per-worker generation timeouts (minutes). Controls GPU_TIMEOUT_MS.
@@ -119,7 +119,6 @@ function normalize(raw) {
         analysis_parallelism: _clampInt(obj.analysis_parallelism, 1, 8, DEFAULTS.analysis_parallelism),
         imagined_passports: obj.imagined_passports !== false,
 
-        image_profile: oneOf(IMAGE_PROFILES, obj.image_profile, DEFAULTS.image_profile),
         image_reference_mode: oneOf(IMAGE_REFERENCE_MODES, obj.image_reference_mode, DEFAULTS.image_reference_mode),
 
         audio_timeout_minutes: _clampInt(obj.audio_timeout_minutes, 5, 120, DEFAULTS.audio_timeout_minutes),
@@ -196,7 +195,6 @@ function _merge(current, partial) {
             ? partial.imagined_passports
             : current.imagined_passports !== false,
 
-        image_profile: partial.image_profile !== undefined ? partial.image_profile : current.image_profile,
         image_reference_mode: partial.image_reference_mode !== undefined ? partial.image_reference_mode : current.image_reference_mode,
 
         audio_timeout_minutes: partial.audio_timeout_minutes !== undefined
@@ -223,7 +221,7 @@ async function set(a, b, c) {
     const [bookId, partial] = typeof a === 'string' ? [a, b] : [b, c];
     if (!bookId) return { ...DEFAULTS };
     const p = partial || {};
-    if (p.image_profile !== undefined && !IMAGE_PROFILES.includes(p.image_profile)) throw new InvalidImageProfileError('image_profile', IMAGE_PROFILES);
+    // image_profile (web / Android 0.8.9) is accepted and ignored: the path is not a setting (Р1, 18.12.2026)
     if (p.image_reference_mode !== undefined && !IMAGE_REFERENCE_MODES.includes(p.image_reference_mode)) throw new InvalidImageProfileError('image_reference_mode', IMAGE_REFERENCE_MODES);
     try {
         return await repo().update(
@@ -237,9 +235,9 @@ async function set(a, b, c) {
     }
 }
 
-const _profileKey = (cfg) => (cfg.image_profile === 'reference' ? `reference/${cfg.image_reference_mode}` : 'passport');
+const _profileKey = (cfg) => cfg.image_reference_mode;
 
-/** 409 image_profile_busy when the effective profile / mode changes under an active image command. */
+/** 409 image_profile_busy when the mode changes under an active image command. */
 function _profileGuard(bookId) {
     return async (client, stored, next) => {
         if (_profileKey(normalize(stored)) === _profileKey(next)) return;
@@ -254,10 +252,10 @@ function _profileGuard(bookId) {
     };
 }
 
-/** {image_profile, image_reference_mode} of a book — what the image planner and the readiness use. */
+/** {image_reference_mode} of a book (stored). The path itself (reference | by text) — image/image-path. */
 async function getImageProfile(bookId) {
     const cfg = await get(bookId);
-    return { image_profile: cfg.image_profile, image_reference_mode: cfg.image_reference_mode };
+    return { image_reference_mode: cfg.image_reference_mode };
 }
 
 function isValidScope(value) {

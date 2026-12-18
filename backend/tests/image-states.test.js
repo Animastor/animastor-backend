@@ -76,7 +76,9 @@ describe('GET /book/:bookId/image-states', function () {
         const wf = require('animastor-comfyui-workflow-connector').workflowLoader;
         wf.configure({ workflowsDir: path.join(__dirname, '../ai/workflows'), connectorsDir: path.join(__dirname, '../ai/connectors') });
         wf.loadWorkflows();
-        host = createHostReadiness({ book: facade, voiceRefs: () => null, getPool, outputDir: () => config.OUTPUT_DIR });
+        // the frames are drawn by the passport plan; the path is pinned so that workers left in the test DB do not matter
+        host = createHostReadiness({ book: facade, voiceRefs: () => null, getPool, outputDir: () => config.OUTPUT_DIR,
+            imageProfile: async () => ({ image_profile: 'passport', image_reference_mode: 'quality', reason: 'no_reference_worker' }) });
         // what the route asks the readiness for
         const spied = { forBook: async (id) => {
             const view = await host.forBook(id);
@@ -170,6 +172,34 @@ describe('GET /book/:bookId/image-states', function () {
         const image = await (await host.forBook(bookId)).get('ch-1', 'sc-1', 'image');
         expect(image.units['iu-0a0a0a0a']).to.include({ state: 'stale', version: null });
         expect(image.units['iu-0b0b0b0b'].version).to.equal(image.units['iu-0b0b0b0b'].file_version);
+    });
+
+    // IMAGE_REFERENCES §8.1 (owner 18.12.2026): drawn by text for want of a node → no_reference + reason, not stale
+    it('a frame drawn by text for want of a node → no_reference + reason while its text is the same; another text → stale', async () => {
+        await acceptAll();
+        await query(`UPDATE scene_assets SET metadata = jsonb_set(metadata, '{gen_parts,iu-0a0a0a0a}',
+                        metadata->'gen_parts'->'iu-0a0a0a0a' || '{"image_profile":"passport","image_path":"text","reason":"no_reference_worker"}'::jsonb)
+                     WHERE book_id = $1 AND scene_id = 'sc-1'`, [bookId]);
+        const r = (await get()).body.items[1].units;
+        expect(r['iu-0a0a0a0a']).to.deep.equal({ state: 'no_reference', version: sha('picture of sc-1 iu-0a0a0a0a').slice(0, 16), reason: 'no_reference_worker' });
+        expect(r['iu-0b0b0b0b'], 'an old passport frame is an ordinary one').to.deep.equal({ state: 'ready', version: sha('picture of sc-1 iu-0b0b0b0b').slice(0, 16) });
+        expect((await (await host.forBook(bookId)).get('ch-1', 'sc-1', 'image')).state, 'the player: ready').to.equal('ready');
+        book.heroes[0].passport.appearance = 'somebody else';
+        expect((await states())['iu-0a0a0a0a']).to.equal('stale');
+    });
+
+    it('a node for references appeared: the frame by text stays no_reference (missing will redraw it), an old passport frame is stale', async () => {
+        await acceptAll();
+        await query(`UPDATE scene_assets SET metadata = jsonb_set(metadata, '{gen_parts,iu-0c0c0c0c}',
+                        metadata->'gen_parts'->'iu-0c0c0c0c' || '{"image_profile":"passport","image_path":"text","reason":"no_reference_worker"}'::jsonb)
+                     WHERE book_id = $1 AND scene_id = 'sc-2'`, [bookId]);
+        const refs = createHostReadiness({ book: facade, voiceRefs: () => null, getPool, outputDir: () => config.OUTPUT_DIR,
+            imageRefs: { frameReference: () => ({ reason: 'missing' }), lookInfo: () => ({}) },
+            imageProfile: async () => ({ image_profile: 'reference', image_reference_mode: 'quality', reason: null }) });
+        const view = await refs.forBook(bookId);
+        const sc2 = await view.get('ch-1', 'sc-2', 'image');
+        expect(sc2.units['iu-0c0c0c0c']).to.include({ state: 'ready', no_reference: 'no_reference_worker' });
+        expect((await view.get('ch-1', 'sc-1', 'image')).units['iu-0a0a0a0a'].state).to.equal('stale');
     });
 });
 

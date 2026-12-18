@@ -96,6 +96,11 @@ function hasFfmpeg(bin = 'ffmpeg') {
  * @param {object} [o.portOverrides] (tests)
  */
 function createOrchV2Host(o) {
+    // IMAGE_REFERENCES.md §2 (Р1 изменено 18.12.2026): the actual path of the book (reference, or by
+    // text without a reference worker) chooses the planner and is what layer-config answers
+    const imagePathMod = require('../image/image-path');
+    imagePathMod.configureLanes((ports) => (o.gen || require('@animastor/orchestration').gen).defaults.makeLaneFor(ports));
+    const imagePathOf = (bookId) => (typeof o.imagePath === 'function' ? o.imagePath : imagePathMod.hostImagePath().imagePath)(bookId);
     const env = o.env || process.env;
     const log = o.log || ((m) => console.log(m));
     const state = { enabled: false, reason: 'not_started', orch: null, listener: null, started: false };
@@ -129,8 +134,7 @@ function createOrchV2Host(o) {
         // AUTO_VOICE_REFERENCE.md: an auto candidate is pinned in its acceptance through the hero store
         const voice = createVoicePorts({ log, deps: { book: o.book, voiceRefs, outputDir: o.outputDir, heroStore: o.heroStore || null, ...((o.portOverrides && o.portOverrides.voiceDeps) || {}) } });
         const imageRefs = (o.portOverrides && o.portOverrides.imageRefs) || state.imageRefs;
-        // IMAGE_REFERENCES.md §2: the profile of the book (its layer config) chooses the planner
-        const imageProfile = typeof o.layerConfig.getImageProfile === 'function' ? { imageProfile: (bookId) => o.layerConfig.getImageProfile(bookId) } : {};
+        const imageProfile = { imageProfile: (bookId) => imagePathOf(bookId) };
         const image = createImagePorts({ log, deps: { book: o.book, imageRefs, ...imageProfile, ...((o.portOverrides && o.portOverrides.imageDeps) || {}) } });
         const video = createVideoPorts({ log, deps: { book: o.book, imagePorts: image, ...((o.portOverrides && o.portOverrides.videoDeps) || {}) } });
         state.coreHasPngCheck = !!(gen.media && typeof gen.media.inspectPng === 'function');
@@ -200,7 +204,7 @@ function createOrchV2Host(o) {
             pool, ports, uploadSecret: secret, outputDir: o.outputDir, sharedLimit: null,
             maxUploadBytes, logger: console,
         });
-        state.progress = createProgressAdapter({ orch: state.orch, book: o.book, readiness: o.readiness || null, log });
+        state.progress = createProgressAdapter({ orch: state.orch, book: o.book, readiness: o.readiness || null, db: () => o.getPool(), log });
         // ADR §4.3 / §9 (2026-11-27): progress goes ONLY through PG NOTIFY. One
         // LISTEN gen_progress per process; the hub fans events out to the SSE
         // clients of the book in process (/generate/stream, /progress-stream).
@@ -265,6 +269,7 @@ function createOrchV2Host(o) {
         disabledReason: () => state.reason,
         imageUnsupportedReason,
         videoUnsupportedReason,
+        imagePath: imagePathOf,
         orch: () => state.orch,
         voiceRefs: () => state.voiceRefs,
         imageRefs: () => state.imageRefs,

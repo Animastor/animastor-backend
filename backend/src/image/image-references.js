@@ -637,6 +637,8 @@ function createImageReferences({ outputDir, log = () => {} } = {}) {
             input: {
                 workflow_json: JSON.stringify(workflow), workflow_name: workflowName,
                 candidate_id: candId, hero_id: info.hero_id, look_id: info.look_id, ...extra,
+                // IMAGE_REFERENCES §8.1: the check node (animastor-image-ref) and Edit-2511 come with this profile
+                requires_profile: 'image/qwen-image-edit',
             },
         };
     }

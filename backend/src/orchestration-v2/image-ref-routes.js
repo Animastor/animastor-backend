@@ -58,7 +58,7 @@ const {
     ImageReferenceError, CANDIDATE_ID_RE, CANDIDATE_NAME_RE, IMAGE_MIME, MAX_UPLOAD_BYTES, BROKEN_STATES, SERIES_PER_DAY,
     CANDIDATE_KINDS, KIND_PORTRAIT, KIND_OUTFIT, kindOfId,
 } = require('../image/image-references');
-const { IMAGE_PROFILES, IMAGE_REFERENCE_MODES, getImageProfile } = require('../services/layer-config');
+const { IMAGE_PROFILES, IMAGE_REFERENCE_MODES } = require('../services/layer-config');
 const { singleUpload, requireUser } = require('../middleware/input-guard');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -102,7 +102,9 @@ function marksOf(info) {
     return { check_marks: marks.length > 0, marks };
 }
 
-function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = console.log }) {
+function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, imagePath = null, log = console.log }) {
+    // IMAGE_REFERENCES §2 (Р1 изменено 18.12.2026): the actual path of a book (reference | by text)
+    const pathOf = (bookId) => (imagePath || require('../image/image-path').hostImagePath().imagePath)(bookId);
     const refs = () => {
         const r = host.imageRefs && host.imageRefs();
         if (!r) throw new ImageReferenceError('image_refs_unavailable', 503, 'image references are not configured (no output dir)');
@@ -346,9 +348,15 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             const { image_profile: p, image_reference_mode: m } = req.query;
             if (p !== undefined && !IMAGE_PROFILES.includes(p)) throw new ImageReferenceError('invalid_image_profile', 400, `image_profile: ${IMAGE_PROFILES.join('|')}`);
             if (m !== undefined && !IMAGE_REFERENCE_MODES.includes(m)) throw new ImageReferenceError('invalid_image_profile', 400, `image_reference_mode: ${IMAGE_REFERENCE_MODES.join('|')}`);
-            // without the query — the current profile; with it — what a switch would do
-            const now = await getImageProfile(bookId);
-            return res.json(await host.affectedImages(bookId, { profile: { image_profile: p || now.image_profile, image_reference_mode: m || now.image_reference_mode } }));
+            // without the query — frames out of date now; with it — what a switch would do. image_profile
+            // is not a setting any more (accepted, ignored): only another mode changes frames.
+            const now = await pathOf(bookId);
+            if ((p !== undefined || m !== undefined) && (m === undefined || m === now.image_reference_mode)) {
+                return res.json({ book_id: bookId, image_profile: now.image_profile, image_path_reason: now.reason, image_reference_mode: now.image_reference_mode,
+                    affected_count: 0, frames: 0, video_scenes: 0, scenes: [] });
+            }
+            const r = await host.affectedImages(bookId, { profile: { ...now, image_reference_mode: m || now.image_reference_mode } });
+            return res.json({ ...r, image_path_reason: now.reason });
         } catch (err) { return sendError(res, err, 'profile affected'); }
     });
 
@@ -366,6 +374,11 @@ function mountImageRefRoutes(app, { host, editorModel, bookRepo, getPool, log = 
             const prev = (await getPool().query(
                 `SELECT command_id FROM gen_commands WHERE book_id = $1 AND client_action_id = $2 AND kind = 'image_reference'`,
                 [bookId, actionId])).rows[0];
+            // §8.1: a candidate needs a node with Edit-2511 — without any, the job would wait for ever
+            if (!prev) {
+                const path = await pathOf(bookId);
+                if (path.reason) throw new ImageReferenceError(path.reason, 409, 'no worker for image references (image/qwen-image-edit) is registered for this book');
+            }
             // the reasons for a 409 before any GPU work (episodic, Р10, locked, busy, the daily limit)
             const pre = prev ? { new_series: null } : await refs().preflight(getPool(), book, bookId, heroId, look, kind);
             const owner = await commandOwner(req, bookId);

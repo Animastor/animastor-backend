@@ -36,6 +36,7 @@
 const fs = require('fs');
 const path = require('path');
 const genTargets = require('../orchestration-v2/gen-targets');
+const { noReferenceOf } = require('../orchestration-v2/image-ports');
 
 const STATES = Object.freeze(['ready', 'stale', 'pending', 'missing', 'none']);
 const LAYERS = Object.freeze(['audio', 'image', 'video']);
@@ -136,12 +137,33 @@ function createReadiness(o) {
         }
 
         function imageOf(entry, ch, sc) {
-            let units = [];
-            try { units = o.imagePorts._sceneUnits(loaded, entry, buildId, imageProfile); } catch (_) { units = []; }
-            if (!units.length) return result('none', { reason: 'no_image_units' });
             const row = rowOf.get(key(ch, sc, 'image'));
             const parts = row && row.metadata && row.metadata.gen_parts && typeof row.metadata.gen_parts === 'object'
                 ? row.metadata.gen_parts : {};
+            // Р4 изменено 18.12.2026: heroes an accepted frame was drawn with by text compare by text
+            const textFor = typeof o.imagePorts._textForParts === 'function' ? o.imagePorts._textForParts(parts) : null;
+            let units = [];
+            try { units = o.imagePorts._sceneUnits(loaded, entry, buildId, imageProfile, textFor); } catch (_) { units = []; }
+            if (!units.length) return result('none', { reason: 'no_image_units' });
+            let refHashes = null;
+            const refHashOf = (unitKey) => {
+                if (!refHashes) {
+                    refHashes = new Map();
+                    const byRefs = { ...(imageProfile || {}), image_profile: 'reference', reason: null };
+                    try { for (const t of o.imagePorts._sceneUnits(loaded, entry, buildId, byRefs, textFor)) refHashes.set(t.unit_key, t.input.part_hash); } catch (_) { /* none */ }
+                }
+                return refHashes.get(unitKey);
+            };
+            let textHashes = null;
+            const textHashOf = (unitKey) => {
+                if (!textHashes) {
+                    textHashes = new Map();
+                    const byText = imageProfile && imageProfile.reason ? imageProfile
+                        : { ...(imageProfile || {}), image_profile: 'passport', reason: 'no_reference_worker' };
+                    try { for (const t of o.imagePorts._sceneUnits(loaded, entry, buildId, byText)) textHashes.set(t.unit_key, t.input.part_hash); } catch (_) { /* none */ }
+                }
+                return textHashes.get(unitKey);
+            };
             const current = units[0].scene_hash;
             const unitStates = {};
             let anyFile = false;
@@ -152,8 +174,15 @@ function createReadiness(o) {
                 anyFile = anyFile || has;
                 allFiles = allFiles && has;
                 const p = parts[u.unit_key];
+                // §8.1: drawn by text for want of a node for references — its own state, not stale, while the
+                // text of the frame is what it was drawn from (the hash of the by-text plan)
+                const noRef = noReferenceOf(p) && p.part_hash === textHashOf(u.unit_key) ? noReferenceOf(p) : null;
+                // §8.1 (owner 18.12.2026): drawn by references, the node is gone → it stays ready while its
+                // text is the same (the hash of the plan by references); it is never redrawn by text
+                const keptRef = !!(p && imageProfile && imageProfile.reason && p.image_profile === 'reference'
+                    && p.part_hash === refHashOf(u.unit_key));
                 let state;
-                if (p && p.part_hash === u.input.part_hash) state = has ? 'ready' : 'missing';
+                if (p && (p.part_hash === u.input.part_hash || noRef || keptRef)) state = has ? 'ready' : 'missing';
                 else if (p || has) state = 'stale';
                 else state = 'pending';
                 // file_version: the version of the picture on disk whatever its state (the
@@ -161,6 +190,7 @@ function createReadiness(o) {
                 const fileVersion = has ? ((p && short(p.sha256)) || mtimeVersion(f)) : null;
                 unitStates[u.unit_key] = {
                     state, file: has ? f : null,
+                    ...(noRef && state === 'ready' ? { no_reference: noRef } : {}),
                     version: state === 'ready' ? fileVersion : null,
                     file_version: fileVersion,
                 };
@@ -176,7 +206,9 @@ function createReadiness(o) {
             };
             if (row && row.status === 'ready') {
                 if (!allFiles) return result('missing', { ...base, reason: 'file_absent' });
-                if (row.scene_hash !== current) return result('stale', { ...base, reason: 'hash_differs' });
+                // a scene whose other frames are current and some are «без референса» is ready to play
+                const allReady = units.every((u) => unitStates[u.unit_key].state === 'ready');
+                if (row.scene_hash !== current && !allReady) return result('stale', { ...base, reason: 'hash_differs' });
                 return result('ready', { ...base, version: short(row.sha256) || short(row.scene_hash) });
             }
             if (row && row.status === 'stale') return result('stale', { ...base, reason: 'row_stale' });

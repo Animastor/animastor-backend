@@ -596,6 +596,8 @@ const routeDeps = {
 // Orchestration v2 handlers (every book since 2026-11-28, этап 4): the book
 // routes read deps.orchV2; the deletion cascade purges gen_* (the hub is never called).
 routeDeps.orchV2 = orchV2;
+// IMAGE_REFERENCES §2 (Р1 изменено 18.12.2026): layer-config answers the actual image path of the book
+routeDeps.imagePath = orchV2Host.imagePath;
 routeDeps.purgeGenV2 = (bookId) => orchV2.purgeBook(bookId, { getPool: () => storage.postgres.getPool(), outputDir: config.OUTPUT_DIR });
 routeDeps.bookDeletion.configureOrchV2({ purgeGenV2: routeDeps.purgeGenV2 });
 
