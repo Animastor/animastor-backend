@@ -87,7 +87,9 @@ function lookupResult(raw) {
     const found = raw.found === true && (!!appearance || !!clothes) && !!quote;
     if (!found) return { found: false };
     const tokens = sanitizeVideoTokens(raw.video_tokens);
-    return { found: true, appearance, clothes, quote, ...(tokens ? { video_tokens: tokens } : {}) };
+    // the sentence that describes the CLOTHES (its own provenance quote, not the appearance one)
+    const clothesQuote = clothes ? str(raw.clothes_quote) : '';
+    return { found: true, appearance, clothes, quote, ...(clothesQuote ? { clothes_quote: clothesQuote } : {}), ...(tokens ? { video_tokens: tokens } : {}) };
 }
 
 // ── the three LLM tasks (execute lifecycle; onError → null = degradation) ──
@@ -155,9 +157,24 @@ function textProvenance(ch, sourceText, windowRange) {
     const base = { origin: 'text', basis: 'explicit', quote, source_offset: offset };
     return ip.passportProvenance({
         appearance: base,
-        ...(str(ch.clothes) ? { clothes: base } : {}),
+        ...(str(ch.clothes) ? { clothes: clothesProvenance(ch.clothes_quote, sourceText, windowRange) || base } : {}),
         video_tokens: { origin: 'text', basis: 'inferred' },
     });
+}
+
+/**
+ * passport.provenance.clothes of a look taken from the text: the quote of the
+ * sentence about the clothes («Одевалась просто и практично: свободный свитер…»)
+ * when the model gave one and it is in the source; null otherwise — the caller
+ * keeps the appearance quote (one sentence often describes both: «одетый в
+ * летнюю серенькую пару, был маленького роста»).
+ */
+function clothesProvenance(clothesQuote, sourceText, windowRange) {
+    const q = str(clothesQuote);
+    if (!q) return null;
+    let offset = windowRange ? ip.locateQuote(sourceText, q, windowRange) : -1;
+    if (offset < 0) offset = ip.locateQuote(sourceText, q);
+    return offset >= 0 ? { origin: 'text', basis: 'explicit', quote: q, source_offset: offset } : null;
 }
 
 // ── main ────────────────────────────────────────────────────────────────
@@ -247,6 +264,7 @@ async function resolveImaginedPassports(input, ports) {
                         appearance: r.appearance || null, clothes: r.clothes || null,
                         ...(r.video_tokens ? { video_tokens: r.video_tokens } : {}),
                         quote: r.quote, source_offset: offset,
+                        ...(r.clothes_quote ? { clothes_quote: r.clothes_quote } : {}),
                     });
                 }
                 cache.short_text = { source_sha256: ip.sha256(sourceText), heroes: listed };
@@ -359,12 +377,12 @@ async function resolveImaginedPassports(input, ports) {
         const tokensImagined = !p.known.appearance || (tokens.length > 0 && !!fantasy && tokens !== (p.found && p.found.video_tokens));
         const provenance = ip.passportProvenance({
             appearance: p.known.appearance ? textQuote : imaginedEntry,
-            ...(clothes ? { clothes: p.known.clothes ? textQuote : imaginedEntry } : {}),
+            ...(clothes ? { clothes: p.known.clothes ? (clothesProvenance(p.found && p.found.clothes_quote, sourceText) || textQuote) : imaginedEntry } : {}),
             video_tokens: tokensImagined ? imaginedEntry : { origin: 'text', basis: 'inferred' },
         });
         // the model's unverified look (appearance / clothes / tokens) never
         // survives next to the searched or imagined one
-        const { evidence: _e, appearance_quote: _q, video_tokens: _t, ...rest } = p.candidate;
+        const { evidence: _e, appearance_quote: _q, clothes_quote: _cq, video_tokens: _t, ...rest } = p.candidate;
         heroes.push({
             ...rest,
             role: p.candidate.role || 'minor',

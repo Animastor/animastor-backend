@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 (2026-12-18, unpublished)
+
+Passport provenance of the clothes (book «За пределами алгоритмов», 18.12.2026: `provenance.clothes.quote`
+was the appearance quote).
+
+- `resolveImaginedPassports`: the appearance search answer and a described character may carry
+  `clothes_quote` — the verbatim sentence about the clothes. Found in the source → `provenance.clothes =
+  { origin: "text", basis: "explicit", quote: clothes_quote, source_offset }`; absent or not in the text →
+  the appearance quote, as before (one sentence often describes both: «одетый в летнюю серенькую пару, был
+  маленького роста»). `clothes_quote` is not kept on the hero.
+- Tests: `test/clothes-provenance.test.js` (the package's own; `npm test`).
+- The scout cache of a big book keeps `clothes_quote` from `@animastor/vbook-runtime` 0.14.1
+  (`scoutEntry`); with 0.14.0 such a hero keeps the appearance quote for the clothes.
+
 ## 0.5.0 (2026-12-07, unpublished)
 
 VBook v5, step 2 — what the v5 format needs from the detector (animastor-docs

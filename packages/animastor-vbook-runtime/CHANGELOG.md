@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.1 (2026-12-18, unpublished)
+
+- **Default narrator voice is neutral** (`lazy-book/draft.js` `defaultNarrator`): «A mature male voice,
+  medium-low pitch, clear and even texture. Native <Lang> pronunciation.» / «Calm, neutral narration at an
+  even, moderate pace, with clear articulation.» Was «…reflective, slightly melancholic» / «Slow literary
+  narration, soft authority, philosophical tone» — an emotion and a genre tone every new book got whatever
+  its text (book «За пределами алгоритмов», 18.12.2026). Only new books: `ensureNarrator` writes the file
+  when there is none.
+- `imagined-passports.cjs` `scoutEntry`: keeps `clothes_quote` (provenance of the clothes, ai-analysis 0.5.1).
+
 ## 0.14.0 (2026-12-18, unpublished)
 
 Page text by overlay (animastor-docs `architecture/VBOOK_FORMAT_V5.md` §6.5; owner 18.12.2026). The image model draws
