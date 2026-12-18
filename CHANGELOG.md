@@ -11,6 +11,8 @@
   (`measured` | `proportional`). Строки на проде не переписываются: sc-42f603b3 читается по долям текста, как в редакторе.
 - Тесты: `packages/animastor-player/test/storyboard-timings-parity.test.js` (строки прода sc-42f603b3 и строки новой приёмки),
   `orch-v2-video.test.js` «чанк на два IU» проверяет `timing_mode`.
+- Backend на `@animastor/player` `^0.5.1` из реестра (lock: `integrity sha512-EtMW7LUC…`; тарбол `src/`, `package.json`,
+  `CHANGELOG.md`, `README.md`, `LICENSE` побайтно равны `packages/animastor-player` на `fd4a8a96`).
 
 ## 2026-12-19 — тайминги юнитов: чанк повествования на несколько юнитов (ветка `fix/unit-timings-segments`)
 
