@@ -218,42 +218,76 @@ module.exports = function(app, ctx, deps) {
         }
     });
 
+    // Shortest unit a manual edit may leave (= the shortest proportional unit).
+    const MIN_UNIT_MS = 200;
+
+    /**
+     * Manual unit boundaries (editor waveform), 0.5.2 (19.12.2026). Pure: the input
+     * of PUT /timings → { ok, rows } or { ok:false, code, … }.
+     *   - the units and their order come from the book JSON; the body must carry
+     *     EVERY unit of the scene exactly once (→ every unit is written, the scene
+     *     reads as measured);
+     *   - gapless: a unit starts where the previous one ends (the first may keep a
+     *     lead-in gap); an end past the audio is clamped to the audio end;
+     *   - every unit lasts at least MIN_UNIT_MS — otherwise the edit is refused
+     *     (400), nothing is written. Before 0.5.2 a boundary dragged onto or past
+     *     its neighbour was "healed" into overlapping or 50 ms units.
+     */
+    function manualTimings(jsonList, bodyUnits, sceneMs) {
+        if (!Array.isArray(bodyUnits)) return { ok: false, code: 'units_required', error: 'units array required' };
+        const by = new Map();
+        for (const u of bodyUnits) {
+            const id = u && u.unit_id != null ? String(u.unit_id) : null;
+            if (!id || by.has(id)) return { ok: false, code: 'units_mismatch', error: `unit ${id || '(none)'} missing id or repeated` };
+            by.set(id, u);
+        }
+        const want = jsonList.map((u) => u.unit_id);
+        const missing = want.filter((id) => !by.has(id));
+        const extra = [...by.keys()].filter((id) => !want.includes(id));
+        if (missing.length || extra.length) {
+            return { ok: false, code: 'units_mismatch', error: 'the body must carry every unit of the scene once', missing, extra };
+        }
+        const rows = [];
+        let cursor = null;
+        for (const id of want) {
+            const u = by.get(id);
+            const s = Number(u.start_ms);
+            const e = Number(u.end_ms);
+            if (!Number.isFinite(s) || !Number.isFinite(e)) return { ok: false, code: 'invalid_timings', error: 'start_ms / end_ms must be numbers', unit_id: id };
+            const start = cursor == null ? Math.max(0, Math.round(s)) : cursor;
+            const end = Math.min(Math.round(e), sceneMs);
+            if (end - start < MIN_UNIT_MS) {
+                return { ok: false, code: 'invalid_timings', error: `unit shorter than ${MIN_UNIT_MS} ms (or past its neighbour)`, unit_id: id, start_ms: start, end_ms: end, min_ms: MIN_UNIT_MS };
+            }
+            rows.push({ unit_id: id, start_ms: start, end_ms: end });
+            cursor = end;
+        }
+        return { ok: true, rows };
+    }
+
     app.put('/api/v1/scene/:bookId/:chapterId/:sceneId/timings', async (req, res) => {
         try {
             const { bookId, chapterId, sceneId } = req.params;
             const { build_id: rawBuildId, units } = req.body || {};
             const build_id = ctx.getEffectiveBuildId(bookId, rawBuildId, ctx.log);
-            if (!units || !Array.isArray(units)) return res.status(400).json({ error: 'units array required' });
-
-            const rows = await ctx.iuRepo.getImageUnitsForScene(build_id, bookId, chapterId, sceneId);
-            const existingMap = {};
-            for (const r of rows) existingMap[r.unit_id] = r;
-
-            const sorted = [...units].sort((a, b) => (existingMap[a.unit_id]?.scene_order ?? 0) - (existingMap[b.unit_id]?.scene_order ?? 0));
+            if (!units || !Array.isArray(units)) return res.status(400).json({ error: 'units array required', code: 'units_required' });
 
             const view = await ctx.readinessOf(bookId);
-            const sceneDuration = view ? await view.duration(chapterId, sceneId) : 0;
-            const sceneDurationMs = Math.round(sceneDuration * 1000);
-
-            const recalculated = [];
-            let cursorMs = 0;
-            for (const unit of sorted) {
-                const preferredStart = unit.start_ms ?? 0;
-                const preferredEnd = unit.end_ms ?? 0;
-                let endMs = Math.max(preferredStart + 50, preferredEnd);
-                if (sceneDurationMs > 0 && endMs > sceneDurationMs) endMs = sceneDurationMs;
-                // Gapless boundary model: a non-first unit starts where the previous one ends.
-                let startMs = Math.max(preferredStart, cursorMs);
-                if (cursorMs > 0 && preferredStart > cursorMs) startMs = cursorMs;
-                // never zero-width or inverted
-                startMs = Math.min(startMs, Math.max(0, endMs - 50));
-                recalculated.push({ unit_id: unit.unit_id, start_ms: startMs, end_ms: endMs });
-                cursorMs = endMs;
+            const book = view ? view.loaded : ctx.playerModel.loadBook(bookId);
+            const list = jsonUnits(book, chapterId, sceneId);
+            if (!list.length) return res.status(404).json({ error: 'scene has no units', code: 'no_units' });
+            const dur = await durationOf(view, chapterId, sceneId);
+            // manual boundaries belong to a real audio — the text estimate is never stored
+            if (dur.source !== 'audio') return res.status(409).json({ error: 'scene audio is not ready', code: 'audio_not_ready' });
+            const result = manualTimings(list, units, Math.round(dur.sec * 1000));
+            if (!result.ok) {
+                const { ok, ...body } = result;
+                return res.status(400).json(body);
             }
-            for (const u of recalculated) {
+            for (const u of result.rows) {
                 await ctx.iuRepo.upsertIuTiming(build_id, bookId, chapterId, sceneId, u.unit_id, u.start_ms, u.end_ms);
             }
-            res.json({ units: recalculated, recalculated: true });
+            res.json({ units: result.rows, recalculated: true, timing_mode: 'measured' });
         } catch (err) {
             res.status(500).json({ error: err.message });
         }

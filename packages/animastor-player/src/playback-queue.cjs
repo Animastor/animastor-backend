@@ -51,6 +51,18 @@ module.exports = function(app, ctx, deps) {
     async function buildItems(bookId, view) {
         const media = (ch, sc, kind) => `/api/v1/scene/${enc(bookId)}/${enc(ch)}/${enc(sc)}/${kind}`;
         const order = bookProjections.collectPlaybackOrder(view.loaded);
+        // 0.5.2: the timings of a scene are a part of its storyboard version — a manual
+        // PUT /timings (or a new acceptance) gives a new storyboard URL, so the players
+        // re-read it (host port iuRepo.getSceneTimingTokens; absent → as before)
+        let timingTokens = null;
+        if (ctx.iuRepo && typeof ctx.iuRepo.getSceneTimingTokens === 'function') {
+            try {
+                const buildId = view.build_id || ctx.getEffectiveBuildId(bookId, undefined, ctx.log);
+                timingTokens = await ctx.iuRepo.getSceneTimingTokens(buildId, bookId);
+            } catch (err) {
+                ctx.log(`[PLAYBACK QUEUE] timings tokens unreadable for ${bookId}: ${err.message}`);
+            }
+        }
         const items = [];
         for (let i = 0; i < order.length; i++) {
             const it = order[i];
@@ -99,7 +111,8 @@ module.exports = function(app, ctx, deps) {
                 });
             } else {
                 const videoReady = st.video.state === 'ready';
-                const sbVersion = `${st.audio.version || '0'}.${st.image.version || '0'}`;
+                const tTok = timingTokens && timingTokens.get(`${ch}/${sc}`);
+                const sbVersion = `${st.audio.version || '0'}.${st.image.version || '0'}${tTok ? `.t${tTok}` : ''}`;
                 let mode = audioReady ? 'ready' : 'none';
                 let previewSec = null;
                 if (!audioReady) {

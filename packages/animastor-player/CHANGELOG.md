@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 (2026-12-19)
+
+Manual unit timings (editor waveform) reach the player (animastor-docs `05-frontend/PLAYER_STATE.md` «Тайминги юнитов»,
+`05-frontend/VBOOK_V5_API.md` §4.4).
+
+- `PUT /scene/…/timings` (`manualTimings`): units and their order from the book JSON; the body must carry **every** unit of
+  the scene once (else 400 `units_mismatch` with `missing` / `extra`). Gapless: a unit starts where the previous one ends
+  (the first may keep a lead-in); an end past the audio is clamped to it. Every unit ≥ 200 ms, else 400 `invalid_timings`
+  (`unit_id`, `start_ms`, `end_ms`, `min_ms`). No ready audio → 409 `audio_not_ready`. On an error nothing is written.
+  Before: a boundary dragged onto or past its neighbour was "healed" into 50 ms units, dragged to the end — into
+  overlapping ones; units missing in PG were sorted as order 0.
+- `GET /playback-queue`: the storyboard `?v=` gets `.t<12 hex>` — a version of the scene's `image_units` rows from the
+  host port `iuRepo.getSceneTimingTokens(buildId, bookId)` (optional; absent → `<audio>.<image>` as before). A manual PUT
+  gives a new storyboard URL, so the players (their queue comparison includes it) re-read the storyboard.
+- Successful PUT answers `timing_mode: "measured"`.
+
 ## 0.5.1 (2026-12-19)
 
 One source of unit timings for the editor and the player (animastor-docs `05-frontend/PLAYER_STATE.md`

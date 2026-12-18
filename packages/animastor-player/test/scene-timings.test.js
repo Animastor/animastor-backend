@@ -204,9 +204,11 @@ describe('Scene timings persistence (Edit waveform handles)', () => {
         expect(res.body.units.map((u) => u.unit_id)).to.deep.equal(['u0', 'u1', 'u2']);
     });
 
-    it('PUT clamps a handle dragged to the very end so the interval stays valid', async () => {
+    it('PUT refuses a handle dragged to the very end (the last unit would be empty) — 400, nothing written', async () => {
         // User drags u2's START handle (shared boundary) to the end of the 30s
         // audio (30000ms); the client cascades u1's end to follow the boundary.
+        // Before 0.5.2 the server "healed" it into u1 8000–30000 + u2 29950–30000:
+        // overlapping units. 0.5.2: refused, the saved rows stay as they were.
         const put = await hit(handlers.putTimings, {
             build_id: 'b1',
             units: [
@@ -215,15 +217,13 @@ describe('Scene timings persistence (Edit waveform handles)', () => {
                 { unit_id: 'u2', start_ms: 30000, end_ms: 30000 },
             ],
         });
-        expect(put.statusCode).to.equal(200);
-        const u2 = put.body.units.find((u) => u.unit_id === 'u2');
-        expect(u2.end_ms - u2.start_ms).to.be.at.least(50);
-
-        // The saved rows must still be returned as-is on the next GET (no wipe).
+        expect(put.statusCode).to.equal(400);
+        expect(put.body).to.include({ code: 'invalid_timings', unit_id: 'u2', min_ms: 200 });
+        expect(iuRepo.upsertCalls).to.have.length(0);
         const get = await hit(handlers.getTimings);
-        expect(get.body.units.find((u) => u.unit_id === 'u2').end_ms).to.equal(30000);
-        expect(get.body.units.find((u) => u.unit_id === 'u2').start_ms)
-            .to.be.lessThan(get.body.units.find((u) => u.unit_id === 'u2').end_ms);
+        expect(get.body.units.map((u) => [u.unit_id, u.start_ms, u.end_ms])).to.deep.equal([
+            ['u0', 0, 8000], ['u1', 8000, 16000], ['u2', 16000, 30000],
+        ]);
     });
 
     it('PUT heals a gap: next unit start pulled back to the shared boundary', async () => {

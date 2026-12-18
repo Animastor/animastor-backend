@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-19 — `@animastor/player` 0.5.2: ручные тайминги доходят до плеера (ветка `fix/player-manual-timings`)
+
+Разбор `reports/2026-12-19/apk-0.8.15-and-manual-timings.md`.
+
+- `PUT /timings`: все юниты сцены по порядку книги, каждый ≥ 200 мс, без перекрытий; неверный ввод → 400 без записи, нет
+  аудио → 409. `/playback-queue`: `?v=` сторибоарда с токеном таймингов (`iu-repo.getSceneTimingTokens`). См. CHANGELOG пакета.
+- Тесты: `packages/animastor-player/test/manual-timings.test.js` (sc-42f603b3: а, б, в), `scene-timings.test.js` — «дотянуто до
+  конца» теперь отказ.
+
 ## 2026-12-19 — версия таймингов сцены для `?v=` сторибоарда; ручные тайминги и новая озвучка (ветка `fix/manual-timings-host`)
 
 Разбор `reports/2026-12-19/apk-0.8.15-and-manual-timings.md`; `animastor-docs` `05-frontend/PLAYER_STATE.md` «Тайминги юнитов».
