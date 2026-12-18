@@ -351,6 +351,38 @@ describe('orchestration v2 — video (stage 3): fake workers over HTTP', functio
         await api('POST', `/api/v1/book/${bookId}/generate/stop`, {});
     });
 
+    it('ручные тайминги (PUT /timings) → новая озвучка сцены перезаписывает их таймингами нового аудио; токен версии меняется на каждую запись', async () => {
+        const iuRepo = require('../src/storage/postgres/repositories/iu-repo');
+        const token = async () => (await iuRepo.getSceneTimingTokens(buildId, bookId)).get('ch-1/sc-1');
+        await scene('ch-1', 'sc-1', ['audio']);
+        await drainAudio();
+        const accepted = (await ius('sc-1')).map((x) => [x.unit_id, Number(x.start_ms), Number(x.end_ms)]);
+        const total = accepted[1][2];
+        const t0 = await token();
+        expect(t0).to.match(/^[0-9a-f]{12}$/);
+
+        // a person moves the shared boundary to 1000 ms in the editor
+        const put = await api('PUT', `/api/v1/scene/${bookId}/ch-1/sc-1/timings`, { build_id: buildId,
+            units: [{ unit_id: IU.a, start_ms: 0, end_ms: 1000 }, { unit_id: IU.b, start_ms: 1000, end_ms: total }] });
+        expect(put.status, JSON.stringify(put.body)).to.equal(200);
+        const manual = [[IU.a, 0, 1000], [IU.b, 1000, total]];
+        expect((await ius('sc-1')).map((x) => [x.unit_id, Number(x.start_ms), Number(x.end_ms)])).to.deep.equal(manual);
+        const t1 = await token();
+        expect(t1).to.not.equal(t0, 'a manual edit changes the timings token');
+
+        // the scene is voiced again: the acceptance writes the timings of the NEW audio over the manual ones
+        const r = await scene('ch-1', 'sc-1', ['audio'], { all: true });
+        expect(r.status, JSON.stringify(r.body)).to.equal(200);
+        expect(r.body.summary.jobs_created).to.be.greaterThan(0);
+        await drainAudio();
+        const after = (await ius('sc-1')).map((x) => [x.unit_id, Number(x.start_ms), Number(x.end_ms)]);
+        expect(after).to.not.deep.equal(manual, 'manual timings must not survive a new audio');
+        expect(after).to.deep.equal(accepted, 'same fixture audio → the same acceptance split');
+        expect(await token()).to.not.equal(t1);
+        const tm = (await api('GET', `/api/v1/scene/${bookId}/ch-1/sc-1/timings?build_id=${buildId}`)).body;
+        expect(tm.units.map((u) => [u.unit_id, u.start_ms, u.end_ms])).to.deep.equal(after);
+    });
+
     it('{audio,image,video} пустой сцены: IU + аудио → audio_merge пересчитал тайминги (IU без своего чанка — 0) → группа по реальной длительности → кадры по ссылке → video_merge → плеер', async () => {
         // the second unit is not read aloud (not in full_text) → no chunk of its own → zero width
         const sc1 = books.get(bookId).chapters[0].scenes[0];
